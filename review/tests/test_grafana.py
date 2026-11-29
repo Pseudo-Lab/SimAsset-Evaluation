@@ -106,10 +106,10 @@ def test_asset_compare_uses_protocol_units_rates_and_keeps_missing_values(databa
             r.update(value={'peak_pen':'2.5','left_ramp':'0'}.get(r['metric'],r['value']))
     edit_csv(bundle/'summary.csv',worse)
     bad_run=import_bundle(database,bundle,namespace+'-bad','fixture')['run_id']
-    # A run that never wrote a peak_pen row, unlike a NaN value.
+    # An errored run that never wrote a peak_pen row, unlike a NaN value.
     gap='compare-gap-'+namespace
     def without_peak_pen(rows):
-        rows[:]=[dict(r,asset_id=gap) for r in rows if r['metric']!='peak_pen']
+        rows[:]=[dict(r,asset_id=gap,status='missing_inertial') for r in rows if r['metric']!='peak_pen']
     edit_csv(bundle/'summary.csv',without_peak_pen)
     import_bundle(database,bundle,namespace+'-gap','fixture')
 
@@ -132,7 +132,8 @@ def test_asset_compare_uses_protocol_units_rates_and_keeps_missing_values(databa
     assert (missing['전체 실행'],missing['값 있음'],missing['값 없음'],missing['최솟값'])==(1,0,1,None)
     # A run without the metric row still counts toward the total.
     absent=selected(queries[3],'peak_pen')[gap]
-    assert (absent['전체 실행'],absent['값 있음'],absent['지표 미산출'])==(1,0,1)
+    assert (absent['전체 실행'],absent['값 있음'],absent['지표 미산출'],absent['오류·건너뜀'])==(1,0,1,1)
+    assert selected(queries[3],'peak_pen')[good]['오류·건너뜀']==0
     assert 'ramp45deg' in [next(iter(r.values())) for r in run(variables['condition'],'')]
     assert selected(queries[2],'peak_pen',condition="'other'")=={}
     far=run(queries[4],'peak_pen',str(first(variables['scale'],'peak_pen')))

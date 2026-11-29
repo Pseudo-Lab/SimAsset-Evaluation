@@ -94,7 +94,7 @@
       "id": 3,
       "type": "table",
       "title": "에셋별 분포 · ${metric} (${unit})",
-      "description": "전체 실행 = 값 있음 + 값 없음 + 지표 미산출입니다. 값 없음은 지표 행은 있지만 계산되지 않은 실행, 지표 미산출은 이 지표 행이 없는 실행입니다. 최솟값과 최댓값 차이가 크면 조건이나 seed에 따라 결과가 갈리는 에셋입니다.",
+      "description": "전체 실행 = 값 있음 + 값 없음 + 지표 미산출입니다. 값 없음은 지표 행은 있지만 계산되지 않은 실행, 지표 미산출은 이 지표 행이 없는 실행입니다. 오류·건너뜀은 실행 상태가 완료가 아닌 실행 수로, 앞의 세 칸과 겹칠 수 있습니다(예: 관성 정보가 없어 오류로 끝난 실행은 지표 미산출에도 셉니다). 최솟값과 최댓값 차이가 크면 조건이나 seed에 따라 결과가 갈리는 에셋입니다.",
       "gridPos": {
         "x": 10,
         "y": 6,
@@ -112,7 +112,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "WITH runs AS (\n  SELECT DISTINCT asset, run_id FROM review.v_run_metrics\n  WHERE test_type = '${test}' AND coalesce(condition, '-') IN (${condition:sqlstring})\n), vals AS (\n  SELECT run_id, metric_value, valid FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}' AND metric_text IS NULL\n)\nSELECT runs.asset AS \"에셋\",\n       count(*) AS \"전체 실행\",\n       count(*) FILTER (WHERE vals.valid) AS \"값 있음\",\n       count(*) FILTER (WHERE NOT vals.valid) AS \"값 없음\",\n       count(*) FILTER (WHERE vals.run_id IS NULL) AS \"지표 미산출\",\n       min(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최솟값\",\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"중앙값\",\n       avg(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"평균\",\n       max(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최댓값\"\nFROM runs LEFT JOIN vals USING (run_id)\nGROUP BY runs.asset\nORDER BY 1",
+          "rawSql": "WITH runs AS (\n  SELECT DISTINCT asset, run_id, execution_status FROM review.v_run_metrics\n  WHERE test_type = '${test}' AND coalesce(condition, '-') IN (${condition:sqlstring})\n), vals AS (\n  SELECT run_id, metric_value, valid FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}' AND metric_text IS NULL\n)\nSELECT runs.asset AS \"에셋\",\n       count(*) AS \"전체 실행\",\n       count(*) FILTER (WHERE vals.valid) AS \"값 있음\",\n       count(*) FILTER (WHERE NOT vals.valid) AS \"값 없음\",\n       count(*) FILTER (WHERE vals.run_id IS NULL) AS \"지표 미산출\",\n       count(*) FILTER (WHERE runs.execution_status <> 'completed') AS \"오류·건너뜀\",\n       min(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최솟값\",\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"중앙값\",\n       avg(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"평균\",\n       max(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최댓값\"\nFROM runs LEFT JOIN vals USING (run_id)\nGROUP BY runs.asset\nORDER BY 1",
           "format": "table",
           "rawQuery": true
         }
@@ -131,7 +131,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "실행|값 있음|값 없음|미산출"
+              "options": "실행|값 있음|값 없음|미산출|오류"
             },
             "properties": [
               {
