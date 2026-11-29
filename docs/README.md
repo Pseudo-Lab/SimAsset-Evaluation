@@ -4,6 +4,7 @@
 | --- | --- |
 | 개발 환경을 준비하거나 첫 PR 올리기 | [저장소 사용 안내](../CONTRIBUTING.md) |
 | 검사 조건·측정 항목·출력 형식 확인 | [검사환경 공통규약 v4](검사환경-공통규약-전체본_v4.md) · [검사환경 미결 사항](검사환경-미결사항_v4.md) |
+| NVIDIA SimReady USD를 검사용 MuJoCo MJCF로 변환하기 | [에셋 변환 도구](../asset_conversion/README.md) |
 | 결과 묶음의 누락·중복·충돌을 점검하기 | [결과 묶음 점검](../review/docs/결과_묶음_점검.md) |
 | 결과를 가져와 영상·측정값·판정 보기 | [결과 검토 도구](../review/README.md) |
 | Docker, Grafana, MinIO 환경 사용 | [컨테이너 운영 안내](../.devcontainer/README.md) |
