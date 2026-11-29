@@ -106,13 +106,19 @@ def test_asset_compare_uses_protocol_units_rates_and_keeps_missing_values(databa
             r.update(value={'peak_pen':'2.5','left_ramp':'0'}.get(r['metric'],r['value']))
     edit_csv(bundle/'summary.csv',worse)
     bad_run=import_bundle(database,bundle,namespace+'-bad','fixture')['run_id']
+    # A run that never wrote a peak_pen row, unlike a NaN value.
+    gap='compare-gap-'+namespace
+    def without_peak_pen(rows):
+        rows[:]=[dict(r,asset_id=gap) for r in rows if r['metric']!='peak_pen']
+    edit_csv(bundle/'summary.csv',without_peak_pen)
+    import_bundle(database,bundle,namespace+'-gap','fixture')
 
-    def run(sql,metric,scale=''):
+    def run(sql,metric,scale='',condition="'ramp45deg'"):
         sql=sql.replace('${test}','incline').replace('${metric}',metric).replace('${scale}',scale)
-        with database.connect() as conn: return conn.execute(sql).fetchall()
-    def selected(sql,metric):
+        with database.connect() as conn: return conn.execute(sql.replace('${condition:sqlstring}',condition)).fetchall()
+    def selected(sql,metric,**kw):
         scale=str(next(iter(run(variables['scale'],metric)[0].values())))
-        return {r['에셋']:r for r in run(sql,metric,scale) if r['에셋'] in (good,bad)}
+        return {r['에셋']:r for r in run(sql,metric,scale,**kw) if r['에셋'] in (good,bad,gap)}
     first=lambda sql,metric:next(iter(run(sql,metric)[0].values()))
     assert [first(variables['unit'],m) for m in ('peak_pen','left_ramp','accel_err_pct')]==['mm','1인 비율','%']
 
@@ -123,6 +129,11 @@ def test_asset_compare_uses_protocol_units_rates_and_keeps_missing_values(databa
     assert (rates[good]['대표값'],rates[bad]['대표값'])==(1,0)
     # A NaN result is counted as missing, never as 0.
     missing=selected(queries[3],'accel_err_pct')[good]
-    assert (missing['실행'],missing['값 없음'],missing['최솟값'])==(1,1,None)
+    assert (missing['전체 실행'],missing['값 있음'],missing['값 없음'],missing['최솟값'])==(1,0,1,None)
+    # A run without the metric row still counts toward the total.
+    absent=selected(queries[3],'peak_pen')[gap]
+    assert (absent['전체 실행'],absent['값 있음'],absent['지표 미산출'])==(1,0,1)
+    assert 'ramp45deg' in [next(iter(r.values())) for r in run(variables['condition'],'')]
+    assert selected(queries[2],'peak_pen',condition="'other'")=={}
     far=run(queries[4],'peak_pen',str(first(variables['scale'],'peak_pen')))
     assert bad_run in [str(r['run_id']) for r in far]
