@@ -114,7 +114,7 @@ def main():
             result = send(base, auth, folder, rel, namespace, args.origin)
         except OSError as e:
             sys.exit(f'{rel}에서 서버 연결이 끊겼습니다 ({getattr(e, "reason", e)}). 앞의 {i - 1}건은 '
-                     '보냈습니다. 다시 실행하면 이미 가져온 실행은 duplicate로 나옵니다.')
+                     '보냈습니다. 다시 실행하면 이미 등록한 실행은 duplicate로 나옵니다.')
         status = result['status']
         counts[status] = counts.get(status, 0) + 1
         if status not in ('imported', 'duplicate'):

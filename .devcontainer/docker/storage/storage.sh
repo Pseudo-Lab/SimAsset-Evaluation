@@ -4,7 +4,7 @@
 #   .devcontainer/docker/storage/storage.sh push      # 로컬에만 있거나 바뀐 파일을 올림
 #   .devcontainer/docker/storage/storage.sh pull      # 버킷에만 있거나 바뀐 파일을 받음 (SHA-256 검증)
 #   .devcontainer/docker/storage/storage.sh list      # 버킷 내용 요약
-#   .devcontainer/docker/storage/storage.sh import results/<하네스>/...   # 서버 DB로 가져오기
+#   .devcontainer/docker/storage/storage.sh import results/<하네스>/...   # 내 결과를 서버 DB에 등록
 #   옵션: --prefix runs/simasset-env-v4.2/   일부만,  --dry-run   세기만
 #
 # push와 pull은 지우지 않습니다. 접속 정보는 프로젝트 루트 .env의 MINIO_* 값을 씁니다.
