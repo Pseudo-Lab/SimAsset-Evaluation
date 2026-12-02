@@ -2,19 +2,51 @@ from __future__ import annotations
 
 import csv
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import shutil
+import tarfile
+import tempfile
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .db import Settings, list_runs, get_run, add_judgment
+from .db import Settings, list_runs, get_run, add_judgment, import_bundle
+
+# One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
+UPLOAD_FILES = 100
+UPLOAD_BYTES = 256 * 1024 * 1024
+UPLOAD_TAR_BYTES = UPLOAD_BYTES + 1024 * 1024
+
+
+def unpack_run(tar_path: Path, target: Path):
+    """Extract regular files only, inside target. Anything else in the archive is rejected."""
+    count = total = 0
+    with tarfile.open(tar_path, mode='r:') as tar:
+        for member in tar:
+            if member.isdir():
+                continue
+            name = PurePosixPath(member.name)
+            if (not member.isreg() or name.is_absolute() or '..' in name.parts
+                    or '\\' in member.name or not name.parts):
+                raise ValueError(f'받을 수 없는 항목입니다: {member.name}')
+            count += 1
+            total += member.size
+            if count > UPLOAD_FILES or total > UPLOAD_BYTES:
+                raise ValueError('한 결과는 최대 100개 파일, 256 MiB까지 받습니다.')
+            path = target/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(member) as src, path.open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+    if not count:
+        raise ValueError('파일이 없습니다.')
 
 
 class Judgment(BaseModel):
@@ -115,6 +147,27 @@ def create_app(settings: Settings | None = None):
         with settings.connect() as conn:
             return conn.execute('''SELECT attempt_id,source_namespace,bundle_sha256,run_id,status,
                diagnostics,created_at FROM import_attempts ORDER BY created_at DESC LIMIT 100''').fetchall()
+
+    @app.post('/api/imports')
+    async def import_run(request:Request, source:str=Query(min_length=1,max_length=500),
+                         namespace:str=Query(min_length=1,max_length=128),
+                         origin:Literal['team_shared','local_reproduction']=Query()):
+        """Import one run folder sent as an uncompressed tar, so files are kept on this server."""
+        if not namespace.strip() or '\x00' in namespace+source:
+            raise HTTPException(422,'namespace와 source를 확인해주세요.')
+        with tempfile.TemporaryDirectory(prefix='simasset-upload-') as temp:
+            tar_path,run=Path(temp)/'run.tar',Path(temp)/'run'
+            run.mkdir()
+            size=0
+            with tar_path.open('wb') as f:
+                async for chunk in request.stream():
+                    size+=len(chunk)
+                    if size>UPLOAD_TAR_BYTES: raise HTTPException(413,'한 결과는 256 MiB까지 받습니다.')
+                    await run_in_threadpool(f.write,chunk)
+            try: await run_in_threadpool(unpack_run,tar_path,run)
+            except (ValueError,tarfile.TarError,OSError) as e:
+                raise HTTPException(422,f'결과 묶음을 열 수 없습니다: {e}') from e
+            return await run_in_threadpool(import_bundle,settings,run,namespace,origin,'upload:'+source)
 
     @app.get('/api/health')
     def health():

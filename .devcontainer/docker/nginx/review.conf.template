@@ -26,7 +26,8 @@ server {
     auth_basic           "SimAsset review";
     auth_basic_user_file /etc/nginx/auth/review.htpasswd;
 
-    client_max_body_size 1m;
+    # 결과 등록(POST /api/imports)는 실행 1건을 통째로 받습니다 (앱 제한 256 MiB)
+    client_max_body_size 260m;
 
     location / {
         if ($simasset_same_origin = 0) { return 403; }

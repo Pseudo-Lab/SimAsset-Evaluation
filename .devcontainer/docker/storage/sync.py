@@ -2,7 +2,7 @@
 
     push [--prefix P] [--dry-run]   upload files whose SHA-256 differs from the bucket copy
     pull [--prefix P] [--dry-run]   download files that are missing or differ, verified by SHA-256
-    list [--prefix P]               summarize what the bucket holds
+    list [--prefix P] [--files]     summarize what the bucket holds, or print every path
     verify [--prefix P]             compare stored bytes (server MD5 ETag) with local files
     remove PATH...                  hide exact bucket paths (older versions stay)
 
@@ -238,8 +238,13 @@ def remove(client, bucket, paths):
     return 0
 
 
-def summary(client, bucket, prefix):
+def summary(client, bucket, prefix, files):
     remote = remote_objects(client, bucket, prefix)
+    if files:
+        for key, obj in sorted(remote.items()):
+            print(f'{obj.size:>12d}  {key}')
+        print(f'합계 {len(remote)}개, {human(sum(o.size for o in remote.values()))}')
+        return 0
     groups = {}
     for key, obj in remote.items():
         top = '/'.join(key.split('/')[:2])
@@ -258,6 +263,7 @@ def main():
     parser.add_argument('paths', nargs='*', help='remove: 지울 버킷 경로 (정확한 경로만)')
     parser.add_argument('--prefix', default='', help='이 경로로 시작하는 파일만 (예: runs/simasset-env-v4.2/)')
     parser.add_argument('--dry-run', action='store_true', help='무엇을 옮길지 세기만 합니다')
+    parser.add_argument('--files', action='store_true', help='list: 파일 경로와 크기를 모두 출력')
     args = parser.parse_args()
     settings = read_minio_settings(SETTINGS)
     os.environ.update(settings)
@@ -267,7 +273,7 @@ def main():
     print(f'버킷 {bucket} · 로컬 {DATA}' + (f' · 접두어 {args.prefix}' if args.prefix else ''), flush=True)
     action = {'push': lambda: push(client, bucket, args.prefix, args.dry_run),
               'pull': lambda: pull(client, bucket, args.prefix, args.dry_run),
-              'list': lambda: summary(client, bucket, args.prefix),
+              'list': lambda: summary(client, bucket, args.prefix, args.files),
               'verify': lambda: verify(client, bucket, args.prefix),
               'remove': lambda: remove(client, bucket, args.paths)}[args.command]
     sys.exit(action())

@@ -76,5 +76,6 @@ cd SimAsset-Evaluation
 | 작업 브랜치의 PR 제목·본문·확인 항목 준비 | `$pr-prep` | `/pr-prep` |
 | 실행 안내와 예시를 실제 명령에 맞게 점검 | `$docs-update` | `/docs-update` |
 | 받은 결과 묶음의 누락·중복·충돌 확인 | `$result-audit` | `/result-audit` |
+| MinIO·Grafana·PostgreSQL 사용법과 설정값 물어보기 | `$server-guide` | `/server-guide` |
 
 예를 들어 Codex에 `$pr-prep 현재 브랜치의 PR 제목과 본문을 준비해줘`라고 입력합니다. 결과 묶음을 점검할 때는 결과 폴더와 예상 목록이 있는 위치를 함께 알려주세요.

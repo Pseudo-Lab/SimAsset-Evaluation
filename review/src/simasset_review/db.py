@@ -48,17 +48,19 @@ def attempt(conn, source, namespace, sha, run, status, details):
         (uuid4(), str(source), namespace, sha, run, status, Jsonb(details)))
 
 
-def import_bundle(settings: Settings, source: Path, namespace: str, origin: str):
+def import_bundle(settings: Settings, source: Path, namespace: str, origin: str, label: str | None = None):
     if origin not in ('fixture', 'local_reproduction', 'team_shared') or not namespace.strip() or len(namespace)>128:
         raise ValueError('namespace와 origin을 명시해주세요.')
     sha = None
+    # An uploaded run is read from a temporary folder; keep the sender's path in the record.
+    recorded = label or source
     try:
         path, sha, manifest = snapshot(source, settings.state/'objects')
         b = parse(path, sha, manifest)
     except (InvalidBundle, OSError) as e:
         diagnostic = {'code': e.code if isinstance(e, InvalidBundle) else 'file_io', 'message': str(e)}
         with settings.connect() as conn:
-            attempt(conn, source, namespace, sha, None, 'invalid', diagnostic)
+            attempt(conn, recorded, namespace, sha, None, 'invalid', diagnostic)
         return {'status':'invalid', 'bundle_sha256':sha, **diagnostic}
     run = uid('run', namespace, b.source_id)
     with settings.connect() as conn:
@@ -72,7 +74,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str)
             status = 'duplicate' if same else 'conflict'
             message = '이미 저장한 동일 결과입니다.' if same else '동일 원본 ID의 내용 또는 출처 분류가 다릅니다. 기존 실행은 보존했습니다.'
             details = {'message':message, 'existing_bundle':old['bundle_sha256'], 'incoming_bundle':sha}
-            attempt(conn, source, namespace, sha, old['run_id'], status, details)
+            attempt(conn, recorded, namespace, sha, old['run_id'], status, details)
             return {'status':status, 'run_id':str(old['run_id']), **details}
         asset = uid('asset', namespace, b.asset_id)
         variant = uid('variant', asset, b.asset_hash or 'unrecorded-bundle:'+sha)
@@ -107,7 +109,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str)
             conn.execute('INSERT INTO run_artifacts VALUES(%s,%s,%s,%s,%s,%s,%s,%s)',
                          (uid('artifact',run,f['path']),run,kind,f['path'],str(path/f['path']),
                           f['sha256'],f['bytes'],mime))
-        attempt(conn,source,namespace,sha,run,'imported',{'warnings':b.warnings})
+        attempt(conn,recorded,namespace,sha,run,'imported',{'warnings':b.warnings})
     return {'status':'imported','run_id':str(run),'metrics':len(b.metrics),'warnings':b.warnings}
 
 
