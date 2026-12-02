@@ -46,6 +46,7 @@
 
 ```bash
 .devcontainer/docker/storage/storage.sh list                 # 버킷 내용 요약
+.devcontainer/docker/storage/storage.sh list --files --prefix harness/   # 파일 경로 모두 보기
 .devcontainer/docker/storage/storage.sh pull                 # 버킷에만 있거나 바뀐 파일 받기 (SHA-256 검증)
 .devcontainer/docker/storage/storage.sh push                 # 로컬에만 있거나 바뀐 파일 올리기
 .devcontainer/docker/storage/storage.sh pull --prefix runs/simasset-env-v4.2/   # 일부만
