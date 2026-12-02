@@ -35,6 +35,7 @@
     storage/                  # MinIO 공유 버킷 (compose와 별개)
       storage.sh              # 팀원: review/evidence 올리기·받기 (push / pull / list)
       sync.py
+      import_remote.py        # 팀원: 서버 DB로 가져오기 (storage.sh import)
       setup-minio.sh          # 관리자, 처음 한 번: 버킷·버킷 전용 공용 계정 만들기
       setup_minio.py
       storage.Dockerfile      # MinIO 공식 Python SDK (mc는 오픈소스 배포 종료)
@@ -59,7 +60,6 @@
 - 올릴 때마다 버킷 루트의 `manifest.json`에 전체 파일 목록·크기·SHA-256을 다시 씁니다.
 - ZIP 파일은 올리지 않습니다. 압축을 푼 폴더만 공유합니다.
 - `push`·`pull`은 파일을 지우지 않습니다. 버킷에서 빼야 할 때는 정확한 경로를 지정해 `storage.sh remove <경로>...`를 실행합니다. 버킷은 버전 관리가 켜져 있어, 지우거나 덮어쓴 파일도 이전 버전으로 남습니다.
-- 받은 결과를 DB에 넣는 일(`simasset-review import`)은 서버 컴퓨터에서 합니다.
 
 MinIO 버킷과 공용 계정은 MinIO 관리자가 처음 한 번만 만듭니다. `.env`의 `MINIO_ACCESS_KEY`·`MINIO_SECRET_KEY`에 관리자 키를 잠시 넣고 `.devcontainer/docker/storage/setup-minio.sh`를 실행합니다. 스크립트가 하는 일은 다음과 같습니다.
 
@@ -68,6 +68,21 @@ MinIO 버킷과 공용 계정은 MinIO 관리자가 처음 한 번만 만듭니�
 3. 새 키로 권한을 확인한 뒤 `.env`의 두 키를 새 계정 키로 바꿉니다.
 
 팀원은 `.env.sample`의 MinIO 항목에 받은 값만 채웁니다.
+
+### 다른 컴퓨터에서 DB로 가져오기
+
+팀원 컴퓨터에 있는 결과를 서버로 보내면 서버가 검증하고 DB에 넣습니다. 영상 등 근거 파일도 서버에 저장됩니다. `.env`에 서버의 `PUBLIC_HOST`, `PUBLIC_REVIEW_PORT`, `REVIEW_AUTH_USER`, `REVIEW_AUTH_PASSWORD`가 필요합니다.
+
+```bash
+.devcontainer/docker/storage/storage.sh import results/<하네스>/<검사> --dry-run   # 보낼 실행 수만 확인
+.devcontainer/docker/storage/storage.sh import results/<하네스>/<검사>
+```
+
+- `results/<하네스>/` 아래에서는 `<하네스>`가 namespace입니다. 다른 폴더는 `--namespace`를 적습니다. `origin` 기본값은 `team_shared`입니다.
+- 가져온 실행은 수정할 수 없습니다. 먼저 `audit`으로 확인합니다.
+- 다시 실행해도 이미 가져온 실행은 `duplicate`가 됩니다. 내용이 다르면 `conflict`로 남고 기존 실행은 바뀌지 않습니다.
+- 버킷에는 올리지 않습니다. 공유하려면 `push`도 실행합니다.
+- 서버 컴퓨터에서는 아래 `simasset-review import`를 씁니다.
 
 데이터 위치:
 
