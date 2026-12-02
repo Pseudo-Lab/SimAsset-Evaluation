@@ -22,6 +22,8 @@ STATUSES = {'ok': 'completed', 'unsettled': 'completed', 'diverged': 'completed'
             'not_applicable': 'skipped'}
 FIELDS = ['run_id', 'asset_id', 'asset_sha256', 'test', 'material', 'condition',
           'seed', 'status', 'metric', 'value', 'unit']
+COMMON_STAMP_FIELDS = ('common_version', 'common_hash')
+STAMPED_SUMMARY_FIELDS = [FIELDS[0], *COMMON_STAMP_FIELDS, *FIELDS[1:]]
 TS_FIELDS = ['t', 'x', 'y', 'z', 'qw', 'qx', 'qy', 'qz', 'vx', 'vy', 'vz',
              'wx', 'wy', 'wz', 'ncon', 'max_pen']
 TS_UNITS = {'t': 's', 'x': 'mm', 'y': 'mm', 'z': 'mm', 'q*': 'unit quaternion (world)',
@@ -153,14 +155,16 @@ def read_json(path):
     return data
 
 
-def csv_rows(path, required):
+def csv_rows(path, required, *alternate_headers):
     if path.stat().st_size > 32 * 1024 * 1024:
         fail('file_too_large', f'{path.name}: CSV 32 MiB 제한을 넘었습니다.')
+    headers = (required, *alternate_headers)
     try:
         with path.open(encoding='utf-8-sig', newline='') as f:
             reader = csv.DictReader(f)
-            if reader.fieldnames != required:
-                fail('csv_columns', f'{path.name}: 열 순서가 {required}와 달라 다른 출력 버전일 수 있습니다.')
+            if reader.fieldnames not in headers:
+                expected = ' 또는 '.join('[' + ', '.join(header) + ']' for header in headers)
+                fail('csv_columns', f'{path.name}: 지원되는 열 순서는 {expected}입니다.')
             rows = list(reader)
     except (UnicodeError, csv.Error) as e:
         fail('invalid_csv', f'{path.name}: {e}')
@@ -277,10 +281,20 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         if not (path/name).is_file():
             fail('missing_file', f'{name}이 없습니다. 해당 실행의 파일을 다시 받아주세요.')
     meta = read_json(path/'meta.json')
-    rows = csv_rows(path/'summary.csv', FIELDS)
+    rows = csv_rows(path/'summary.csv', FIELDS, STAMPED_SUMMARY_FIELDS)
     base = rows[0]
     if any(any(r[k] != base[k] for k in FIELDS[:8]) for r in rows):
         fail('mixed_run', '하나의 summary.csv에 다른 실행·에셋·조건·상태가 섞였습니다.')
+    stamp = {}
+    if 'common_version' in base:
+        stamp = {key: base[key] for key in COMMON_STAMP_FIELDS}
+        if not stamp['common_version'].strip() or not re.fullmatch('[0-9a-fA-F]{8}', stamp['common_hash']):
+            fail('invalid_common_stamp', 'summary.csv에 공통규약 버전과 8자리 16진수 해시가 필요합니다.')
+        if any(row[key] != value for row in rows[1:] for key, value in stamp.items()):
+            fail('mixed_run', '하나의 summary.csv에 다른 공통규약 버전 또는 해시가 섞였습니다.')
+        for key, value in stamp.items():
+            if key in meta and meta[key] != value:
+                fail('metadata_mismatch', f'meta.json의 {key}가 summary.csv와 다릅니다.')
     v4 = V4_MARKER in meta
     profiles = V4_PROFILES if v4 else PROFILES
     if base['test'] not in profiles:
@@ -314,7 +328,9 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         warnings.append('하네스 commit이 없습니다. 보관된 출력과 어댑터 버전으로 추적합니다.')
     if v4 and meta[V4_MARKER] is True:
         warnings.append('하네스에 commit하지 않은 수정이 있는 상태로 실행했습니다. commit만으로는 코드를 재현할 수 없습니다.')
-    warnings.append('원본에 명시적인 규약 버전·반복 번호·실행 시작/종료 시각이 없습니다. 가져온 시각을 실행 시각으로 대체하지 않습니다.')
+    if not all(stamp.get(key) or meta.get(key) for key in COMMON_STAMP_FIELDS):
+        warnings.append('원본의 공통규약 버전 또는 해시가 미기록입니다.')
+    warnings.append('실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.')
     metrics, seen = [], set()
     for row in rows:
         name, raw, unit = row['metric'], row['value'], row['unit']
@@ -366,6 +382,7 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     excluded = {'run_id', 'seed', 'mujoco', 'python', 'os', 'git_commit', V4_MARKER, 'error',
                 'perturb', 'rest_pose_quat', 'rest_settled', 'prediction'}
     config = {k: v for k, v in meta.items() if k not in excluded}
+    config.update(stamp)
     config['asset'] = {k:v for k,v in asset.items() if k != 'path'}
     return Bundle(path, sha256, manifest, base['run_id'] or 'import:'+sha256,
                   base['asset_id'], ah.lower() or None, seed, base['test'], base['status'],

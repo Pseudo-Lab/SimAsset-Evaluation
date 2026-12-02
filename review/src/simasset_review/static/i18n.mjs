@@ -75,6 +75,8 @@ export const english = {
   '원본 실행 ID가 없어 가져오기 ID를 부여했습니다. 같은 실행의 수정본 여부는 별도 확인해야 합니다.':'An import ID was assigned because the source run ID is missing. Check separately whether this is a revision of an existing run.',
   '하네스 commit이 없습니다. 보관된 출력과 어댑터 버전으로 추적합니다.':'No harness commit was recorded. Traceability relies on the stored output and adapter version.',
   '원본에 명시적인 규약 버전·반복 번호·실행 시작/종료 시각이 없습니다. 가져온 시각을 실행 시각으로 대체하지 않습니다.':'The source has no explicit protocol version, repetition index or run start/end times. Import time does not replace execution time.',
+  '원본의 공통규약 버전 또는 해시가 미기록입니다.':'The source is missing the common rules version or hash.',
+  '실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.':'The repetition index and run start and end times are unverified.',
   '영상이 없는 수치 결과입니다. 화면 관찰이 필요한 판정에는 추가 근거가 필요합니다.':'This result contains measurements without video. Assessments requiring visual inspection need additional evidence.',
   '공을 놓은 이후의 관측값이 없습니다. 홈 통과 여부를 확인할 수 없습니다.':'No observations were recorded after the ball was released. Cavity passage cannot be confirmed.',
   '이미 저장한 동일 결과입니다.':'This identical result has already been stored.',
