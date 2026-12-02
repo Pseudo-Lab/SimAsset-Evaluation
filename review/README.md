@@ -11,6 +11,8 @@
 
 가져오기 도구는 `meta.json`의 `git_dirty` 필드가 있으면 v4 출력으로 처리합니다. 검사별 출력 기준은 [공통규약 v4](../docs/검사환경-공통규약-전체본_v4.md)에서 확인하세요.
 
+`summary.csv`는 기존 11열과 `run_id` 뒤에 `common_version`·`common_hash`가 붙은 13열을 지원합니다. 13열의 버전과 8자리 16진수 해시는 실행 내 모든 행에서 일치해야 합니다. `meta.json`에 같은 필드가 있으면 그 값도 대조합니다. 확인한 값은 실행 설정(`config`)에 저장하고 원본 `meta.json`은 그대로 보관합니다.
+
 ## 실행
 
 Python 3.11, uv, PostgreSQL 16 이상이 필요합니다. macOS와 Windows의 WSL Ubuntu에서 PostgreSQL 실행 파일을 준비하는 방법은 [저장소 사용 안내](../CONTRIBUTING.md#로컬에서-실행하고-확인하기)를 참고하세요. 저장소 루트에서 `cd review`로 이동해 아래 명령을 실행합니다.
