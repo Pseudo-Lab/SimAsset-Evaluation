@@ -1,0 +1,187 @@
+# SimAsset 검사 실행 환경 (검사환경 공통규약 v4 기준)
+
+검사환경 공통규약의 코드 구조(9장)를 따른 MuJoCo 검사 모음입니다. 지금 들어 있는 검사는 빗면(incline), 가만히 두기(settle), 떨어뜨리기(drop), 스핀(spin), 집어서 옮기기(pick) 5개입니다. 홈 검사(probe)도 `common/` 을 그대로 쓰고 `tests/probe.py` 만 추가하면 됩니다.
+
+2026-12-01 (v4.4): 채병기님 집어 옮기기 검사를 v4 공통 코드로 옮겼습니다. 그리퍼는 ROBOTIS RH-P12-RN(벌림 106 mm), OnRobot RG6(160 mm) 두 개이고 condition 이 `rhp12_106`, `rg6_160` 입니다. 손바닥과 손가락 몸통을 충돌 형상으로 바꾸고, 그리퍼가 처지지 않게 중력 보상을 넣었습니다.
+
+2026-12-05: 모든 결과에 공통 설정 도장 `common_version`, `common_hash` 가 찍힙니다 (공통규약 v4 7장). `summary.csv` 는 13열이고 `meta.json` 에도 들어갑니다. `common/` 이나 `config.yaml` 의 `common:` 부분을 고치면 `common_hash` 가 바뀌고, 사람이 정하는 번호는 `common/VERSION` 에 적습니다. **`common_hash` 가 같은 결과끼리만 비교합니다.**
+
+v4 에서 바뀐 것: 결과 폴더가 `results/{test}/{asset_id}/{material}_{condition}_seed{n}/` 입니다. 조건이 하나뿐인 검사는 condition 이 `base` 입니다 (빗면 포함). status 에 `not_applicable` 이 추가됐고, meta.json 에 `git_dirty` 가 기록됩니다.
+
+아래 1장(설치) 의 `incline_env` 는 `simasset_env` 로 바꿔 읽으세요.
+
+## 1. 맥북에서 설치 (Apple Silicon)
+
+### 1-1. 터미널 열기
+
+1. `command + space` 를 눌러 Spotlight 를 엽니다.
+2. `터미널` (Terminal) 을 입력하고 `return` 을 누릅니다.
+
+### 1-2. 지금 버전 확인
+
+터미널에 아래 세 줄을 한 줄씩 붙여 넣고 `return` 을 누릅니다.
+
+```
+uname -m
+python3 --version
+python3 -c "import mujoco; print(mujoco.__version__)"
+```
+
+- 첫 줄이 `arm64` 이면 Apple Silicon 입니다.
+- 둘째 줄이 `Python 3.11.x` 또는 `Python 3.12.x` 면 1-4 로 갑니다. `3.9.x` 처럼 더 낮거나 `command not found` 가 나오면 1-3 을 합니다.
+- 셋째 줄이 `ModuleNotFoundError` 면 MuJoCo 가 없는 것입니다. 1-5 에서 설치되니 그대로 둡니다.
+
+### 1-3. Python 3.12 설치 (필요할 때만)
+
+1. 브라우저에서 python.org 의 다운로드(Downloads) → macOS 로 갑니다.
+2. Python 3.12 의 "macOS 64-bit universal2 installer" 를 받습니다.
+3. 받은 `.pkg` 파일을 더블클릭하고 계속(Continue) → 동의(Agree) → 설치(Install) 를 누릅니다.
+4. 터미널을 새로 열고 `python3.12 --version` 을 입력해 `Python 3.12.x` 가 나오는지 확인합니다.
+
+### 1-4. 코드 풀기
+
+받은 `incline_env.zip` 이 다운로드(Downloads) 폴더에 있다고 가정합니다.
+
+```
+mkdir -p ~/dev
+cd ~/dev
+unzip ~/Downloads/incline_env.zip
+cd incline_env
+```
+
+### 1-5. 가상환경과 패키지
+
+```
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -c "import mujoco, sys; print('mujoco', mujoco.__version__, '/ python', sys.version.split()[0])"
+```
+
+마지막 줄이 `mujoco 4.0.1 / python 3.12.x` 처럼 나오면 됩니다. MuJoCo 4.0.1 은 Python 3.11 이상이 필요하고(3.10 지원 종료), Intel Mac 용 설치 파일이 없습니다(Apple Silicon Mac, Windows, Linux 만).
+
+`pip install "mujoco[usd]"` 처럼 `[usd]` 를 붙여 설치하지 마세요. USD 파일 변환에만 필요한 확장인데, Linux 화면 없는 서버(osmesa)에서는 `import mujoco` 하자마자 멈춥니다(2026-12-01 확인). USD 변환이 필요하면 가상환경을 따로 만들어 거기에만 설치합니다. 검사 실행기는 설치된 MuJoCo 가 `common/config.yaml` 의 `mujoco_version` 과 다르면 멈춥니다. (1-2 에서 python3 가 이미 3.11 이나 3.12 였다면 `python3.12` 대신 `python3` 를 써도 됩니다.)
+
+터미널을 새로 열 때마다 `cd ~/dev/incline_env` 와 `source .venv/bin/activate` 를 먼저 합니다.
+
+## 2. 실행
+
+모든 검사는 `run_test.py <검사 이름>` 으로 돌립니다. 빗면은 예전처럼 `run_incline.py` 도 됩니다.
+
+```
+python assets/samples/make_samples.py                         # 샘플 에셋 10종 만들기 (처음 한 번)
+python run_test.py settle assets/samples/*.xml                # 가만히 두기
+python run_test.py drop   assets/samples/*.xml                # 떨어뜨리기
+python run_test.py spin   assets/samples/*.xml                # 스핀 (축 3개 x seed 10 이라 10분 안팎)
+python run_test.py pick   assets/samples/*.xml                # 집어 옮기기 (그리퍼 2종 x seed 10)
+python run_test.py drop my_asset.xml --seeds 3 --no-video     # 내 에셋 빠르게 확인
+```
+
+LIBERO 에셋은 `tools/convert_libero.py` 로 변환한 `*_sim.xml` 을 넣습니다 (변환본은 저장소에 올리지 않음).
+
+결과 페이지: `results/<검사>/index.html` 을 브라우저로 엽니다.
+
+빗면만 따로 돌릴 때:
+
+```
+python assets/samples/make_samples.py                     # 샘플 에셋 7종 만들기 (처음 한 번)
+python run_incline.py assets/samples/*.xml                # 샘플 7종 x seed 10, 영상은 seed 0 만
+python run_incline.py my_asset.xml --seeds 3 --no-video   # 내 에셋 빠르게 확인
+python run_incline.py my_asset.xml --material glass       # materials.yaml 값으로 접촉값 덮어쓰기
+```
+
+영상 만들기에서 OpenGL 오류가 나면 `--no-video` 로 먼저 수치만 확인하세요. (macOS 영상 렌더링은 아직 실제로 확인하지 못했습니다.)
+
+## 3. 결과 보기
+
+`results/incline/index.html` 은 서버 없이 브라우저로 여는 파일입니다.
+
+- 터미널: `open results/incline/index.html`
+- 또는 Finder 에서 `dev` → `incline_env` → `results` → `incline` → `index.html` 더블클릭
+
+에셋별 표, 개요 그래프, 실행별 그래프와 영상이 한 페이지에 나옵니다. 영상과 그래프는 같은 폴더 안 파일을 상대 경로로 불러오므로 `results` 폴더 구조를 그대로 두고 여세요.
+
+창에서 직접 움직임을 보려면:
+
+```
+mjpython view_incline.py assets/samples/block_mu03.xml      # macOS 는 python 대신 mjpython
+```
+
+## 4. 빗면 검사가 하는 일 (방식 B: 고정 각도에서 가속도 재기)
+
+| 단계 | 내용 |
+| --- | --- |
+| 1. 평평한 바닥에서 안착 | 빗면에서 먼 바닥(x=3 m)에 놓고 에셋이 스스로 고르는 자세(rest pose)를 얻습니다 |
+| 2. 예측 | 파일의 μ 와 질량중심, 1단계 받침점으로 운동 모드(sliding / toppling / rolling / static)와 가속도 `a = g(sinθ − μcosθ)` 를 예측합니다 |
+| 3. 빗면에 놓기 | 그 자세를 45° 돌려 빗면 위쪽 끝 근처, 표면 2 mm 위에 놓습니다. seed 마다 기울기 ±2°, 위치 ±1 mm 를 흔듭니다 |
+| 4. 빗면 구간 | 빗면 방향 속도에 직선을 맞춰 가속도를 구하고 `μ_k = (g sinθ − a)/(g cosθ)` 로 역산합니다 |
+| 5. 바닥 구간 | 빗면을 내려온 뒤 바닥(z=0)에서 멈출 때까지 기록하고, 빗면 아래 끝(x=0)에서 멈춘 곳까지 거리(run-out)를 잽니다 |
+
+장면: 바닥 plane (z=0) 은 공통 scene.xml 그대로이고, 빗면은 이 검사만 쓰는 고정 box 입니다 (길이 0.4 m, 폭 0.3 m, 두께 2 cm, 45°). 빗면 아래 끝이 원점에서 바닥과 만나고 내리막은 +x 방향입니다.
+
+## 5. 빗면 주요 지표 (summary.csv)
+
+| metric | 단위 | 뜻 |
+| --- | --- | --- |
+| `mode_pred` / `motion_mode` | | 빗면 위 예측 / 관측 운동 모드 |
+| `mode_match` | 0/1 | 일치 여부 |
+| `mu_k_eff`, `mu_k_err_pct` | , % | (sliding 일 때) 역산한 μ_k, 파일 μ 대비 오차 |
+| `accel_err_pct` | % | 예측 가속도 대비 오차 |
+| `max_lift_mm` | mm | 미끄러지는 동안 빗면 법선 방향으로 뜬 최대 높이 |
+| `max_tilt_on_ramp_deg` | deg | 빗면 위 최대 기울어짐 |
+| `ramp_exit_speed_mm_s` | mm/s | 바닥에 닿기 직전 속도 |
+| `landing_speed_loss_pct` | % | 빗면 끝 모서리에서 바닥에 부딪히며 잃은 속도 |
+| `runout_mm` | mm | 빗면 아래 끝(x=0)에서 멈춘 질량중심까지 수평 거리 |
+| `lateral_drift_mm` | mm | 옆(y)으로 샌 거리 |
+| `settle_time_s` | s | 정지 판정 시각 |
+| `peak_pen` | mm | 실행 중 최대 관통 깊이 (참고값) |
+| `rest_pen` | mm | 정지 판정 후 0.5 s 평균 관통 깊이 (참고값) |
+| `energy_increase_pct` | % | 놓은 순간 대비 에너지 최대 증가. 5% 를 넘으면 `diverged` |
+
+`status`: `ok`, `unsettled` (8 s 안에 안 멈춤, 예: 굴러가는 구), `diverged`, `missing_inertial`, `error`
+
+결과 폴더는 `results/incline/{asset_id}/{material}_base_seed{n}/` 이고, 실행마다 `summary.csv`, `timeseries.csv`(공통 16열), `timeseries_incline.csv`(빗면 전용 열), `meta.json`, `plot.png`, 영상 2벌(seed 0)이 들어갑니다. mm 지표는 `_pct_diag`(바운딩박스 대각선 대비 %) 값이 함께 기록됩니다.
+
+## 6. 에셋 파일 형식 (현재 가정)
+
+- MJCF(.xml) 하나. `worldbody` 아래 첫 body 가 에셋입니다.
+- 모든 body 에 `<inertial>` 이 있어야 합니다. 없으면 실행하지 않고 `missing_inertial` 로 기록합니다.
+- `contype="0" conaffinity="0"` geom 은 visual(group 1), 나머지는 collision(group 3, priority 1) 으로 처리합니다.
+- 충돌 메시는 미리 볼록 분해한 조각들을 넣습니다 (공통규약 4장).
+- 파일에 적힌 solref, solimp 는 쓰지 않습니다. 모든 에셋에 공통값 solref (0.01, 1.0), solimp (0.99, 0.999, 0.001) 을 덮어쓰고, 원래 값은 meta.json 에 남깁니다. friction 은 파일 값을 씁니다.
+
+## 7. settle, drop, spin
+
+**가만히 두기 (settle)** `tests/settle.py`
+
+- 최저점이 바닥 1 mm 위가 되게 똑바로 놓고 8 s 고정으로 둡니다. 안착해도 끝까지 돌립니다.
+- 주요 지표: `jitter`, `drift` (7~8 s), `jitter_prev` (6~7 s), `amplitude`, `settle_class` (still / settling_late / moving / contact_jitter / wobble), `settle_time_s`, `rest_pen`
+- 계산식은 `common/jitter_metric.py` 맨 위 설명에 있습니다.
+
+**떨어뜨리기 (drop)** `tests/drop.py`
+
+- 최저점이 바닥 0.1 m 위가 되게 똑바로 놓고 떨어뜨립니다. 안착 뒤 1 s 더, 최소 5 s 기록합니다.
+- 주요 지표: `peak_pen`, `rest_pen`, `slide_mm`, `settle_time_s` (첫 접촉부터), `bounce_height_mm`, `n_impacts`, `tilt_final_deg`, `toppled` (20° 초과)
+
+**스핀 (spin)** `tests/spin.py`
+
+- 중력 0, 바닥 1 m 위. 형상(충돌 geom, 균일 밀도)으로 구한 주축 3개를 각각 condition 으로 돌립니다: `geom_axis_min`, `geom_axis_mid`, `geom_axis_max`. 2 회전/s.
+- 주요 지표: `axis_dev_max_deg`, `axis_dev_final_deg`, `expected_stable`
+- 읽는 법: 파일의 관성이 형상과 맞으면 min, max 축 회전은 몇 도 안에서 유지되고, mid 축은 정상 에셋도 뒤집힙니다 (중간축 정리). `expected_stable=1` 인데 축 이탈이 크면 파일의 관성이 형상과 어긋난 것입니다. `expected_stable=undefined` 는 관성이 같은 축이 둘이라 비교할 수 없는 경우입니다.
+- 참고값 `decl_vs_geom_axis_deg`, `inertia_ratio`, `com_offset_mm` 은 원인 설명용 입력값입니다. 판정에 쓰지 않습니다.
+- 에셋 body 가 2개 이상이면 `not_applicable` 입니다.
+
+새 샘플: `sphere_offcom` (질량 중심 1 cm 어긋난 구), `block_rotinertia` (관성 주축을 30° 돌려 적은 블록), `block_swapinertia` (Ixx, Iyy 를 바꿔 적은 블록)
+
+## 8. 폴더
+
+```
+common/   scene.xml config.yaml materials.yaml config.py load_asset.py settle.py metrics.py
+          jitter_metric.py recorder.py writer.py
+tests/    _base.py (settle·drop·spin 공통 도우미) settle.py drop.py spin.py incline.py incline_plot.py
+assets/samples/   make_samples.py 와 샘플 10종
+run_test.py       실행기 (모든 검사)
+run_incline.py    빗면 실행기 (예전 방식)
+report.py         결과 모음 (index.html, overview.png, all_summary.csv)
+view_incline.py   창으로 보기
+```
