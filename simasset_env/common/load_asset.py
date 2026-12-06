@@ -73,6 +73,26 @@ def _iter_bodies(body):
         yield from _iter_bodies(child)
 
 
+
+SAMPLES_DIR = COMMON_DIR.parent / "assets" / "samples"
+
+
+def asset_id_of(asset_path: str | Path) -> str:
+    """결과에 붙일 asset_id 를 정합니다.
+
+    버킷 구조 assets/{asset_id}/ 아래 에셋은 그 폴더 이름을 씁니다. Palatial 은 XML 이
+    모두 model.xml 이라 파일 이름을 쓰면 결과가 겹칩니다(이슈 #22).
+    하네스 샘플(assets/samples/*.xml)과 그 밖의 파일은 지금처럼 XML 파일 이름을 씁니다.
+    """
+    p = Path(asset_path).resolve()
+    if p.parent == SAMPLES_DIR.resolve():
+        return p.stem
+    for d in p.parents:
+        if d.parent.name == "assets":
+            return d.name
+    return p.stem
+
+
 def build_model(asset_path: str | Path, cfg: dict, material: str = "file",
                 materials: dict | None = None,
                 scene_path: str | Path | None = None, scene_hook=None):
@@ -83,7 +103,7 @@ def build_model(asset_path: str | Path, cfg: dict, material: str = "file",
     """
     asset_path = Path(asset_path).resolve()
     scene_path = Path(scene_path or COMMON_DIR / "scene.xml")
-    info = AssetInfo(asset_id=asset_path.stem, path=str(asset_path),
+    info = AssetInfo(asset_id=asset_id_of(asset_path), path=str(asset_path),
                      sha256=sha256_of(asset_path), material=material)
 
     scene = mujoco.MjSpec.from_file(str(scene_path))

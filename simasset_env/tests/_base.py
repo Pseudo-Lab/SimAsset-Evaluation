@@ -17,7 +17,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from common.load_asset import MissingInertialError, build_model, sha256_of
+from common.load_asset import MissingInertialError, asset_id_of, build_model, sha256_of
 from common.metrics import TS_UNITS
 from common.writer import env_meta, run_dir, write_meta, write_summary
 
@@ -36,7 +36,7 @@ class RunResult:
 
 def start_run(test, asset_path, cfg, seed, material, out_root, condition="base"):
     asset_path = Path(asset_path)
-    asset_id = asset_path.stem
+    asset_id = asset_id_of(asset_path)
     run_id = f"{test}-{asset_id}-{material}-{condition}-s{seed}"
     out = run_dir(out_root, test, asset_id, material, seed, condition)
     out.mkdir(parents=True, exist_ok=True)

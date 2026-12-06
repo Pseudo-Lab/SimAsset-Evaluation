@@ -26,7 +26,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from common.load_asset import (MissingInertialError, bbox_diag, build_model,
+from common.load_asset import (MissingInertialError, asset_id_of, bbox_diag, build_model,
                                collision_points_world, sha256_of)
 from common.metrics import (TS_COLS, TS_UNITS, StateSampler, enable_energy, has_nan,
                             linear_fit_slope, total_energy)
@@ -235,7 +235,7 @@ def run_one(asset_path, cfg: dict, seed: int, condition: str, yaw_deg: float, ma
             materials: dict | None = None, out_root="results", video: bool = False,
             plot: bool = True) -> RunResult:
     asset_path = Path(asset_path)
-    asset_id = asset_path.stem
+    asset_id = asset_id_of(asset_path)
     run_id = f"{TEST}-{asset_id}-{material}-{condition}-s{seed}"
     out = run_dir(out_root, TEST, asset_id, material, seed, condition)
     out.mkdir(parents=True, exist_ok=True)
