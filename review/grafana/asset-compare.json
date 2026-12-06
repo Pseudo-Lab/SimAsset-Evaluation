@@ -27,7 +27,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**에셋별 측정값 비교** · 검사와 지표를 고르면 에셋끼리 값을 나란히 봅니다. 영상을 보기 전에 어느 에셋·실행부터 볼지 고르는 보조 화면이며, 통과·불통과 판정은 결과 검토 화면에서 영상을 보고 남깁니다. 처음이면 [사용 안내](https://github.com/Pseudo-Lab/SimAsset-Evaluation/blob/main/review/docs/에셋별_측정값_비교.md)의 따라 해 보기 3개부터 해 보세요.\n\n- 값은 [공통규약 6장](https://github.com/Pseudo-Lab/SimAsset-Evaluation/blob/main/docs/검사환경-공통규약-전체본_v4.md#6-정지-판정과-지표)과 지표 이름의 단위(mm, mm/s, °, %)로 바꿔 보여 줍니다. 0/1 지표(`toppled` 등)는 1인 실행의 비율입니다.\n- **조건**을 고르면 같은 조건의 실행끼리 비교합니다. 여러 조건을 고르면 한 에셋의 해당 조건·seed를 합쳐 계산합니다.\n- 어느 쪽 값이 나쁜지는 지표마다 다르고 기준선도 아직 없습니다. 아래 실행 목록은 크기와 상관없이 **전체 중앙값에서 먼 순서**입니다.\n- 분포 표의 \"값 없음\"은 지표 행은 있지만 계산되지 않은 실행(예: 기준 각도에 도달하지 않음), \"지표 미산출\"은 그 지표 행이 아예 없는 실행입니다. 둘 다 0으로 채우지 않습니다. 둥근 에셋은 구름 저항이 없어 떨림·이동이 크게 나올 수 있습니다(규약 6장)."
+        "content": "**에셋별 측정값 비교** · 검사와 공통 해시를 고른 뒤 지표를 비교합니다. ‘미기록’은 해시를 확인할 수 없는 과거 결과입니다. 영상을 보기 전에 어느 에셋·실행부터 볼지 고르는 보조 화면이며, 통과·불통과 판정은 결과 검토 화면에서 영상을 보고 남깁니다. 처음이면 [사용 안내](https://github.com/Pseudo-Lab/SimAsset-Evaluation/blob/main/review/docs/에셋별_측정값_비교.md)의 따라 해 보기 3개부터 해 보세요.\n\n- 값은 [공통규약 6장](https://github.com/Pseudo-Lab/SimAsset-Evaluation/blob/main/docs/검사환경-공통규약-전체본_v4.md#6-정지-판정과-지표)과 지표 이름의 단위(mm, mm/s, °, %)로 바꿔 보여 줍니다. 0/1 지표(`toppled` 등)는 1인 실행의 비율입니다.\n- **조건**을 고르면 같은 조건의 실행끼리 비교합니다. 여러 조건을 고르면 한 에셋의 해당 조건·seed를 합쳐 계산합니다.\n- 어느 쪽 값이 나쁜지는 지표마다 다르고 기준선도 아직 없습니다. 아래 실행 목록은 크기와 상관없이 **전체 중앙값에서 먼 순서**입니다.\n- 분포 표의 \"값 없음\"은 지표 행은 있지만 계산되지 않은 실행(예: 기준 각도에 도달하지 않음), \"지표 미산출\"은 그 지표 행이 아예 없는 실행입니다. 둘 다 0으로 채우지 않습니다. 둥근 에셋은 구름 저항이 없어 떨림·이동이 크게 나올 수 있습니다(규약 6장)."
       },
       "fieldConfig": {
         "defaults": {},
@@ -56,7 +56,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT asset AS \"에셋\",\n       CASE WHEN max(unit) = 'bool' THEN avg(metric_value)\n            ELSE percentile_cont(0.5) WITHIN GROUP (ORDER BY metric_value) END * ${scale} AS \"대표값\"\nFROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}' AND coalesce(condition, '-') IN (${condition:sqlstring}) AND metric_text IS NULL AND valid\nGROUP BY asset\nORDER BY 2 DESC, 1",
+          "rawSql": "SELECT asset AS \"에셋\",\n       CASE WHEN max(unit) = 'bool' THEN avg(metric_value)\n            ELSE percentile_cont(0.5) WITHIN GROUP (ORDER BY metric_value) END * ${scale} AS \"대표값\"\nFROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_name = '${metric}' AND coalesce(condition, '-') IN (${condition:sqlstring}) AND metric_text IS NULL AND valid\nGROUP BY asset\nORDER BY 2 DESC, 1",
           "format": "table",
           "rawQuery": true
         }
@@ -114,7 +114,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "WITH runs AS (\n  SELECT DISTINCT asset, run_id, execution_status FROM review.v_run_metrics\n  WHERE test_type = '${test}' AND coalesce(condition, '-') IN (${condition:sqlstring})\n), vals AS (\n  SELECT run_id, metric_value, valid FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}' AND metric_text IS NULL\n)\nSELECT runs.asset AS \"에셋\",\n       count(*) AS \"전체 실행\",\n       count(*) FILTER (WHERE vals.valid) AS \"값 있음\",\n       count(*) FILTER (WHERE NOT vals.valid) AS \"값 없음\",\n       count(*) FILTER (WHERE vals.run_id IS NULL) AS \"지표 미산출\",\n       count(*) FILTER (WHERE runs.execution_status <> 'completed') AS \"오류·건너뜀\",\n       min(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최솟값\",\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"중앙값\",\n       avg(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"평균\",\n       max(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최댓값\"\nFROM runs LEFT JOIN vals USING (run_id)\nGROUP BY runs.asset\nORDER BY 1",
+          "rawSql": "WITH runs AS (\n  SELECT DISTINCT asset, run_id, execution_status FROM review.v_run_metrics\n  WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND coalesce(condition, '-') IN (${condition:sqlstring})\n), vals AS (\n  SELECT run_id, metric_value, valid FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_name = '${metric}' AND metric_text IS NULL\n)\nSELECT runs.asset AS \"에셋\",\n       count(*) AS \"전체 실행\",\n       count(*) FILTER (WHERE vals.valid) AS \"값 있음\",\n       count(*) FILTER (WHERE NOT vals.valid) AS \"값 없음\",\n       count(*) FILTER (WHERE vals.run_id IS NULL) AS \"지표 미산출\",\n       count(*) FILTER (WHERE runs.execution_status <> 'completed') AS \"오류·건너뜀\",\n       min(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최솟값\",\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"중앙값\",\n       avg(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"평균\",\n       max(metric_value) FILTER (WHERE vals.valid) * ${scale} AS \"최댓값\"\nFROM runs LEFT JOIN vals USING (run_id)\nGROUP BY runs.asset\nORDER BY 1",
           "format": "table",
           "rawQuery": true
         }
@@ -171,7 +171,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "WITH runs AS (\n  SELECT asset, coalesce(condition, '-') AS condition, seed, run_id, metric_value * ${scale} AS v\n  FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}' AND coalesce(condition, '-') IN (${condition:sqlstring}) AND metric_text IS NULL AND valid\n), mid AS (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY v) AS v FROM runs)\nSELECT runs.asset AS \"에셋\", runs.condition AS \"조건\", runs.seed, runs.v AS \"값\", runs.v - mid.v AS \"전체 중앙값과 차이\", runs.run_id\nFROM runs CROSS JOIN mid\nORDER BY abs(runs.v - mid.v) DESC, runs.run_id\nLIMIT 30",
+          "rawSql": "WITH runs AS (\n  SELECT asset, coalesce(condition, '-') AS condition, seed, run_id, metric_value * ${scale} AS v\n  FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_name = '${metric}' AND coalesce(condition, '-') IN (${condition:sqlstring}) AND metric_text IS NULL AND valid\n), mid AS (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY v) AS v FROM runs)\nSELECT runs.asset AS \"에셋\", runs.condition AS \"조건\", runs.seed, runs.v AS \"값\", runs.v - mid.v AS \"전체 중앙값과 차이\", runs.run_id\nFROM runs CROSS JOIN mid\nORDER BY abs(runs.v - mid.v) DESC, runs.run_id\nLIMIT 30",
           "format": "table",
           "rawQuery": true
         }
@@ -250,6 +250,21 @@
         "includeAll": false
       },
       {
+        "name": "protocol",
+        "label": "공통 해시",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "simasset-local-postgres"
+        },
+        "query": "SELECT coalesce(common_hash, '미기록') FROM review.v_run_metrics WHERE test_type = '${test}' GROUP BY 1 ORDER BY max(imported_at) DESC, 1",
+        "definition": "SELECT coalesce(common_hash, '미기록') FROM review.v_run_metrics WHERE test_type = '${test}' GROUP BY 1 ORDER BY max(imported_at) DESC, 1",
+        "refresh": 1,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false
+      },
+      {
         "name": "metric",
         "label": "지표",
         "type": "query",
@@ -257,10 +272,10 @@
           "type": "grafana-postgresql-datasource",
           "uid": "simasset-local-postgres"
         },
-        "query": "SELECT metric_name FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_text IS NULL GROUP BY metric_name HAVING max(metric_value) > min(metric_value) ORDER BY 1",
-        "definition": "SELECT metric_name FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_text IS NULL GROUP BY metric_name HAVING max(metric_value) > min(metric_value) ORDER BY 1",
+        "query": "SELECT metric_name FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_text IS NULL GROUP BY metric_name HAVING count(metric_value) > 0 ORDER BY (max(metric_value) > min(metric_value)) DESC, 1",
+        "definition": "SELECT metric_name FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_text IS NULL GROUP BY metric_name HAVING count(metric_value) > 0 ORDER BY (max(metric_value) > min(metric_value)) DESC, 1",
         "refresh": 1,
-        "sort": 1,
+        "sort": 0,
         "multi": false,
         "includeAll": false
       },
@@ -272,8 +287,8 @@
           "type": "grafana-postgresql-datasource",
           "uid": "simasset-local-postgres"
         },
-        "query": "SELECT DISTINCT coalesce(condition, '-') FROM review.v_run_metrics WHERE test_type = '${test}' ORDER BY 1",
-        "definition": "SELECT DISTINCT coalesce(condition, '-') FROM review.v_run_metrics WHERE test_type = '${test}' ORDER BY 1",
+        "query": "SELECT DISTINCT coalesce(condition, '-') FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} ORDER BY 1",
+        "definition": "SELECT DISTINCT coalesce(condition, '-') FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} ORDER BY 1",
         "refresh": 1,
         "sort": 1,
         "multi": true,
@@ -295,8 +310,8 @@
           "type": "grafana-postgresql-datasource",
           "uid": "simasset-local-postgres"
         },
-        "query": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN 100\n            WHEN '${metric}' LIKE '%\\_m' THEN 1\n            WHEN max(unit) IN ('m', 'm/s') THEN 1000\n            WHEN max(unit) = 'rad' THEN 180 / pi()\n            WHEN max(unit) = 'rad/s' THEN 1 / (2 * pi())\n            ELSE 1 END FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}'",
-        "definition": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN 100\n            WHEN '${metric}' LIKE '%\\_m' THEN 1\n            WHEN max(unit) IN ('m', 'm/s') THEN 1000\n            WHEN max(unit) = 'rad' THEN 180 / pi()\n            WHEN max(unit) = 'rad/s' THEN 1 / (2 * pi())\n            ELSE 1 END FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}'",
+        "query": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN 100\n            WHEN '${metric}' LIKE '%\\_m' THEN 1\n            WHEN max(unit) IN ('m', 'm/s') THEN 1000\n            WHEN max(unit) = 'rad' THEN 180 / pi()\n            WHEN max(unit) = 'rad/s' THEN 1 / (2 * pi())\n            ELSE 1 END FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_name = '${metric}'",
+        "definition": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN 100\n            WHEN '${metric}' LIKE '%\\_m' THEN 1\n            WHEN max(unit) IN ('m', 'm/s') THEN 1000\n            WHEN max(unit) = 'rad' THEN 180 / pi()\n            WHEN max(unit) = 'rad/s' THEN 1 / (2 * pi())\n            ELSE 1 END FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_name = '${metric}'",
         "refresh": 1,
         "sort": 0,
         "multi": false,
@@ -311,8 +326,8 @@
           "type": "grafana-postgresql-datasource",
           "uid": "simasset-local-postgres"
         },
-        "query": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN '%'\n            WHEN '${metric}' LIKE '%\\_m' THEN 'm'\n            WHEN max(unit) = 'm' THEN 'mm'\n            WHEN max(unit) = 'm/s' THEN 'mm/s'\n            WHEN max(unit) = 'rad' THEN '°'\n            WHEN max(unit) = 'rad/s' THEN 'rev/s'\n            WHEN max(unit) = 'bool' THEN '1인 비율'\n            WHEN max(unit) = '1' THEN '단위 없음'\n            ELSE max(unit) END FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}'",
-        "definition": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN '%'\n            WHEN '${metric}' LIKE '%\\_m' THEN 'm'\n            WHEN max(unit) = 'm' THEN 'mm'\n            WHEN max(unit) = 'm/s' THEN 'mm/s'\n            WHEN max(unit) = 'rad' THEN '°'\n            WHEN max(unit) = 'rad/s' THEN 'rev/s'\n            WHEN max(unit) = 'bool' THEN '1인 비율'\n            WHEN max(unit) = '1' THEN '단위 없음'\n            ELSE max(unit) END FROM review.v_run_metrics WHERE test_type = '${test}' AND metric_name = '${metric}'",
+        "query": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN '%'\n            WHEN '${metric}' LIKE '%\\_m' THEN 'm'\n            WHEN max(unit) = 'm' THEN 'mm'\n            WHEN max(unit) = 'm/s' THEN 'mm/s'\n            WHEN max(unit) = 'rad' THEN '°'\n            WHEN max(unit) = 'rad/s' THEN 'rev/s'\n            WHEN max(unit) = 'bool' THEN '1인 비율'\n            WHEN max(unit) = '1' THEN '단위 없음'\n            ELSE max(unit) END FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_name = '${metric}'",
+        "definition": "SELECT CASE WHEN '${metric}' LIKE '%\\_pct%' THEN '%'\n            WHEN '${metric}' LIKE '%\\_m' THEN 'm'\n            WHEN max(unit) = 'm' THEN 'mm'\n            WHEN max(unit) = 'm/s' THEN 'mm/s'\n            WHEN max(unit) = 'rad' THEN '°'\n            WHEN max(unit) = 'rad/s' THEN 'rev/s'\n            WHEN max(unit) = 'bool' THEN '1인 비율'\n            WHEN max(unit) = '1' THEN '단위 없음'\n            ELSE max(unit) END FROM review.v_run_metrics WHERE test_type = '${test}' AND coalesce(common_hash, '미기록') = ${protocol:sqlstring} AND metric_name = '${metric}'",
         "refresh": 1,
         "sort": 0,
         "multi": false,

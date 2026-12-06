@@ -118,6 +118,7 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
         return conn.execute('''SELECT r.run_id,r.source_run_id,r.origin,r.seed,r.source_status,
          r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
+         nullif(lower(c.config->>'common_hash'), '') AS common_hash,
          (SELECT count(*) FROM v_current_judgments j WHERE j.run_id=r.run_id) AS judgments,
          (SELECT count(*) FROM run_artifacts ar WHERE ar.run_id=r.run_id AND ar.artifact_type='video') AS videos
          FROM test_runs r JOIN test_cases c USING(case_id) JOIN asset_variants av USING(variant_id)
