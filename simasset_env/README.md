@@ -79,6 +79,18 @@ python run_test.py drop my_asset.xml --seeds 3 --no-video     # 내 에셋 빠�
 
 LIBERO 에셋은 `tools/convert_libero.py` 로 변환한 `*_sim.xml` 을 넣습니다 (변환본은 저장소에 올리지 않음).
 
+Palatial MuJoCo export(`articulation/mjcf/model.xml`)는 `tools/convert_palatial.py` 로 검사용 파일을 만듭니다 (변환본은 저장소에 올리지 않음).
+
+```
+python tools/convert_palatial.py <압축 푼 에셋 폴더> palatial_d00054-bowl-593240
+```
+
+- 부품이 여러 개면 export 의 상대 위치 그대로 강체 하나로 합칩니다 (뚜껑, 받침 등 포함).
+- 모든 부품에 `<inertial>` 이 있으면 평행축 정리로 합친 값을 쓰고 `<asset_id>.xml` 로 저장합니다.
+- `<inertial>` 이 없으면 충돌 geom 만으로 MuJoCo 가 계산한 값(밀도 1000 kg/m³)을 쓰고 `<asset_id>_sim.xml` 로 저장합니다.
+- 텍스처는 빼고 색만 남깁니다. 별도 충돌 메시가 없는 SimReady 에셋은 시각 메시가 그대로 충돌 형상(볼록 껍질)이 됩니다.
+- Palatial MJCF 에는 friction 이 없어 MuJoCo 기본값 1.0 이 적용됩니다. 물성 json 의 마찰 추정값은 옮기지 않습니다.
+
 결과 페이지: `results/<검사>/index.html` 을 브라우저로 엽니다.
 
 빗면만 따로 돌릴 때:
