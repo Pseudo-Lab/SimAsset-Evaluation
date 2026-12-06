@@ -43,14 +43,27 @@
 
 ### MinIO 공유 버킷으로 결과 주고받기
 
-`review/evidence` 폴더와 버킷이 같은 구조입니다. 예를 들어 버킷의 `runs/<이름>/...`는 로컬의 `review/evidence/runs/<이름>/...`입니다. 접속 정보는 `.env`의 `MINIO_*` 값을 씁니다.
+`review/evidence` 폴더와 버킷이 같은 구조입니다. 예를 들어 버킷의 `results/<하네스>/...`는 로컬의 `review/evidence/results/<하네스>/...`입니다. 접속 정보는 `.env`의 `MINIO_*` 값을 씁니다.
+
+버킷 구조는 [이슈 #6](https://github.com/Pseudo-Lab/SimAsset-Evaluation/issues/6)에서 정했습니다.
+
+```
+harness/<하네스>/                     # 하네스 코드
+assets/{asset_id}/                    # 원본 에셋. 고친 에셋은 provenance.json 포함
+results/<하네스>/                     # = DB namespace (예: simasset_env_v4.2, probe_env)
+  {test}/{asset_id}/
+    expected.json                     # 있어야 할 실행과 필수 파일. 올린 사람이 관리
+    {material}_{condition}_seed{n}/   # 공통규약 v4 경로
+```
+
+하네스 보고서(`index.html`, `overview.png`, `all_summary.csv`), 로그, ZIP, 재현·비교용 재실행은 올리지 않습니다.
 
 ```bash
 .devcontainer/docker/storage/storage.sh list                 # 버킷 내용 요약
 .devcontainer/docker/storage/storage.sh list --files --prefix harness/   # 파일 경로 모두 보기
 .devcontainer/docker/storage/storage.sh pull                 # 버킷에만 있거나 바뀐 파일 받기 (SHA-256 검증)
 .devcontainer/docker/storage/storage.sh push                 # 로컬에만 있거나 바뀐 파일 올리기
-.devcontainer/docker/storage/storage.sh pull --prefix runs/simasset-env-v4.2/   # 일부만
+.devcontainer/docker/storage/storage.sh pull --prefix results/simasset_env_v4.2/   # 일부만
 .devcontainer/docker/storage/storage.sh push --dry-run       # 옮길 파일 수만 확인
 .devcontainer/docker/storage/storage.sh verify               # 서버에 저장된 내용과 로컬 파일 대조 (내려받지 않음)
 ```
@@ -79,8 +92,8 @@ MinIO 버킷과 공용 계정은 MinIO 관리자가 처음 한 번만 만듭니�
 ```
 
 - `results/<하네스>/` 아래에서는 `<하네스>`가 namespace입니다. 다른 폴더는 `--namespace`를 적습니다. `origin` 기본값은 `team_shared`입니다.
-- 등록한 실행은 수정할 수 없습니다. 먼저 `audit`으로 확인합니다.
-- 다시 실행해도 이미 등록한 실행은 `duplicate`가 됩니다. 내용이 다르면 `conflict`로 남고 기존 실행은 바뀌지 않습니다.
+- 먼저 `audit`으로 확인합니다.
+- 다시 실행해도 이미 등록한 실행은 `duplicate`가 됩니다. 내용이 다르면 `conflict`로 남고 기존 실행은 바뀌지 않습니다. 새 내용으로 바꾸려면 [DB에서 실행 지우기](#db에서-기록-고치기와-지우기)로 기존 실행을 지운 뒤 다시 등록합니다.
 - `import`는 버킷에 올리지 않습니다. 파일을 공유하려면 `push`도 실행합니다.
 - 서버 컴퓨터에서는 아래 `simasset-review import`를 씁니다.
 
@@ -140,13 +153,15 @@ MinIO 버킷과 공용 계정은 MinIO 관리자가 처음 한 번만 만듭니�
 
 ### 팀 공유 샘플 묶음 (가져오기 완료)
 
-`SimAsset_결과검토_재현묶음_20261118_v3.zip`(홈 검사 샘플 6건, 영상 8개)을 `review/evidence/shared/`에 풀어 두었습니다. 묶음 `읽어주세요.md`의 namespace·origin 그대로 가져왔습니다. 같은 명령을 다시 실행하면 6건 모두 `duplicate`로 처리됩니다.
+`SimAsset_결과검토_재현묶음_20261118_v3.zip`(홈 검사 샘플 6건, 영상 8개)의 결과는 `results/probe_env/probe/`에 있습니다. 묶음의 `읽어주세요.md`와 `검증목록.json`은 샘플 수정 내역이라 `results/probe_env/`에 함께 두었고, 묶음의 `expected.json`은 에셋 폴더마다 나눴습니다. 같은 명령을 다시 실행하면 6건 모두 `duplicate`로 처리됩니다.
 
 ```bash
-S=/data/results/shared/SimAsset_결과검토_재현묶음_20261118_v3/samples
-.devcontainer/docker/compose.sh exec app simasset-review audit "$S/results" --expected "$S/expected.json"
-.devcontainer/docker/compose.sh exec app simasset-review import "$S/results" --recursive \
-  --namespace probe-share-20261118 --origin local_reproduction
+P=/data/results/results/probe_env/probe
+for a in mug_cad bowl_cad solid_cyl; do
+  .devcontainer/docker/compose.sh exec app simasset-review audit "$P/$a" --expected "$P/$a/expected.json"
+done
+.devcontainer/docker/compose.sh exec app simasset-review import "$P" --recursive \
+  --namespace probe_env --origin local_reproduction
 ```
 
 ### 공유 하네스로 결과 만들기 (영상 포함)
@@ -164,9 +179,34 @@ unzip probe_env.zip -d review/evidence/harness/
   --recursive --namespace probe-check-01 --origin local_reproduction
 ```
 
-빗면 검사는 `review/docs/환경비교_실행안내.md`의 `scripts/benchmark.py source ... --video`를 같은 방식으로 실행합니다.
+빗면 검사는 `review/docs/환경비교_실행안내.md`의 `scripts/benchmark.py source ... --video`를 같은 방식으로 실행합니다. 이렇게 만든 재현용 결과는 버킷에 올리지 않으므로 `push` 전에 `runs/`를 빼거나 `--prefix`로 올릴 범위를 정합니다.
 
-가져온 기록은 DB에서 수정·삭제할 수 없습니다(append-only). 기능 시험용 결과는 `--origin fixture`로 구분하세요. DB를 완전히 비우려면 `compose.sh down -v`로 볼륨을 지워야 하며, 그러면 모든 결과와 판정이 사라집니다.
+기능 시험용 결과는 `--origin fixture`로 구분하세요. DB를 완전히 비우려면 `compose.sh down -v`로 볼륨을 지워야 하며, 그러면 모든 결과와 판정이 사라집니다.
+
+### DB에서 기록 고치기와 지우기
+
+`POSTGRES_USER` 계정으로 접속하면 `review` 스키마의 기록을 직접 고치거나 지울 수 있습니다. 되돌리는 기능이 없으므로 먼저 백업합니다.
+
+```bash
+mkdir -p review/.state/backups
+.devcontainer/docker/compose.sh exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > review/.state/backups/<이름>.dump
+```
+
+실행 하나를 지울 때는 딸린 기록부터 지웁니다. 실행 ID(`run_id`)는 검토 화면 주소나 Grafana 표에 있습니다.
+
+```sql
+BEGIN;
+DELETE FROM review.run_judgments   WHERE run_id = '<run_id>';
+DELETE FROM review.run_metrics     WHERE run_id = '<run_id>';
+DELETE FROM review.run_artifacts   WHERE run_id = '<run_id>';
+DELETE FROM review.import_attempts WHERE run_id = '<run_id>';
+DELETE FROM review.test_runs       WHERE run_id = '<run_id>';
+COMMIT;
+```
+
+- 지운 뒤 같은 결과를 다시 등록하면 같은 `run_id`로 들어갑니다.
+- 서버에 저장된 영상 등 파일 사본(`review/.state/`)과 MinIO 버킷의 파일은 그대로 남습니다.
+- 결과를 새로 넣을 때는 SQL 대신 `import`를 씁니다. 직접 넣으면 파일 검증과 영상 저장이 빠집니다.
 
 ## VS Code 개발 컨테이너
 

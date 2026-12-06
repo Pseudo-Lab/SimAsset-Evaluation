@@ -71,15 +71,14 @@ CREATE INDEX IF NOT EXISTS runs_case ON test_runs(case_id);
 CREATE INDEX IF NOT EXISTS judgments_run ON run_judgments(run_id, reviewed_at);
 CREATE INDEX IF NOT EXISTS attempts_time ON import_attempts(created_at DESC);
 
-CREATE OR REPLACE FUNCTION review.reject_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN RAISE EXCEPTION 'review records are append-only'; END $$;
+-- Records can be corrected or deleted in the DB. Remove the append-only guard that earlier
+-- versions of init-db created.
 DO $$ DECLARE t text; BEGIN
  FOREACH t IN ARRAY ARRAY['assets','asset_variants','test_protocols','test_cases','test_runs','metric_definitions','run_metrics','run_artifacts','run_judgments','import_attempts'] LOOP
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname=t||'_immutable' AND tgrelid=('review.'||t)::regclass) THEN
-   EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON review.%I FOR EACH ROW EXECUTE FUNCTION review.reject_mutation()',t||'_immutable',t);
-  END IF;
+  EXECUTE format('DROP TRIGGER IF EXISTS %I ON review.%I',t||'_immutable',t);
  END LOOP;
 END $$;
+DROP FUNCTION IF EXISTS review.reject_mutation();
 
 CREATE OR REPLACE VIEW v_run_metrics AS
  SELECT r.run_id, a.display_name AS asset, av.content_hash AS asset_version,

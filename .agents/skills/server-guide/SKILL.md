@@ -20,14 +20,14 @@ description: Answer questions about the SimAsset-Evaluation MinIO bucket, Grafan
 | DB 테이블과 뷰 | [`schema.sql`](../../../review/src/simasset_review/schema.sql) |
 | Grafana 패널과 SQL | [`review/grafana/`](../../../review/grafana) |
 | 결과 파일 형식, 오류 코드 | [공통규약 v4](../../../docs/검사환경-공통규약-전체본_v4.md), [결과 묶음 점검](../../../review/docs/결과_묶음_점검.md) |
-| 폴더 이름과 namespace | [이슈 #6](https://github.com/Pseudo-Lab/SimAsset-Evaluation/issues/6) (논의 중이면 확정된 것처럼 답하지 않음) |
+| 버킷 폴더 구조와 namespace | [컨테이너 안내](../../../.devcontainer/README.md)의 버킷 구조, 정한 배경은 [이슈 #6](https://github.com/Pseudo-Lab/SimAsset-Evaluation/issues/6) |
 
 ## 지킬 것
 
 - `.env`는 읽거나 출력하지 않습니다. 변수 이름과 뜻은 `.env.sample`로 설명하고, 값이 맞는지는 사용자가 직접 확인하게 합니다.
 - 주소, 외부 포트, 비밀번호, 키를 답변·이슈·PR·커밋에 적지 않습니다.
 - 질문에 답할 때는 조회만 합니다. 올리기, 삭제, DB 등록·수정, 서버 재시작은 사용자가 요청했을 때만 하고, 실행 전에 대상을 확인합니다.
-- DB에 등록한 실행과 판정은 수정·삭제할 수 없게 되어 있습니다. 시험 자료를 팀 서버 DB에 넣지 않습니다.
+- DB 기록은 `POSTGRES_USER` 계정으로 고치거나 지울 수 있고 되돌리는 기능은 없습니다. 사용자가 요청한 경우에만, 대상 `run_id`를 확인하고 백업한 뒤 실행합니다. 시험 자료를 팀 서버 DB에 넣지 않습니다.
 
 ## 무엇이 어디에 있나
 
@@ -75,6 +75,7 @@ description: Answer questions about the SimAsset-Evaluation MinIO bucket, Grafan
 - 테이블: `assets`, `asset_variants`(에셋 버전), `test_protocols`, `test_cases`(조건), `test_runs`(실행), `metric_definitions`, `run_metrics`(측정값), `run_artifacts`(파일), `run_judgments`(판정), `import_attempts`(등록 기록).
 - 값은 SI 단위로 저장하고 원본 값과 단위도 함께 남깁니다.
 - 결과 등록은 SQL로 직접 넣지 말고 `storage.sh import`를 씁니다. 직접 넣으면 파일 검증과 영상 저장이 빠집니다.
+- 실행을 고치거나 지우는 방법(백업, 지우는 순서)은 컨테이너 안내의 "DB에서 기록 고치기와 지우기"에 있습니다. 지운 뒤 다시 등록하면 같은 `run_id`로 들어갑니다.
 
 ## 자주 겪는 문제
 
@@ -82,7 +83,7 @@ description: Answer questions about the SimAsset-Evaluation MinIO bucket, Grafan
 | --- | --- |
 | 올렸는데 화면에 없음 | `push`만 했는지 확인하고 `import` 실행 |
 | `duplicate` | 이미 등록된 같은 결과. 정상 |
-| `conflict` | 같은 namespace와 실행 ID에 다른 내용. 기존 실행은 그대로이므로 어느 결과가 맞는지 확인 |
+| `conflict` | 같은 namespace와 실행 ID에 다른 내용. 기존 실행은 그대로이므로 어느 결과가 맞는지 확인하고, 새 결과가 맞으면 기존 실행을 지운 뒤 다시 등록 |
 | `invalid` | 함께 나온 메시지와 오류 코드 표 확인. `audit`으로 먼저 점검 |
 | `import` 로그인 실패 | `REVIEW_AUTH_USER`, `REVIEW_AUTH_PASSWORD` |
 | `import` 연결 실패 | `PUBLIC_HOST`, `PUBLIC_REVIEW_PORT`가 서버의 외부 값인지, 서버가 켜져 있는지 |

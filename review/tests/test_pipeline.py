@@ -7,7 +7,6 @@ import unicodedata
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
-import psycopg
 import pytest
 
 from simasset_review.api import create_app
@@ -102,7 +101,7 @@ def test_new_names_are_nfc(database,bundle,namespace):
     assert all(unicodedata.is_normalized('NFC',f['filename']) for f in detail['artifacts'])
 
 
-def test_append_only_judgment_and_stale_write(database,bundle,namespace):
+def test_judgment_history_and_stale_write(database,bundle,namespace):
     result=import_bundle(database,bundle,namespace,'fixture'); rid=result['run_id']
     with TestClient(create_app(database)) as client:
         detail=client.get('/api/runs/'+rid).json()
@@ -124,8 +123,24 @@ def test_append_only_judgment_and_stale_write(database,bundle,namespace):
         payload['reviewer']=' '
         assert client.post(f'/api/runs/{rid}/judgments',json=payload).status_code==422
     with database.connect() as conn:
-        with pytest.raises(psycopg.errors.RaiseException):
-            conn.execute('UPDATE run_judgments SET rationale=%s WHERE run_id=%s',('overwrite',rid))
+        assert conn.execute('UPDATE run_judgments SET rationale=%s WHERE run_id=%s',('corrected',rid)).rowcount==2
+
+
+def test_run_can_be_deleted_and_registered_again(database,bundle,namespace):
+    # Same statements as the deletion example in .devcontainer/README.md.
+    rid=import_bundle(database,bundle,namespace,'fixture')['run_id']
+    with TestClient(create_app(database)) as client:
+        detail=client.get('/api/runs/'+rid).json()
+        assert client.post(f'/api/runs/{rid}/judgments',json={
+            'outcome':'pass','reviewer':'테스트 검토자','criterion_key':'penetration','protocol_version':'draft-1',
+            'rationale':'삭제 시험','evidence_ids':[detail['artifacts'][0]['artifact_id']]}).status_code==201
+    with database.connect() as conn:
+        for table in ('run_judgments','run_metrics','run_artifacts','import_attempts','test_runs'):
+            conn.execute(f'DELETE FROM review.{table} WHERE run_id=%s',(rid,))
+    with TestClient(create_app(database)) as client:
+        assert client.get('/api/runs/'+rid).status_code==404
+    again=import_bundle(database,bundle,namespace,'fixture')
+    assert again['status']=='imported' and again['run_id']==rid
 
 
 def test_artifact_integrity_and_series(database,bundle,namespace):
