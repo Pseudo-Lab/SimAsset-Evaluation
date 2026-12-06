@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chartDomain,observationAt,comparisonOptions,clipTime} from '../src/simasset_review/static/comparison.mjs';
+import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime} from '../src/simasset_review/static/comparison.mjs';
 
 test('compared charts use a shared range including negative values and true zero',()=>{
   const a=[{t:0,v:0},{t:1,v:2},{t:2,v:null}],b=[{t:.5,v:-5},{t:4,v:20}];
@@ -33,4 +33,11 @@ test('shared video seek uses clip seconds and clamps at each clip end',()=>{
   assert.equal(clipTime(.9,.733),.733);assert.equal(clipTime(.9,1.2),.9);
   assert.equal(clipTime(-1,1.2),0);assert.equal(clipTime(0,1.2),0);
   for(const duration of [0,NaN,Infinity])assert.equal(clipTime(.5,duration),null);
+});
+test('pad and probe graphs use their own observation channels',()=>{
+  const series={points:[{t:0,z:4,max_pen:0}]};
+  const keys=extra=>chartChoices(series,{points:extra}).map(c=>c.key);
+  assert.deepEqual(keys([{t:0,pad_pen_mm:0}]),['pad_pen_mm','max_pen','z']);
+  assert.deepEqual(keys([{t:0,depth_mm:null}]),['depth_mm','max_pen','z']);
+  assert.deepEqual(keys([]),['max_pen','z']);
 });

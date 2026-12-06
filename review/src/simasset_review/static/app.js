@@ -30,8 +30,9 @@ function openDialog(title,kind=''){
 function openDetails(d){const {body}=openDialog('상세 자료','details-dialog');body.append(detailTabs(d));}
 async function runBundle(id){
   const [d,series]=await Promise.all([request('/api/runs/'+id),request('/api/runs/'+id+'/series')]);
-  const probe=d.test_type==='probe'?await request('/api/runs/'+id+'/series?channel=probe'):null;
-  return {d,series,probe};
+  const auxiliary=['probe','pick'].includes(d.test_type)
+    ?await request('/api/runs/'+id+'/series?channel='+d.test_type):null;
+  return {d,series,auxiliary};
 }
 function userText(tag,value){const e=node(tag,value);e.dir='auto';e.classList.add('authored-text');return e;}
 function validateText(input){
@@ -108,7 +109,14 @@ function setQueue(value){queue=value;document.querySelectorAll('[data-queue]').f
 function clearFilters(){['#asset','#test','#version','#origin','#search'].forEach(id=>$(id).value='');setQueue('all');}
 function metricStrip(d){
   const strip=node('dl',undefined,'key-metrics');
-  keyMetrics(d).forEach(m=>{const cell=node('div',undefined,'key-metric'),value=node('dd',format(m.value,4));value.append(node('span',m.unit));cell.append(ui('dt',m.label),value);attribute(cell,'title',m.value===null?()=>t(m.reason):m.key);strip.append(cell);});
+  keyMetrics(d).forEach(metric=>{
+    const cell=node('div',undefined,'key-metric');
+    const shown=metric.key==='success' && metric.value!==null
+      ?m(metric.value===1?'성공':'실패'):format(metric.value,4);
+    const value=node('dd',shown);
+    value.append(node('span',metric.unit));cell.append(ui('dt',metric.label),value);
+    attribute(cell,'title',metric.value===null?()=>t(metric.reason):metric.key);strip.append(cell);
+  });
   return strip;
 }
 function mediaPanel(d){
@@ -117,7 +125,7 @@ function mediaPanel(d){
   head.append(ui('h3','시뮬레이션 영상'),duration);panel.append(head);
   const videos=d.artifacts.filter(a=>a.artifact_type==='video').sort((a,b)=>Number(b.filename==='clip_visual.mp4')-Number(a.filename==='clip_visual.mp4'));
   if(!videos.length){
-    const empty=node('div',undefined,'no-media');empty.append(node('div','◇','empty-symbol'),ui('h3',d.execution_status==='skipped'?'검사 대상이 아닙니다.':'영상이 없는 실행입니다.'),ui('p',d.execution_status==='skipped'?'이 결과에는 영상과 시계열을 생성하지 않습니다.':'수치와 원본 상태를 확인해주세요.'));
+    const empty=node('div',undefined,'no-media');empty.append(node('div','◇','empty-symbol'),ui('h3',d.execution_status==='skipped'?'검사 대상이 아닙니다.':'영상이 없는 실행입니다.'),ui('p',d.execution_status==='skipped' && d.test_type!=='pick'?'이 결과에는 영상과 시계열을 생성하지 않습니다.':'수치와 원본 상태를 확인해주세요.'));
     panel.append(empty);return panel;
   }
   const tabs=node('div',undefined,'media-switch'),video=node('video'),caption=node('div',undefined,'media-caption'),filename=node('span'),link=ui('a','영상 열기 ↗');
@@ -193,8 +201,8 @@ function chart(points,key,label,{domain=chartDomain([points],key),onInspect,colo
   svg.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();pointIndex=Math.max(0,Math.min(timeline.length-1,e.key==='Home'?0:e.key==='End'?timeline.length-1:pointIndex+(e.key==='ArrowRight'?1:-1)));inspect(timeline[pointIndex].t);}};
   wrap.append(svg,readout);chartRenderers.set(svg,draw);chartObserver.observe(svg);return wrap;
 }
-function openChartBoard(series,probe){
-  const {body}=openDialog('그래프 모아보기','chart-board-dialog'),choices=chartChoices(series,probe),grid=node('div',undefined,'chart-board');
+function openChartBoard(series,auxiliary){
+  const {body}=openDialog('그래프 모아보기','chart-board-dialog'),choices=chartChoices(series,auxiliary),grid=node('div',undefined,'chart-board');
   grid.style.gridTemplateRows=`repeat(${choices.length},minmax(145px,1fr))`;
   const range=chartDomain(choices.map(c=>c.points),'t'),charts=[];
   choices.forEach(c=>{
@@ -203,13 +211,13 @@ function openChartBoard(series,probe){
   });
   body.append(grid);
 }
-function chartPanel(series,probe){
-  const choices=chartChoices(series,probe);
+function chartPanel(series,auxiliary){
+  const choices=chartChoices(series,auxiliary);
   if(!choices.length)return ui('p','시계열이 기록되지 않았습니다.','hint');
   const panel=node('section',undefined,'panel chart-panel'),bar=node('div',undefined,'chart-toolbar'),tabs=node('div',undefined,'chart-select'),body=node('div',undefined,'chart-body');tabs.setAttribute('role','group');attribute(tabs,'aria-label',m('그래프 항목'));
   choices.forEach((c,i)=>{const b=button(c.short,()=>select(c,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(i===0)select(c,b);});
   function select(c,b){tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));body.replaceChildren(chart(c.points,c.key,c.title));if(panel.isConnected)pruneCharts();}
-  bar.append(tabs);if(choices.length>1)bar.append(button('모아보기',()=>openChartBoard(series,probe),'text-button chart-expand'));
+  bar.append(tabs);if(choices.length>1)bar.append(button('모아보기',()=>openChartBoard(series,auxiliary),'text-button chart-expand'));
   panel.append(bar,body);return panel;
 }
 function videoTransport(videos){
@@ -251,13 +259,13 @@ function openRunComparison(base){
     try{
       const other=await runBundle(select.value);if(!dialog.open||pending!==ticket)return;
       const bundles=[base,other],grid=node('div',undefined,'run-compare-grid'),plots=node('div',undefined,'comparison-plots'),chartToolbar=node('div',undefined,'comparison-chart-toolbar'),metricLabel=ui('label','그래프 항목'),metric=node('select');
-      const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.probe)).map(c=>[c.key,c])).values()];
+      const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.auxiliary)).map(c=>[c.key,c])).values()];
       options.forEach(c=>metric.add(option(m(c.short),c.key)));metricLabel.append(metric);chartToolbar.append(metricLabel);
       bundles.forEach((b,i)=>{const card=node('section',undefined,'compare-run');attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));const h=node('div',undefined,'compare-run-heading');h.append(node('b',i?'B':'A'),node('strong',b.d.asset),badge(executionLabel[b.d.execution_status]||b.d.source_status,b.d.execution_status));card.append(h,node('small',join(m(conditionLabel(b.d.config.condition)),' · seed ',b.d.seed,' · ',versionText(b.d.asset_version))),mediaPanel(b.d),metricStrip(b.d));grid.append(card);});
       const transport=videoTransport([...grid.querySelectorAll('video')]);dispose=()=>transport.dispose();
       content.replaceChildren(transport,grid,chartToolbar,plots);
       function plot(){
-        const c=options.find(c=>c.key===metric.value),collections=bundles.map(b=>(chartChoices(b.series,b.probe).find(x=>x.key===c.key)?.points)||[]),domain=chartDomain(collections,c.key),charts=[];
+        const c=options.find(c=>c.key===metric.value),collections=bundles.map(b=>(chartChoices(b.series,b.auxiliary).find(x=>x.key===c.key)?.points)||[]),domain=chartDomain(collections,c.key),charts=[];
         plots.replaceChildren();collections.forEach((points,i)=>{const graph=chart(points,c.key,join(i?'B · ':'A · ',m(c.title)),{domain,color:i?'var(--amber)':'var(--accent)',onInspect:time=>charts.forEach(other=>other.inspectAt(time))});graph.classList.add('panel');charts.push(graph);plots.append(graph);});pruneCharts();
       }
       if(options.length){metric.onchange=plot;plot();}else{chartToolbar.hidden=true;plots.append(ui('p','시계열이 기록되지 않았습니다.','hint'));}
@@ -267,17 +275,21 @@ function openRunComparison(base){
 async function showRun(id){
   const ticket=++loading;$('#detail').setAttribute('aria-busy','true');
   try{
-    const {d,series,probe}=await runBundle(id);
+    const {d,series,auxiliary}=await runBundle(id);
     if(ticket!==loading)return;
     active=id;history.replaceState(null,'','#'+id);renderList();const root=$('#detail');root.replaceChildren();
     const head=node('div',undefined,'detail-head'),identity=node('div',undefined,'identity'),title=node('div',undefined,'identity-title'),meta=node('div',undefined,'identity-meta');
     title.append(node('h2',d.asset),ui('span',testLabel(d.test_type),'type-tag'),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
     [m(conditionLabel(d.config.condition)),`MuJoCo ${d.engine_version}`,`seed ${d.seed}`].forEach(t=>meta.append(node('span',t)));
-    identity.append(title,meta);const actions=node('div',undefined,'detail-actions');actions.append(button('실행 비교',()=>openRunComparison({d,series,probe})),button('상세 자료',()=>openDetails(d)));head.append(identity,actions);root.append(head);
+    identity.append(title,meta);const actions=node('div',undefined,'detail-actions');actions.append(button('실행 비교',()=>openRunComparison({d,series,auxiliary})),button('상세 자료',()=>openDetails(d)));head.append(identity,actions);root.append(head);
     if(d.execution_status==='error')root.append(ui('p',m('실행 오류 · {reason}',{reason:d.status_reason||d.source_status}),'warning'));
-    if(d.execution_status==='skipped')root.append(ui('p','대상 아님으로 기록된 결과입니다. 누락이나 불통과로 집계하지 않습니다.','warning neutral'));
+    if(d.execution_status==='skipped'){
+      const reason=d.test_type==='pick' && d.metrics.find(x=>x.metric_name==='precheck')?.metric_text;
+      const warning=reason?m('파지 대상 아님 · 사전 검사 {reason}',{reason}):m('대상 아님으로 기록된 결과입니다. 누락이나 불통과로 집계하지 않습니다.');
+      root.append(ui('p',warning,'warning neutral'));
+    }
     const columns=node('div',undefined,'columns'),left=node('section',undefined,'evidence-column');left.append(mediaPanel(d));
-    if(d.execution_status!=='skipped')left.append(metricStrip(d),chartPanel(series,probe));
+    if(d.execution_status!=='skipped'||series.points.length)left.append(metricStrip(d),chartPanel(series,auxiliary));
     columns.append(left,judgmentForm(d));root.append(columns);pruneCharts();
   }catch(error){if(ticket===loading){notice(error.message,true);if(!$('#detail .detail-head'))showEmpty('실행을 불러오지 못했습니다.',error.message,true);}}
   finally{if(ticket===loading)$('#detail').setAttribute('aria-busy','false');}
@@ -288,7 +300,7 @@ function metricsTable(d){
   d.metrics.forEach(m=>{const row=node('tr'),value=node('td'),raw=node('td');
     value.append(node('span',m.valid?format(m.metric_value??m.metric_text):'—'),node('span',m.valid&&m.metric_value!==null?' '+m.unit:'','unit'));
     raw.append(node('span',m.raw_value),node('span',m.raw_unit?' '+m.raw_unit:'','unit'));
-    row.append(node('td',m.metric_name,'metric-name'),value,raw,ui('td',m.valid?'유효':m.invalid_reason||'미측정'));body.append(row);
+    row.append(node('td',m.metric_name,'metric-name'),value,raw,ui('td',m.valid?'유효':m.invalid_reason==='pick_not_evaluated'?'파지 평가 제외':m.invalid_reason||'미측정'));body.append(row);
   });table.append(body);wrap.append(table);return wrap;
 }
 function judgmentHistory(d){
@@ -306,7 +318,7 @@ function judgmentHistory(d){
 }
 function metadata(d){
   const section=node('section'),list=node('dl',undefined,'metadata-list');
-  for(const [key,value]of [['자료 구분',m(originLabel[d.origin])],['실행 묶음',d.source_namespace],['실행 ID',d.run_id],['원본 실행',d.source_run_id],['에셋 해시',d.asset_version||m('미기록')],['원본 상태',d.source_status],['처리 상태',d.execution_status],['가져온 시각',date(d.imported_at)]])list.append(ui('dt',key),node('dd',value));
+  for(const [key,value]of [['자료 구분',m(originLabel[d.origin])],['실행 묶음',d.source_namespace],['실행 ID',d.run_id],['원본 실행',d.source_run_id],['공통규약 버전',d.config.common_version||m('미기록')],['공통규약 해시',d.config.common_hash||m('미기록')],['에셋 해시',d.asset_version||m('미기록')],['원본 상태',d.source_status],['처리 상태',d.execution_status],['가져온 시각',date(d.imported_at)]])list.append(ui('dt',key),node('dd',value));
   section.append(list);
   if(d.warnings.length){const warnings=node('details');warnings.append(ui('summary',m('자료 확인 사항 · {count}',{count:d.warnings.length})));d.warnings.forEach(t=>warnings.append(ui('p',t,'hint')));section.append(warnings);}
   const raw=node('details');raw.append(ui('summary','전체 실행 설정 · JSON'),node('pre',JSON.stringify(d.raw_meta,null,2)));section.append(raw);
@@ -329,7 +341,7 @@ function judgmentForm(d){
   form.append(heading);
   const reviewerLabel=ui('label','평가자'),reviewer=node('input');reviewer.name='reviewer';reviewer.required=true;multilingual(reviewer,100);reviewer.value=draft.reviewer??savedReviewer();attribute(reviewer,'placeholder',m('이름'));reviewerLabel.append(reviewer);
   const itemLabel=ui('label','검토 항목'),item=node('select');item.name='criterion_key';attribute(item,'aria-label',m('검토 항목'));
-  [['physical_behavior','전체 물리 거동'],['penetration','관통'],['stability','안정성'],['motion','운동 모드'],['cavity','홈·구멍 보존']].forEach(([v,t])=>item.add(option(m(t),v)));if(draft.criterion_key&&![...item.options].some(o=>o.value===draft.criterion_key))item.add(option(draft.criterion_key,draft.criterion_key));item.value=draft.criterion_key||'physical_behavior';itemLabel.append(item);
+  [['physical_behavior','전체 물리 거동'],['penetration','관통'],['stability','안정성'],['motion','운동 모드'],['cavity','홈·구멍 보존'],...(d.test_type==='pick'?[['pick','파지·이송']]:[])].forEach(([v,t])=>item.add(option(m(t),v)));if(draft.criterion_key&&![...item.options].some(o=>o.value===draft.criterion_key))item.add(option(draft.criterion_key,draft.criterion_key));item.value=draft.criterion_key||'physical_behavior';itemLabel.append(item);
   const radios=node('fieldset',undefined,'verdicts');radios.append(ui('legend','사람 판정'));
   Object.entries(outcomes).forEach(([value,text])=>{const label=node('label'),radio=node('input');radio.type='radio';radio.name='outcome';radio.value=value;radio.checked=value===(draft.outcome||'inconclusive');label.append(radio,ui('span',text));radios.append(label);});
   const reasonLabel=ui('label','판정 이유','reason-label'),reason=node('textarea');reason.name='rationale';reason.required=true;multilingual(reason,5000);reason.value=draft.rationale||'';attribute(reason,'placeholder',m('어떤 장면이나 측정값을 근거로 판단했나요?'));reasonLabel.append(reason);const counter=node('div',undefined,'reason-counter');

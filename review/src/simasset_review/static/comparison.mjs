@@ -1,7 +1,11 @@
 // Comparisons share axes, never synthesize observations or convert missing values to zero.
-export function chartChoices(series, probe) {
+export function chartChoices(series, auxiliary) {
   const choices=[];
-  if(probe?.points.length)choices.push({points:probe.points,key:'depth_mm',title:'공의 진입 깊이',short:'진입 깊이'});
+  if(auxiliary?.points.length){
+    const points=auxiliary.points;
+    if('depth_mm' in points[0])choices.push({points,key:'depth_mm',title:'공의 진입 깊이',short:'진입 깊이'});
+    if('pad_pen_mm' in points[0])choices.push({points,key:'pad_pen_mm',title:'파지 패드 관통 깊이',short:'패드 관통'});
+  }
   if(series.points.length)choices.push(
     {points:series.points,key:'max_pen',title:'접촉 관통 깊이',short:'관통 깊이'},
     {points:series.points,key:'z',title:'질량중심 높이',short:'질량중심'});
