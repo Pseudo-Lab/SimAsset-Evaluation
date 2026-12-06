@@ -1,0 +1,40 @@
+<!--
+  공통 장면 (검사환경 공통규약 v3, 2장)
+  - 바닥 plane 1개, 재질 1가지 [결정]
+  - 엔진 옵션과 바닥 접촉값을 명시 [제안]
+  검사별로 다른 값은 config.yaml 의 tests.<name> override 로만 바꿉니다.
+  (바닥 solref/solimp 는 기록용이며 config 의 common.contact 로 덮어씁니다.
+   timestep, integrator, cone, gravity 는 load_asset.build_model 이 config 값으로 덮어씁니다)
+-->
+<mujoco model="common_scene">
+  <compiler angle="radian" inertiafromgeom="false" autolimits="true"/>
+  <option timestep="0.002" integrator="implicitfast" cone="pyramidal" gravity="0 0 -9.81"/>
+
+  <visual>
+    <headlight active="1" ambient="0.25 0.25 0.25" diffuse="0.5 0.5 0.5" specular="0 0 0"/>
+    <quality shadowsize="2048"/>
+    <global offwidth="1280" offheight="960"/>
+  </visual>
+
+  <asset>
+    <texture name="sky" type="skybox" builtin="gradient" rgb1="0.93 0.95 0.97" rgb2="0.72 0.78 0.86" width="512" height="512"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.82 0.84 0.86" rgb2="0.62 0.65 0.68"
+             width="512" height="512" mark="edge" markrgb="0.3 0.3 0.3"/>
+    <!-- 체커 한 칸 = 20 cm (texrepeat 5 = 1 m 에 5 칸, 2026-12-01 위에서 찍어 확인). 영상에서 이동 거리를 눈으로 읽기 위한 눈금입니다 -->
+    <material name="grid" texture="grid" texrepeat="5 5" texuniform="true" reflectance="0"/>
+  </asset>
+
+  <worldbody>
+    <!-- 조명은 버전이 바뀌어도 화면이 같도록 명시합니다 -->
+    <light name="key" directional="true" pos="0 0 5" dir="0.3 0.4 -1" diffuse="0.6 0.6 0.6" castshadow="true"/>
+    <light name="fill" directional="true" pos="0 0 5" dir="-0.3 -0.2 -1" diffuse="0.25 0.25 0.25" castshadow="false"/>
+
+    <!-- plane 은 충돌 계산에서 무한 평면입니다. size 는 화면 표시에만 쓰입니다 (0 = 무한 표시) -->
+    <geom name="floor" type="plane" size="0 0 0.05" material="grid" group="0"
+          friction="1 0.005 0.0001" solref="0.01 1" solimp="0.99 0.999 0.001 0.5 2"
+          condim="3" priority="0"/>
+
+    <!-- 영상용 카메라. 위치와 방향은 recorder.py 가 매 프레임 계산해서 넣습니다 -->
+    <camera name="side" mode="fixed" pos="0 -1 0.2" xyaxes="1 0 0 0 0 1"/>
+  </worldbody>
+</mujoco>
