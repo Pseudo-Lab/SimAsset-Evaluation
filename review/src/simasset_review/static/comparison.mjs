@@ -28,7 +28,9 @@ export function observationAt(points, key, time) {
   return {t:nearest.t,value:Number.isFinite(nearest[key])?nearest[key]:null};
 }
 export function comparisonOptions(runs, current) {
-  return runs.filter(r=>r.run_id!==current.run_id && r.test_type===current.test_type)
+  const hash=String(current.config.common_hash || '').toLowerCase();
+  return runs.filter(r=>r.run_id!==current.run_id && r.test_type===current.test_type
+      && String(r.common_hash || '').toLowerCase()===hash)
     .sort((a,b)=>Number(b.asset===current.asset)-Number(a.asset===current.asset)
       || Number(b.condition!==current.config.condition)-Number(a.condition!==current.config.condition)
       || Number(b.videos>0)-Number(a.videos>0));
