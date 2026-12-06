@@ -79,6 +79,16 @@ python run_test.py drop my_asset.xml --seeds 3 --no-video     # 내 에셋 빠�
 
 LIBERO 에셋은 `tools/convert_libero.py` 로 변환한 `*_sim.xml` 을 넣습니다 (변환본은 저장소에 올리지 않음).
 
+버킷 `assets/` 의 에셋 중 `<inertial>` 이 없는 것은 `_sim` 변형본을 만들어 `assets/{asset_id}_sim/` 에 올립니다 (이슈 #22, 원본 폴더는 그대로). 폴더마다 `provenance.json` 에 원본 asset_id·해시와 바꾼 내용이 있습니다.
+
+```
+python tools/convert_libero.py <버킷 assets 폴더> <출력 폴더> libero_ketchup libero_basket ...
+python tools/convert_palatial.py <출력 폴더> <버킷 assets 폴더>/palatial_d00073-bowl-strain-599a5f ...
+```
+
+- LIBERO: 지금처럼 충돌 geom(group 0)과 원본 밀도로 계산합니다.
+- Palatial: body 하나(`object`, free joint)로 맞추고(body 없이 geom 만 있는 파일은 감쌈), 충돌 geom 만으로 계산합니다. 총질량은 기본으로 같은 폴더 `physics_*.json` 의 `total_mass`(Palatial 추정값, `<inertial>` 이 있는 원본과 같은 기준)에 맞춥니다. `--mass density` 면 밀도 1000 kg/m³ 로 계산한 값을 그대로 씁니다 (속이 빈 물체도 꽉 찬 것으로 계산되어 수십 배 무거워질 수 있음). `boundmass`/`boundinertia` 는 뺍니다.
+
 결과 페이지: `results/<검사>/index.html` 을 브라우저로 엽니다.
 
 빗면만 따로 돌릴 때:
