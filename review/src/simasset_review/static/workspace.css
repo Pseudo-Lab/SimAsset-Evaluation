@@ -35,7 +35,7 @@
 .compare-base span { color:var(--muted); font-size:10px; }
 .compare-picker label { font-size:10px; }
 .compare-picker select { font-size:12px; padding:7px 9px; }
-.compare-content { flex:1; min-height:0; display:grid; grid-template-rows:auto minmax(210px,1.3fr) auto minmax(150px,.8fr); gap:10px; }
+.compare-content { flex:1; min-height:0; display:grid; grid-template-rows:auto minmax(360px,1.3fr) auto minmax(150px,.8fr); gap:10px; }
 .compare-transport { display:flex; align-items:center; gap:8px; background:var(--raised); border:1px solid var(--border); padding:8px 10px; border-radius:6px; }
 .compare-transport button { padding:6px 10px; font-size:11px; flex-shrink:0; }
 .compare-transport label { display:flex; align-items:center; gap:10px; flex:1; font-size:10px; white-space:nowrap; margin-left:8px; }
@@ -92,7 +92,8 @@
   .identity-title { margin-bottom:4px; }
   .identity-meta { font-size:10px; }
   .columns { grid-template-columns:minmax(0,1fr) 250px; gap:14px; flex:1; min-height:0; align-items:stretch; }
-  .evidence-column { min-height:0; display:grid; grid-template-rows:minmax(150px,1.2fr) auto minmax(165px,.8fr); gap:10px; }
+  /* Keep the player usable when the graph and verdict cannot fit simultaneously. */
+  .evidence-column { min-height:0; min-width:0; overflow:auto; scrollbar-width:thin; display:grid; grid-template-rows:minmax(275px,1.2fr) auto minmax(165px,.8fr); gap:10px; }
   .evidence-column>.panel:first-child { display:flex; flex-direction:column; min-height:0; }
   .evidence-column video { flex:1; min-height:0; height:100%; max-height:none; aspect-ratio:auto; }
   .evidence-column .panel-heading { padding:8px 10px; flex-shrink:0; }
@@ -131,6 +132,12 @@
   .imports>summary { font-size:10px; padding:4px 0; }
   .imports[open] { max-height:300px; overflow:auto; }
   .page-footer { display:none; }
+}
+@media(min-width:1024px) and (max-height:780px) {
+  .run-compare-dialog .dialog-body { padding:10px 14px; gap:8px; }
+  .compare-content { gap:6px; }
+  .evidence-column { gap:6px; }
+  .evidence-column .key-metrics { padding:6px 0; }
 }
 @media(min-width:1440px) {
   .workspace { grid-template-columns:226px minmax(0,1fr); }

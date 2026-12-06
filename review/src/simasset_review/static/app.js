@@ -127,9 +127,11 @@ function mediaPanel(d){
   const slow=button('1×',()=>{video.playbackRate=video.playbackRate===1?.25:1;slow.textContent=video.playbackRate===1?'1×':'0.25×';slow.setAttribute('aria-pressed',String(video.playbackRate!==1));},'text-button');
   attribute(slow,'aria-label',m('느리게 재생'));slow.setAttribute('aria-pressed','false');attribute(slow,'title',m('1배속 / 0.25배속'));
   const play=button('▷ 재생',()=>{if(video.paused)video.play().catch(()=>notice('영상을 재생하지 못했습니다. 원본 영상을 확인해주세요.',true));else video.pause();},'text-button');
-  attribute(play,'aria-label',m('영상 재생'));
-  video.addEventListener('play',()=>{setText(play,m('Ⅱ 일시정지'));attribute(play,'aria-label',m('영상 일시정지'));});
-  video.addEventListener('pause',()=>{setText(play,m('▷ 재생'));attribute(play,'aria-label',m('영상 재생'));});
+  function syncPlayButton(){
+    setText(play,m(video.paused?'▷ 재생':'Ⅱ 일시정지'));
+    attribute(play,'aria-label',m(video.paused?'영상 재생':'영상 일시정지'));
+  }
+  for(const event of ['play','pause','ended','emptied'])video.addEventListener(event,syncPlayButton);
   const controls=node('div',undefined,'media-tools');controls.append(duration,slow,play);head.append(controls);
   caption.append(filename,link);
   const mediaError=ui('p','영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.','warning');mediaError.hidden=true;
@@ -137,7 +139,10 @@ function mediaPanel(d){
   const labels={'clip_visual.mp4':'외형 보기','clip_collision.mp4':'충돌 형상'};
   function select(v,b){
     const at=Number.isFinite(video.currentTime)?video.currentTime:0;
-    video.pause();mediaError.hidden=true;video.src='/api/artifacts/'+v.artifact_id;
+    // Loading another source can discard the queued pause event.
+    video.pause();syncPlayButton();mediaError.hidden=true;
+    video.defaultPlaybackRate=video.playbackRate;
+    video.src='/api/artifacts/'+v.artifact_id;
     video.onloadedmetadata=()=>{setText(duration,Number.isFinite(video.duration)?m('영상 {seconds}초',{seconds:format(video.duration,3)}):m('저장된 실행'));if(at>0&&Number.isFinite(video.duration))video.currentTime=Math.min(at,video.duration);};
     tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
     filename.textContent=v.filename;link.href=video.src;
@@ -227,6 +232,7 @@ function videoTransport(videos){
   const reset=button('처음으로',()=>{videos.forEach(v=>{v.pause();const at=clipTime(0,v.duration);if(at!==null)v.currentTime=at;});slider.value=0;update();});
   slider.addEventListener('input',()=>{const time=Number(slider.value);videos.forEach(v=>{v.pause();const at=clipTime(time,v.duration);if(at!==null)v.currentTime=at;});setText(readout,`${format(time,3)} s`);});
   function update(event){
+    if(event?.type==='emptied')videos.forEach(v=>v.pause());
     if(event?.type==='loadedmetadata')event.target.playbackRate=speed;
     const ready=videos.length===2&&videos.every(v=>Number.isFinite(v.duration)&&v.duration>0&&!v.error);
     play.disabled=slider.disabled=reset.disabled=slow.disabled=!ready;
