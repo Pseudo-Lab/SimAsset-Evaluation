@@ -9,7 +9,7 @@ import unicodedata
 
 from .bundle import InvalidBundle, fail, read_json, snapshot, parse
 
-MARKERS = {'summary.csv', 'meta.json', 'timeseries.csv', 'timeseries_probe.csv'}
+MARKERS = {'summary.csv', 'meta.json', 'timeseries.csv', 'timeseries_probe.csv', 'timeseries_pick.csv'}
 
 
 def discover(roots: list[Path], recursive: bool) -> list[Path]:

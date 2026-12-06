@@ -122,13 +122,21 @@ def create_app(settings: Settings | None = None):
                             content_disposition_type='inline' if inline else 'attachment')
 
     @app.get('/api/runs/{run_id}/series')
-    def series(run_id:UUID, channel:Literal['asset','probe']='asset'):
-        filename = 'timeseries_probe.csv' if channel=='probe' else 'timeseries.csv'
-        units = ({'t':'s','depth_mm':'mm','ball_z_mm':'mm','inside_opening':'bool'}
-                 if channel=='probe' else {'t':'s','z':'mm','max_pen':'mm'})
+    def series(run_id:UUID, channel:Literal['asset','probe','pick']='asset'):
+        filename = 'timeseries.csv' if channel == 'asset' else f'timeseries_{channel}.csv'
+        units = {
+            'asset': {'t':'s','z':'mm','max_pen':'mm'},
+            'probe': {'t':'s','depth_mm':'mm','ball_z_mm':'mm','inside_opening':'bool'},
+            'pick': {'t':'s','phase':'index','grip_x_mm':'mm','grip_y_mm':'mm','grip_z_mm':'mm',
+                     'q_l_mm':'mm','q_r_mm':'mm','pad_contacts':'count','pad_pen_mm':'mm','palm_contact':'bool'},
+        }[channel]
         with settings.connect() as conn:
-            row=conn.execute('SELECT artifact_id FROM run_artifacts WHERE run_id=%s AND filename=%s',
-                             (run_id,filename)).fetchone()
+            # Only serve an auxiliary CSV validated by the current test's adapter.
+            row=conn.execute('''SELECT ar.artifact_id FROM run_artifacts ar
+                JOIN test_runs r USING(run_id) JOIN test_cases c USING(case_id)
+                JOIN test_protocols p USING(protocol_id)
+                WHERE ar.run_id=%s AND ar.filename=%s AND (%s='asset' OR p.test_type=%s)''',
+                (run_id, filename, channel, channel)).fetchone()
         if not row: return {'points':[],'units':units}
         _,path=artifact(row['artifact_id'])
         with path.open(encoding='utf-8-sig',newline='') as f:
