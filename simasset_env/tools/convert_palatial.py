@@ -13,16 +13,22 @@
   - <inertial>
       * 모든 부품에 <inertial> 이 있으면(원본): 부품 질량·관성을 평행축 정리로 합친 값
       * 하나도 없으면(_sim): MuJoCo 가 충돌 geom 만으로 계산한 값 (밀도 1000 kg/m³ 기본값, 파일에 밀도 없음)
+      * 하나도 없고 --mass json 이면(_sim_json): 위와 같이 계산한 뒤 질량과 관성을 같은 비율로 늘이거나 줄여
+        총질량을 같은 폴더 physics_*.json 의 total_mass(Palatial 추정값)에 맞춥니다. 무게중심과 주축
+        방향, 관성 비율은 그대로입니다. 속이 빈 물체가 꽉 찬 것으로 계산되어 수십 배 무거워지는 문제를
+        피하려는 것입니다 (PR #20 리뷰, #25 와 같은 계산). <inertial> 이 있는 원본에는 쓰지 않습니다.
   - texture 는 빼고(PNG 는 풀지 않음) material 은 색만 남깁니다. 시각용이라 검사 수치에 영향 없음.
 바꾸지 않는 것
   - geom 형상, 메시, 충돌 메시, friction. solref/solimp 는 검사 때 공통값으로 덮어씁니다.
 
 실행
-  python tools/convert_palatial.py <압축 푼 에셋 폴더> <asset_id>
-  → <...>/articulation/mjcf/<asset_id>.xml 또는 <asset_id>_sim.xml 과 변환 기록(dict)을 돌려줍니다.
+  python tools/convert_palatial.py <압축 푼 에셋 폴더> <asset_id> [--mass density|json]
+  → <...>/articulation/mjcf/<asset_id>.xml, <asset_id>_sim.xml 또는 <asset_id>_sim_json.xml 과
+    변환 기록(dict)을 돌려줍니다. --mass 기본값은 density 입니다.
 """
 from __future__ import annotations
 
+import argparse
 import glob
 import json
 import sys
@@ -109,7 +115,20 @@ def _combine(parts):
     return M, com, q, w
 
 
-def convert(asset_dir: str | Path, asset_id: str) -> dict:
+def read_json_mass(asset_dir: Path) -> float | None:
+    pj = sorted(glob.glob(str(asset_dir / "**/physics_*.json"), recursive=True))
+    if not pj:
+        return None
+    try:
+        v = json.load(open(pj[0], encoding="utf-8")).get("total_mass")
+    except Exception:
+        return None
+    return float(v) if v else None
+
+
+def convert(asset_dir: str | Path, asset_id: str, mass: str = "density") -> dict:
+    if mass not in ("density", "json"):
+        raise ValueError(f"mass 는 density 또는 json 입니다: {mass}")
     asset_dir = Path(asset_dir)
     src = Path(glob.glob(str(asset_dir / "**/mjcf/model.xml"), recursive=True)[0])
     tree = ET.parse(src)
@@ -199,6 +218,15 @@ def convert(asset_dir: str | Path, asset_id: str) -> dict:
                         m.body_iquat[bid].copy(), m.body_inertia[bid].copy())
         del comp.attrib["inertiagrouprange"]
         rec.update(mass_source="MuJoCo 계산 (충돌 geom, 밀도 1000 kg/m³)")
+        if mass == "json":
+            jm = read_json_mass(asset_dir)
+            if jm is None:
+                raise ValueError("--mass json: physics_*.json 의 total_mass 가 없음")
+            scale = jm / M
+            M, w = jm, w * scale
+            rec.update(mass_source=f"MuJoCo 계산 (충돌 geom) 후 총질량을 physics json total_mass {jm:g} kg 에 맞춤",
+                       density_mass_kg=float(M / scale), mass_scale=float(scale),
+                       effective_density_kg_m3=float(1000.0 * scale))
     body.insert(0, ET.Element("inertial", {"pos": " ".join(f"{x:.8g}" for x in com),
                                            "quat": " ".join(f"{x:.8g}" for x in q),
                                            "mass": f"{M:.8g}",
@@ -206,10 +234,11 @@ def convert(asset_dir: str | Path, asset_id: str) -> dict:
     root.insert(0, ET.Comment(
         f" converted for SimAsset harness from {src.name}: all parts merged into one rigid body 'asset' "
         f"at exported relative poses; inertial = {rec['mass_source']}; textures dropped. "))
-    out = src.parent / (f"{asset_id}.xml" if kind == "original" else f"{asset_id}_sim.xml")
+    suffix = "" if kind == "original" else ("_sim_json" if mass == "json" else "_sim")
+    out = src.parent / f"{asset_id}{suffix}.xml"
     tree.write(out, encoding="utf-8")
     m2 = mujoco.MjModel.from_xml_path(str(out))
-    rec.update(out=str(out), mass_kg=M, com_m=list(map(float, com)), inertia=list(map(float, w)),
+    rec.update(out=str(out), mass_mode=mass if kind != "original" else "file", mass_kg=M, com_m=list(map(float, com)), inertia=list(map(float, w)),
                mass_check_kg=float(m2.body_mass[1]))
     pj = glob.glob(str(asset_dir / "**/physics_*.json"), recursive=True)
     if pj:
@@ -221,4 +250,10 @@ def convert(asset_dir: str | Path, asset_id: str) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(convert(sys.argv[1], sys.argv[2]), ensure_ascii=False, indent=1))
+    ap = argparse.ArgumentParser(description="Palatial MuJoCo export 를 검사용 에셋 파일 하나로 바꿉니다.")
+    ap.add_argument("asset_dir")
+    ap.add_argument("asset_id")
+    ap.add_argument("--mass", choices=["density", "json"], default="density",
+                    help="<inertial> 이 없는 에셋의 총질량: density(밀도 1000) 또는 json(physics json total_mass)")
+    a = ap.parse_args()
+    print(json.dumps(convert(a.asset_dir, a.asset_id, a.mass), ensure_ascii=False, indent=1))
