@@ -1,0 +1,7 @@
+mujoco==4.0.1          # [usd] 를 붙이지 마세요. Linux 화면 없는 서버(osmesa)에서 import 하자마자 멈춥니다 (2026-12-01 확인)
+numpy
+pyyaml
+matplotlib
+imageio
+imageio-ffmpeg
+pillow

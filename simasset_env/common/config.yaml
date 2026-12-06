@@ -1,0 +1,168 @@
+# 공통값 + 검사별 override (검사환경 공통규약 v4)
+# [결정] = 리드/회의에서 정한 값, [제안] = 확정 전 기본값
+# 검사별로 다른 값은 반드시 tests.<검사이름> 아래에만 적습니다.
+
+common:
+  mujoco_version: "4.0.1"         # [제안] 2026-12-01 리드 결정으로 3.17.0 → 4.0.1. 실행기가 설치된 버전과 다르면 멈춥니다
+  timestep: 0.002                 # [제안] 500 Hz
+  integrator: implicitfast        # [제안]
+  cone: pyramidal                 # [제안]
+  gravity: [0.0, 0.0, -9.81]      # [제안]
+  contact:                        # 모든 에셋 collision geom, 바닥, 빗면에 같은 값 (규약 3장)
+    rule: asset_priority          # [결정] 에셋 geom priority=1
+    solref: [0.01, 1.0]           # [결정] (timeconst, dampratio). 0.004 는 빗면에서 튐 (규약 부록 C)
+    solimp: [0.99, 0.999, 0.001, 0.5, 2]   # [제안] (dmin, dmax, width) + MuJoCo 기본 midpoint, power
+  diverge_energy_pct: 5.0         # [제안] 에너지가 시작 대비 이만큼 넘게 늘면 diverged
+  drop_height_m: 0.1              # [제안] 에셋 최저점 기준
+  n_seeds: 10                     # [제안] seed 0~9
+  perturb:
+    tilt_deg: 2.0                 # [제안] 초기 기울기 ±2°
+    pos_mm: 1.0                   # [제안] 초기 위치 ±1 mm
+  max_time_s: 8.0                 # [제안]
+  settle:                         # [제안] is_settled() 기준
+    lin_vel_mm_s: 5.0
+    ang_vel_rad_s: 0.05
+    hold_s: 0.5
+  video:                          # [제안]
+    width: 640
+    height: 480
+    fps: 30
+    cam_dist_factor: 5.0          # 카메라 거리 = 바운딩박스 대각선 x 이 값
+    cam_min_dist_m: 0.6
+    cam_elevation_deg: 10         # 빗면 위에서 내려다보는 각도
+    seeds: [0]                    # 영상을 만들 seed. 전부 만들면 오래 걸립니다
+    overlay_on: [collision]       # 수치 오버레이를 넣을 영상. visual 은 라벨링용이라 비워 둡니다
+
+tests:
+  incline:
+    # 방식 B: 고정 각도에서 가속도를 재서 운동 마찰 μ_k 를 역산합니다.
+    #   μ_k = (g sinθ − a) / (g cosθ)        (WorldBench 와 같은 식)
+    # 바닥 plane(z=0)은 그대로 두고, 크기가 있는 빗면(box)을 따로 놓습니다.
+    # 빗면 아래 끝(foot)이 원점 (0,0,0) 에서 바닥과 만나고, 내리막은 +x 방향입니다.
+    angle_deg: 45.0               # [결정] 2026-11-16
+    ramp:
+      length_m: 5.0               # [제안] 2026-11-24 리드 결정. 빗면 경사 방향 길이 (높이 = 5 x sin45 = 3.54 m)
+      width_m: 3.0                # [제안] 2026-11-24 리드 결정
+      thickness_m: 0.02
+      # 출발 위치 [제안] 2026-11-24: 에셋의 가장 아래쪽 점이 빗면 아래 끝에서 경사 방향으로
+      #   travel = clamp(travel_body_mult x 경사 방향 몸길이, travel_min_m, 빗면에 들어가는 최대값)
+      # 만큼 떨어진 곳에 놓습니다. 작은 에셋과 큰 에셋이 자기 크기 대비 비슷한 거리를 미끄러집니다.
+      travel_body_mult: 5.0
+      travel_min_m: 0.3
+      # 빗면 무늬 [제안] 2026-11-24: 바닥(흰색·회색 체커)과 구분되는 푸른색 저대비 체커, 한 칸 10 cm
+      texture: {cell_m: 0.1, rgb1: [0.36, 0.45, 0.60], rgb2: [0.44, 0.53, 0.68]}
+      # 빗면 표면값. 에셋 geom 에 priority=1 이 있어서 실제 접촉에는 에셋 값이 쓰입니다 (기록용)
+      # solref, solimp 는 common.contact 값을 씁니다
+      friction: [1.0, 0.005, 0.0001]
+    video:                        # [제안] 2026-11-24: 에셋을 옆에서 따라가는 카메라 (SimReady slope_drop 과 같은 방식)
+      cam_follow: true
+      cam_follow_dist_factor: 4.0   # 카메라 거리 = 바운딩박스 대각선 x 이 값 (최소 cam_min_dist_m)
+      cam_follow_gain: 0.15         # 매 프레임 질량 중심 쪽으로 이만큼 따라감 (흔들림 완화)
+    yaw_conditions:               # [제안] 2026-11-24: condition 이름 → 빗면 법선 둘레 회전각 (rest pose 기준)
+      base: 0.0
+      yaw90: 90.0
+    pre_settle_max_s: 3.0         # 먼저 평평한 바닥에서 안착시켜 에셋이 고르는 자세(rest pose)를 얻음
+    start_gap_m: 0.002            # 그 자세를 45° 돌려 빗면 위 2 mm 에서 놓음
+    start_margin_m: 0.01          # 빗면 위쪽 끝에서 이만큼 띄움
+    max_time_s: 8.0               # 공통 상한
+    fit:
+      skip_after_contact_s: 0.05  # 빗면에 닿은 직후 출렁임은 빼고 맞춤
+      floor_skip_after_landing_s: 0.08
+      floor_min_speed_mm_s: 20.0  # 바닥 감속 맞춤에 쓰는 최소 속도
+
+      min_points: 20
+    static_speed_mm_s: 5.0        # 빗면 위에서 이 속도를 0.1 s 이상 넘으면 "움직였다"
+    mode_rules:                   # 운동 모드 판정 (경험적 기준, [제안])
+      slide_max_rot_deg: 10.0
+      slip_ratio_min: 0.5
+      roll_max_com_rise_pct: 2.0
+      topple_min_tilt_deg: 15.0   # 미끄러지면서도 이만큼 기울면 넘어짐 (정상 블록은 5° 안팎)
+
+  settle:
+    # 가만히 두기 (공통규약 v3 6장 "떨림 판정"). 실행 시간 8 s 고정, 안착해도 끝까지 돌립니다.
+    place_height_m: 0.001         # [제안] 최저점이 바닥 1 mm 위. v3 5장 낙하 0.1 m 를 쓰면 drop 과 같아짐 (probe 와 같은 예외)
+    run_full_time: true           # [결정] 8 s 고정 (규약 6장)
+    jitter_windows_s:             # [제안] 규약 6장 표의 구간
+      last: [7.0, 8.0]
+      prev: [6.0, 7.0]
+    baseline_mm_s: 0.1            # [제안] 상태 분류 기준선. 정상 기준 큐브의 노이즈 바닥을 재면 max(그 값, 0.1) 로 바꿉니다
+    amp_split_mm: 0.1             # [제안] 접촉 떨림 / 흔들림 경계
+
+  drop:
+    # 떨어뜨리기. 최저점 기준 1 m 낙하 [제안] 2026-11-24 리드 결정.
+    # common.drop_height_m(0.1) 은 건드리지 않고 여기서만 덮어씁니다 (common_hash 를 바꾸지 않기 위해)
+    drop_height_m: 1.0
+    tilt_conditions:              # [제안] 2026-11-24: condition 이름 → 처음 자세 기울기 (world y 축 둘레, deg)
+      base: 0.0
+      tilt30: 30.0
+    video:                        # 착지 지점을 보는 고정 카메라. 1 m 위에서 떨어지는 장면은 화면 위쪽에서 들어옵니다
+      cam_landing_dist_factor: 3.0   # 카메라 거리 = 바운딩박스 대각선 x 이 값 (최소 cam_min_dist_m)
+    after_settle_s: 1.0           # [제안] 안착 판정 뒤 이만큼 더 기록하고 끝냄 (rest_pen 0.5 s 계산용)
+    min_time_s: 5.0               # [제안] 일찍 안착해도 최소 이만큼은 기록. 라벨링 영상 길이(5 s)에 맞춤
+    topple_deg: 20.0              # [제안] 처음(똑바로 선) 자세 대비 이 각도 넘게 돌아간 채 끝나면 toppled=1. DSO 논문의 20° 경계와 같은 값
+
+  spin:
+    # 스핀 (중력 0). 형상(충돌 geom, 균일 밀도)으로 계산한 주축 3개를 각각 회전축으로 삼아 돌립니다.
+    # 파일에 선언된 관성이 형상과 맞으면 가장 작은 축과 가장 큰 축 회전은 유지되고,
+    # 가운데 축은 정상 에셋도 뒤집힙니다 (중간축 정리). 축 이탈 각도를 잽니다.
+    gravity: [0.0, 0.0, 0.0]      # [결정] 규약 2장
+    omega_rev_s: 2.0              # [제안] 회전 속도 2 회전/s
+    start_height_m: 1.0           # [제안] 바닥에서 1 m 위 (바닥에 닿지 않게)
+    min_floor_clearance_m: 0.1    # [제안] 2026-11-24: 돌아도 바닥과 이만큼 떨어지도록, 큰 에셋이면 시작 높이를 올림
+    axis_dev_flag_deg: 10.0       # [제안] 축 이탈이 이 각도를 처음 넘은 시각을 기록
+    degenerate_pct: 2.0           # [제안] 두 주관성 모멘트 차이가 이 % 미만이면 축을 구분하지 않음 (구, 정육면체)
+
+  pick:
+    # 집어 옮기기. 채병기님 구현(2026-11-20)을 v4 공통 코드로 옮김 (2026-12-01).
+    # 값은 모두 [제안]. 그리퍼는 condition 2개 (리드 결정 2026-12-01: RH-P12-RN, RG6 두 개만 씀)
+    gap_m: 0.0005
+    pre_settle_s: 1.0             # 바닥에 놓고 안착시키는 시간 (그 자세에서 잡는 축을 정함)
+    approach_height_m: 0.10       # 잡을 지점 위 10 cm 에서 수직으로 내려옴
+    speed_m_s: 0.10               # 손목 이동 속도
+    close_s: 0.4                  # 다 닫힌 뒤 더 기다리는 시간
+    lift_m: 0.10
+    transport_m: 0.15             # +x 로 15 cm 옮김
+    hold_s: 0.5                   # 들기·옮기기 뒤 멈춰서 기다림 (채병기님 timeconst 비교: 0.5 s 에서 모두 성공)
+    place_gap_m: 0.003            # 들기 전보다 3 mm 높은 곳에서 놓음
+    release_s: 0.4
+    rest_s: 2.0
+    pad_floor_clearance_m: 0.002  # 패드 아래가 바닥에서 이만큼 뜨게
+    palm_clearance_m: 0.005       # 2026-12-01: 손바닥 아래가 에셋 꼭대기보다 이만큼 위에 있게 잡는 높이를 정함
+    grippers:                     # condition 이름 → 그리퍼별 값. 여기 없는 값은 gripper_common
+      rhp12_106:
+        name: ROBOTIS RH-P12-RN
+        max_open_m: 0.106         # 제조사 사양 0~106 mm (2019-11-04 이후 판, emanual.robotis.com/docs/en/platform/rh_p12_rna/)
+        base_mass_kg: 0.5         # 제조사 사양 500 g
+        payload_kg: 5.0           # 제조사 권장 가반하중 5 kg
+        spec_max_force_n: 170     # 제조사 최대 파지력 (기록용. 검사는 gripper_common.force_n 사용)
+        finger_length_m: 0.06     # [제안] 추정값. 손가락 끝 ~ 손바닥 아래. 제조사 도면으로 확인 필요
+      rg6_160:
+        name: OnRobot RG6
+        max_open_m: 0.160         # 제조사 사양 0~160 mm (onrobot.com/storage/datasheets/rg6.pdf)
+        base_mass_kg: 1.0         # 제조사 사양 1 kg (Quick Changer 포함판은 1.25 kg)
+        payload_kg: 6.0           # 제조사 사양 force fit 6 kg
+        spec_max_force_n: 120     # 제조사 파지력 25~120 N 조절 (기록용)
+        finger_length_m: 0.10     # [제안] 추정값. 제조사 도면으로 확인 필요
+    gripper_common:               # 두 그리퍼에 같게 (그리퍼 차이가 벌림·무게·손가락 길이에서만 나오게)
+      force_n: 40.0               # [제안] 패드 하나가 누르는 힘. 채병기님 구현값(Piper 정격)을 그대로 둠
+      pad_size_m: [0.020, 0.008, 0.030]   # 패드 폭, 두께, 높이 [제안]
+      pad_friction: [1.0, 0.01, 0.0001]   # 고무 패드 [제안]
+      pad_condim: 4               # 비틀림 마찰 포함 (손 안에서 도는 가짜 실패 방지)
+      pad_priority: 2             # 에셋(1)보다 높게 → 그리퍼 접촉은 그리퍼 값 사용 (규약 3-1장 검사 도구 geom)
+      finger_mass_kg: 0.05
+      base_inertia: 0.02          # kg m2 [제안] (작으면 손목 회전이 불안정)
+      weld_solref: [0.03, 1.0]    # 손목이 목표를 따라가는 강성 [제안]
+      finger_kp: 2000.0
+      finger_speed_m_s: 0.05      # 손가락 닫는 속도 (한쪽) [제안]
+      finger_damping: 10.0
+    precheck:
+      width_margin_m: 0.003       # 양쪽 여유 3 mm → 잡을 수 있는 폭 = 최대 벌림 - 6 mm
+      safety_factor: 2.0          # 필요 마찰 계산 안전계수
+    fail:                         # 실패 판정 기준 [제안]
+      push_m: 0.005               # F1 접근 중 5 mm 넘게 밀림
+      tilt_deg: 10.0              # F1 접근 중 10° 넘게 기울어짐
+      pad_pen_mm: 3.0             # F2 닫을 때 패드 관통 3 mm 초과
+      close_speed_mm_s: 300.0     # F2 닫을 때 에셋이 300 mm/s 넘게 튐
+      slip_m: 0.005               # F4/F5 손 안에서 5 mm 넘게 미끄러짐
+      inhand_rot_deg: 15.0        # F5 옮기는 동안 15° 넘게 돎
+      place_tilt_deg: 20.0        # F6 놓은 뒤 처음 자세보다 20° 넘게 기울어짐

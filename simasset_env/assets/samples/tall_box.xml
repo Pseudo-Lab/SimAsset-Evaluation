@@ -1,0 +1,10 @@
+<mujoco model="tall_box">
+  <!--  -->
+  <worldbody>
+    <body name="asset">
+      <inertial pos="0 0 0" mass="0.1" diaginertia="0.0001275 0.0001275 1.5e-05"/>
+      <geom name="visual" type="box" size="0.015 0.015 0.06" contype="0" conaffinity="0" rgba="0.80 0.62 0.42 1"/>
+      <geom name="collision" type="box" size="0.015 0.015 0.06" friction="0.8 0.005 0.0001" rgba="0.20 0.50 0.85 0.6"/>
+    </body>
+  </worldbody>
+</mujoco>

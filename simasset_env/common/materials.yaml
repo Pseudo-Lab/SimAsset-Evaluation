@@ -1,0 +1,29 @@
+# 재질별 값 (공통규약 v3, 3장·4장)
+#
+# 재질마다 다른 값은 friction 뿐입니다 [결정].
+# solref(timeconst, dampratio) 와 solimp 는 config.yaml 의 common.contact 한 곳에서 모든 에셋에 같게 줍니다.
+# 아래 friction 은 전부 가정값입니다. 출처가 정해지면 source 를 채우고 is_assumption 을 false 로 바꿉니다.
+#
+# friction = [미끄럼 마찰, 비틀림 마찰, 구름 마찰]  (MuJoCo geom friction 형식)
+# "file" 은 에셋 파일에 적힌 friction 을 그대로 쓴다는 뜻입니다.
+#
+# 반발을 볼 때만 dampratio 를 재질별로 추가합니다 (drop 검사용, 0.5~1.0, 가정값).
+# 빗면 검사는 dampratio 를 바꾸지 않습니다 (0.5 에서 발산 확인, 규약 부록 C).
+
+file:
+  description: 에셋 파일의 geom friction 을 그대로 사용
+
+plastic:
+  friction: [0.35, 0.005, 0.0001]
+  is_assumption: true
+  source: ""
+
+glass:
+  friction: [0.45, 0.005, 0.0001]
+  is_assumption: true
+  source: ""
+
+aluminum:
+  friction: [0.6, 0.005, 0.0001]
+  is_assumption: true
+  source: ""
