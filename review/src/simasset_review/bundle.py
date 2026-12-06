@@ -66,6 +66,7 @@ INCLINE_V4_PROFILE = 'incline-env-v4-adapter-1'
 SETTLE_PROFILE = 'settle-env-v4-adapter-1'
 DROP_PROFILE = 'drop-env-v4-adapter-1'
 SPIN_PROFILE = 'spin-env-v4-adapter-1'
+PICK_PROFILE = 'pick-env-v4-adapter-1'
 _V4_COMMON = {'mass_kg': 'kg', 'bbox_diag_mm': 'mm', 'energy_increase_pct': '%',
               'note': '', 'none': ''}
 INCLINE_V4_METRICS = {
@@ -90,11 +91,28 @@ SPIN_METRICS = {
  'axis_dev_max_deg': 'deg', 'axis_dev_final_deg': 'deg', 't_dev_10deg_s': 's',
  'momentum_drift_pct': '%',
 }
-TEXT_METRICS |= {'settle_class', 'settle_class_ko', 'axis_role'}
+# simasset_env/tests/pick.py writes one result per gripper. Later phases may never run.
+PICK_METRICS = {
+ 'mass_kg': 'kg', 'bbox_diag_mm': 'mm', 'note': '', 'gripper_max_open_mm': 'mm',
+ 'finger_length_mm': 'mm', 'grasp_width_mm': 'mm', 'grasp_axis_deg': 'deg',
+ 'grasp_height_mm': 'mm', 'com_height_mm': 'mm', 'asset_top_mm': 'mm',
+ 'palm_limited': 'bool', 'grasp_band_ok': 'bool', 'required_mu': '', 'visual_width_mm': 'mm',
+ 'precheck': '', 'approach_push_mm': 'mm', 'approach_tilt_deg': 'deg',
+ 'close_peak_pen_mm': 'mm', 'grip_pen_mm': 'mm', 'close_peak_speed_mm_s': 'mm/s',
+ 'pads_in_contact': 'count', 'closed_opening_mm': 'mm', 'visual_gap_mm': 'mm',
+ 'lift_slip_mm': 'mm', 'inhand_rot_deg': 'deg', 'transport_slip_mm': 'mm',
+ 'transport_jitter_mm': 'mm', 'place_err_mm': 'mm', 'place_tilt_deg': 'deg',
+ 'place_settle_time_s': 's', 'fail_code': '', 'fail_phase': '', 'palm_touch': 'bool',
+ 'success': 'bool',
+}
+PICK_FIELDS = ['t', 'phase', 'grip_x_mm', 'grip_y_mm', 'grip_z_mm', 'q_l_mm', 'q_r_mm',
+               'pad_contacts', 'pad_pen_mm', 'palm_contact']
+TEXT_METRICS |= {'settle_class', 'settle_class_ko', 'axis_role', 'precheck', 'fail_code', 'fail_phase'}
 V4_PROFILES = {'incline': (INCLINE_V4_PROFILE, INCLINE_V4_METRICS),
                'settle': (SETTLE_PROFILE, SETTLE_METRICS),
                'drop': (DROP_PROFILE, DROP_METRICS),
-               'spin': (SPIN_PROFILE, SPIN_METRICS)}
+               'spin': (SPIN_PROFILE, SPIN_METRICS),
+               'pick': (PICK_PROFILE, PICK_METRICS)}
 # v4 spin writes expected_stable=undefined when two principal moments are equal.
 V4_UNDEFINED = {'undefined'}
 UNITS = {'mm': ('m', .001), 'mm/s': ('m/s', .001), 'deg': ('rad', math.pi/180),
@@ -276,6 +294,26 @@ def validate_probe_series(path: Path, common_rows: list):
     return released
 
 
+def validate_pick_series(path: Path, common_rows: list, settle_only: bool):
+    if not path.is_file():
+        fail('missing_file', '집어 옮기기 검사에 timeseries_pick.csv가 없습니다.')
+    rows = csv_rows(path, PICK_FIELDS)
+    if len(rows) != len(common_rows):
+        fail('pick_alignment', '그리퍼와 에셋의 관측 개수가 다릅니다.')
+    previous = 0
+    for i, (row, common) in enumerate(zip(rows, common_rows)):
+        values = {k: finite(row[k], f'pick.{k}[{i}]') for k in PICK_FIELDS}
+        if values['t'] != float(common['t']):
+            fail('pick_alignment', f'{i}번 관측에서 그리퍼와 에셋의 시각이 다릅니다.')
+        phase = values['phase']
+        if (phase not in range(9) or phase < previous or values['pad_contacts'] not in (0, 1, 2)
+                or values['pad_pen_mm'] < 0 or values['palm_contact'] not in (0, 1)):
+            fail('pick_observation', f'{i}번 관측의 파지 단계 또는 접촉값을 확인해주세요.')
+        if settle_only and phase != 0:
+            fail('unexpected_trajectory', '파지 시작 전 중단된 결과에 안착 이후의 관측이 있습니다.')
+        previous = phase
+
+
 def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     for name in ('meta.json', 'summary.csv'):
         if not (path/name).is_file():
@@ -299,11 +337,14 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     profiles = V4_PROFILES if v4 else PROFILES
     if base['test'] not in profiles:
         fail('unsupported_profile', f"{base['test']}: 검사별 지표 명세가 필요한 출력입니다. 현재 검증 프로필은 "
-             "v3 incline·probe, v4 incline·settle·drop·spin입니다.")
+             "v3 incline·probe, v4 incline·settle·drop·spin·pick입니다.")
     profile, metric_rules = profiles[base['test']]
     if not base['asset_id'] or base['status'] not in STATUSES:
         fail('identity_or_status', '에셋 ID가 비었거나 알 수 없는 실행 상태입니다.')
     seed = integer(base['seed'], 'summary.seed')
+    pick = profile == PICK_PROFILE
+    if pick and (not base['condition'].strip() or meta.get('gripper_condition', base['condition']) != base['condition']):
+        fail('metadata_mismatch', '그리퍼 식별자와 summary.csv의 condition을 확인해주세요.')
     for key in ('run_id', 'test', 'condition'):
         if key in meta and str(meta[key]) != base[key]:
             fail('metadata_mismatch', f'meta.json의 {key}가 summary.csv와 다릅니다.')
@@ -349,9 +390,23 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
             value = finite(raw, name) * factor
             if unit == 'bool' and value not in (0, 1):
                 fail('invalid_boolean', f'{name}: 0 또는 1이어야 합니다.')
+            if pick and name == 'pads_in_contact' and value not in (0, 1, 2):
+                fail('pick_observation', '접촉한 패드 수는 0, 1, 2 중 하나여야 합니다.')
+            if pick and name == 'success' and base['status'] != 'ok':
+                # done() writes zero even when a grasp was never attempted. Keep
+                # the raw field, but exclude it from Grafana's numeric success rate.
+                value, valid, reason = None, False, 'pick_not_evaluated'
         metrics.append({'name': name, 'unit': si_unit, 'value': value, 'text': text,
                         'valid': valid, 'reason': reason, 'raw_value': raw, 'raw_unit': unit})
-    if base['status'] in ('ok', 'unsettled', 'diverged'):
+    # A precheck rejection and an F0 placement error happen *after* settling.
+    # Load errors, in contrast, must not inherit a previous run's trajectories.
+    settle_only = False
+    if pick:
+        raw_metrics = {r['metric']: r['value'] for r in rows}
+        settle_only = ((base['status'] == 'not_applicable' and raw_metrics.get('fail_phase') == 'precheck')
+                       or (base['status'] == 'error' and raw_metrics.get('fail_code') == 'F0'
+                           and raw_metrics.get('fail_phase') == 'approach'))
+    if base['status'] in ('ok', 'unsettled', 'diverged') or settle_only:
         if not (path/'timeseries.csv').is_file():
             fail('missing_file', '시뮬레이션 결과에 timeseries.csv가 없습니다.')
         ts = csv_rows(path/'timeseries.csv', TS_FIELDS)
@@ -369,6 +424,8 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
             released = validate_probe_series(path/'timeseries_probe.csv', ts)
             if not released:
                 warnings.append('공을 놓은 이후의 관측값이 없습니다. 홈 통과 여부를 확인할 수 없습니다.')
+        if pick:
+            validate_pick_series(path/'timeseries_pick.csv', ts, settle_only)
     elif base['test'] == 'probe' and any((path/name).exists() for name in ('timeseries.csv', 'timeseries_probe.csv')):
         fail('unexpected_trajectory', '실행 전 중단된 홈 검사에 시계열이 있습니다. 이전 실행 파일이 섞였는지 확인해주세요.')
     elif v4 and any((path/name).exists() for name in ('timeseries.csv', f"timeseries_{base['test']}.csv")):
