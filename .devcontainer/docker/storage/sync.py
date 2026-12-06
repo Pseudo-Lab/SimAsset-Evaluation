@@ -261,7 +261,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=['push', 'pull', 'list', 'verify', 'remove'])
     parser.add_argument('paths', nargs='*', help='remove: 지울 버킷 경로 (정확한 경로만)')
-    parser.add_argument('--prefix', default='', help='이 경로로 시작하는 파일만 (예: runs/simasset-env-v4.2/)')
+    parser.add_argument('--prefix', default='', help='이 경로로 시작하는 파일만 (예: results/simasset_env_v4.2/)')
     parser.add_argument('--dry-run', action='store_true', help='무엇을 옮길지 세기만 합니다')
     parser.add_argument('--files', action='store_true', help='list: 파일 경로와 크기를 모두 출력')
     args = parser.parse_args()
