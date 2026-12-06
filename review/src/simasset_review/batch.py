@@ -4,10 +4,11 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+import re
 import tempfile
 import unicodedata
 
-from .bundle import InvalidBundle, fail, read_json, snapshot, parse
+from .bundle import STATUSES, InvalidBundle, fail, read_json, snapshot, parse
 
 MARKERS = {'summary.csv', 'meta.json', 'timeseries.csv', 'timeseries_probe.csv'}
 
@@ -55,12 +56,55 @@ def load_expected(path: Path | None) -> dict:
         artifacts = run.get('required_artifacts', [])
         if not isinstance(artifacts, list):
             fail('expected_plan', f'{name}: required_artifacts는 배열이어야 합니다.')
+        tracked = run.get('track_metrics', [])
+        if (not isinstance(tracked, list)
+                or any(not isinstance(x, str) or not x.strip() for x in tracked)
+                or len(set(tracked)) != len(tracked)):
+            fail('expected_plan', f'{name}: track_metrics에 중복 없이 지표 이름을 적어주세요.')
+        for field, length in (('asset_sha256', 64), ('common_hash', 8)):
+            if field in run and (not isinstance(run[field], str)
+                                 or not re.fullmatch(rf'[0-9a-fA-F]{{{length}}}', run[field])):
+                fail('expected_plan', f'{name}: {field}는 {length}자리 16진수여야 합니다.')
+        if 'common_version' in run and (not isinstance(run['common_version'], str)
+                                        or not run['common_version'].strip()):
+            fail('expected_plan', f'{name}: common_version은 비어 있지 않은 문자열이어야 합니다.')
         expected[name] = {**run, 'path': name,
                           'required_artifacts': [relative_path(x) for x in artifacts]}
     names = set(expected)
     if any(str(parent) in names for n in names for parent in PurePosixPath(n).parents):
         fail('expected_plan', '한 실행 폴더 안에 다른 예상 실행 폴더를 넣을 수 없습니다.')
     return expected
+
+
+def check_expected_bundle(bundle, wanted):
+    """Check provenance against the plan. Missing observations are reported, not invented."""
+    if 'asset_sha256' in wanted and wanted['asset_sha256'].lower() != bundle.asset_hash:
+        fail('expected_asset_hash', '예정한 에셋의 SHA-256과 다릅니다. 원본과 변형본을 확인해주세요.')
+    for key in ('common_version', 'common_hash'):
+        if key not in wanted:
+            continue
+        actual, expected = bundle.summary_stamp.get(key, ''), wanted[key]
+        if key == 'common_hash':
+            actual, expected = actual.lower(), expected.lower()
+        if actual != expected:
+            fail('expected_stamp', f'summary.csv의 {key}가 누락됐거나 예상과 다릅니다.')
+    tracked = wanted.get('track_metrics', [])
+    unknown = set(tracked) - bundle.metric_rules.keys()
+    if unknown:
+        fail('expected_metric', '검사 명세에 없는 지표입니다: ' + ', '.join(sorted(unknown)))
+    observations = {row['name']: 'present' if row['valid'] else 'invalid' for row in bundle.metrics}
+    return {key: observations.get(key, 'absent') for key in tracked}
+
+
+def metric_counts(records):
+    totals = {}
+    for record in records:
+        for metric, state in record.get('metric_states', {}).items():
+            by_test = totals.setdefault(record['test'], {})
+            counts = by_test.setdefault(metric, dict(total=0, present=0, invalid=0, absent=0))
+            counts['total'] += 1
+            counts[state] += 1
+    return totals
 
 
 def audit(root: Path, expected_path: Path | None = None) -> dict:
@@ -97,7 +141,9 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                                 'condition': b.condition}
                     record.update(identity, source_run_id=b.source_id, asset_sha256=b.asset_hash,
                                   bundle_sha256=sha, profile=b.profile, warnings=b.warnings,
-                                  source_status=b.status, metrics=len(b.metrics))
+                                  source_status=b.status, execution_status=STATUSES[b.status],
+                                  common_version=b.summary_stamp.get('common_version'),
+                                  common_hash=b.summary_stamp.get('common_hash'), metrics=len(b.metrics))
                     wanted = expected.get(name)
                     if expected and wanted is None:
                         fail('unexpected_result', '예상 목록에 없는 결과입니다. 다른 배치가 섞였는지 확인해주세요.')
@@ -108,6 +154,7 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                         missing = set(wanted['required_artifacts']) - {x['path'] for x in manifest}
                         if missing:
                             fail('missing_artifact', '예상 근거 파일이 없습니다: '+', '.join(sorted(missing)))
+                        record['metric_states'] = check_expected_bundle(b, wanted)
                     old = identities.get(b.source_id)
                     if old:
                         code = 'duplicate_run' if old['bundle_sha256'] == sha else 'conflicting_run'
@@ -128,6 +175,9 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
             'ready_for_import': bool(records) and len(valid) == len(records),
             'asset_names': sorted({r['asset_id'] for r in valid}),
             'source_status_counts': dict(Counter(r['source_status'] for r in valid)),
+            'execution_status_counts': dict(Counter(r['execution_status'] for r in valid)),
+            'issue_counts': dict(Counter(r['code'] for r in records if r['status'] == 'invalid')),
+            'metric_counts': metric_counts(valid),
             'records': records,
             'note': '원본과 DB는 변경하지 않았습니다. 예상 목록이 없으면 전체 제출 수량은 검증하지 않습니다. '
                     'valid는 파일 형식 검증이며 에셋 품질의 통과 판정이 아닙니다.'}

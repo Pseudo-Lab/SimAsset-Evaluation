@@ -251,6 +251,7 @@ class Bundle:
     condition: str
     profile: str
     metric_rules: dict
+    summary_stamp: dict
 
 
 def validate_probe_series(path: Path, common_rows: list):
@@ -386,7 +387,7 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     config['asset'] = {k:v for k,v in asset.items() if k != 'path'}
     return Bundle(path, sha256, manifest, base['run_id'] or 'import:'+sha256,
                   base['asset_id'], ah.lower() or None, seed, base['test'], base['status'],
-                  meta, config, metrics, warnings, base['condition'], profile, metric_rules)
+                  meta, config, metrics, warnings, base['condition'], profile, metric_rules, stamp)
 
 
 def media_type(name):
