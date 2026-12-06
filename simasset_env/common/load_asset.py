@@ -82,6 +82,8 @@ def asset_id_of(asset_path: str | Path) -> str:
 
     버킷 구조 assets/{asset_id}/ 아래 에셋은 그 폴더 이름을 씁니다. Palatial 은 XML 이
     모두 model.xml 이라 파일 이름을 쓰면 결과가 겹칩니다(이슈 #22).
+    단, 파일 이름이 폴더 이름으로 시작하면(변환 도구가 만든 {asset_id}.xml, {asset_id}_sim.xml)
+    파일 이름을 씁니다. 그래야 원본 폴더 안의 _sim 변형본이 원본과 다른 이름이 됩니다.
     하네스 샘플(assets/samples/*.xml)과 그 밖의 파일은 지금처럼 XML 파일 이름을 씁니다.
     """
     p = Path(asset_path).resolve()
@@ -89,7 +91,7 @@ def asset_id_of(asset_path: str | Path) -> str:
         return p.stem
     for d in p.parents:
         if d.parent.name == "assets":
-            return d.name
+            return p.stem if p.stem.startswith(d.name) else d.name
     return p.stem
 
 
