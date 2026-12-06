@@ -32,6 +32,7 @@ from common.metrics import (TS_COLS, TS_UNITS, StateSampler, enable_energy, has_
                             linear_fit_slope, total_energy)
 from common.settle import SettleDetector
 from common.writer import env_meta, run_dir, write_meta, write_summary, write_timeseries
+from tests._base import asset_id_of
 
 TEST = "incline"
 EXTRA_COLS = ["s_along_mm", "h_normal_mm", "tilt_deg", "v_contact_mm_s", "on_ramp", "on_floor"]
@@ -235,7 +236,7 @@ def run_one(asset_path, cfg: dict, seed: int, condition: str, yaw_deg: float, ma
             materials: dict | None = None, out_root="results", video: bool = False,
             plot: bool = True) -> RunResult:
     asset_path = Path(asset_path)
-    asset_id = asset_path.stem
+    asset_id = asset_id_of(asset_path)
     run_id = f"{TEST}-{asset_id}-{material}-{condition}-s{seed}"
     out = run_dir(out_root, TEST, asset_id, material, seed, condition)
     out.mkdir(parents=True, exist_ok=True)

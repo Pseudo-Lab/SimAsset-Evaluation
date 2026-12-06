@@ -8,6 +8,8 @@
 
 v4 에서 바뀐 것: 결과 폴더가 `results/{test}/{asset_id}/{material}_{condition}_seed{n}/` 입니다. 조건이 하나뿐인 검사는 condition 이 `base` 입니다 (빗면 포함). status 에 `not_applicable` 이 추가됐고, meta.json 에 `git_dirty` 가 기록됩니다.
 
+`asset_id` 는 버킷 구조 `assets/{asset_id}/` 아래 에셋이면 그 폴더 이름입니다 (예: `assets/palatial_d00054-bowl-593240/…/model.xml` → `palatial_d00054-bowl-593240`, `assets/libero_ketchup/ketchup.xml` → `libero_ketchup`). 파일 이름이 폴더 이름으로 시작하면(변환 도구가 만든 `{asset_id}.xml`, `{asset_id}_sim.xml`) 파일 이름을 씁니다 (예: `assets/palatial_d00073-bowl-strain-599a5f/…/palatial_d00073-bowl-strain-599a5f_sim.xml` → `palatial_d00073-bowl-strain-599a5f_sim`). 하네스 샘플(`assets/samples/*.xml`)과 그 밖의 파일은 XML 파일 이름입니다.
+
 아래 1장(설치) 의 `incline_env` 는 `simasset_env` 로 바꿔 읽으세요.
 
 ## 1. 맥북에서 설치 (Apple Silicon)
