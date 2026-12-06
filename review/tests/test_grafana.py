@@ -141,6 +141,16 @@ def test_asset_compare_uses_protocol_units_rates_and_keeps_missing_values(databa
     assert bad_run in [str(r['run_id']) for r in far]
 
 
+def test_asset_comparison_tables_show_long_variant_suffixes():
+    dashboard = json.loads((Path(__file__).parents[1]/'grafana/asset-compare.json').read_text())
+    panels = {panel['id']: panel for panel in dashboard['panels']}
+    # Original and _sim inputs share a long prefix. Both tables must show the suffix.
+    for panel_id in (3, 4):
+        overrides = panels[panel_id]['fieldConfig']['overrides']
+        asset = next(o for o in overrides if o['matcher'] == {'id': 'byName', 'options': '에셋'})
+        assert any(p['id'] == 'custom.wrapText' and p['value'] is True for p in asset['properties'])
+
+
 def test_comparison_filters_each_panel_and_single_value_metric_by_hash(database, bundle, namespace):
     dashboard = json.loads((Path(__file__).parents[1]/'grafana/asset-compare.json').read_text())
     variables = {v['name']: v for v in dashboard['templating']['list']}
