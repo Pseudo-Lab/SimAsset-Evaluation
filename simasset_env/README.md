@@ -79,6 +79,12 @@ python run_test.py drop my_asset.xml --seeds 3 --no-video     # 내 에셋 빠�
 
 LIBERO 에셋은 `tools/convert_libero.py` 로 변환한 `*_sim.xml` 을 넣습니다 (변환본은 저장소에 올리지 않음).
 
+버킷 구조(`assets/libero_{name}/{name}.xml`)의 LIBERO 는 `libero_` 를 붙인 이름을 줍니다. 이슈 #6 규칙대로 `<출력 폴더>/libero_{name}_sim/` 에 `{name}_sim.xml` 과 `provenance.json`(원본 asset_id·해시, 바꾼 내용)을 만듭니다.
+
+```
+python tools/convert_libero.py <버킷 assets 폴더> <출력 폴더> libero_ketchup libero_basket ...
+```
+
 결과 페이지: `results/<검사>/index.html` 을 브라우저로 엽니다.
 
 빗면만 따로 돌릴 때:
