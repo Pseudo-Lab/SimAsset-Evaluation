@@ -29,6 +29,12 @@ test('comparison preserves run identity and only pairs the same test type',()=>{
   assert.deepEqual(comparisonOptions(runs,current).map(r=>r.run_id),['d','b']);
   assert.equal(runs.length,4);
 });
+test('comparison keeps different protocol hashes and legacy runs apart',()=>{
+  const current={run_id:'a',test_type:'incline',config:{common_hash:'AABBCCDD'}};
+  const rows=['aabbccdd','aabbccde',null].map((common_hash,i)=>({run_id:String(i),test_type:'incline',common_hash}));
+  assert.deepEqual(comparisonOptions(rows,current).map(r=>r.run_id),['0']);
+  assert.deepEqual(comparisonOptions(rows,{...current,config:{}}).map(r=>r.run_id),['2']);
+});
 test('shared video seek uses clip seconds and clamps at each clip end',()=>{
   assert.equal(clipTime(.9,.733),.733);assert.equal(clipTime(.9,1.2),.9);
   assert.equal(clipTime(-1,1.2),0);assert.equal(clipTime(0,1.2),0);

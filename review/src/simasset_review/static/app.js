@@ -254,9 +254,10 @@ function videoTransport(videos){
 }
 function openRunComparison(base){
   const choices=comparisonOptions(allRuns,base.d),{dialog,body,cleanups}=openDialog('실행 비교','run-compare-dialog');
-  if(!choices.length){body.append(ui('p','같은 검사의 다른 실행이 없습니다.','hint'));return;}
+  if(!choices.length){body.append(ui('p','검사 종류와 공통규약 해시가 일치하는 다른 실행이 없습니다.','hint'));return;}
   const toolbar=node('div',undefined,'compare-picker'),baseLabel=node('div',undefined,'compare-base'),picker=ui('label','비교 실행'),select=node('select'),content=node('div',undefined,'compare-content');
-  baseLabel.append(ui('small','기준 실행'),node('strong',base.d.asset),node('span',join(m(conditionLabel(base.d.config.condition)),' · ',base.d.run_id.slice(0,8))));
+  const hash=base.d.config.common_hash || m('미기록');
+  baseLabel.append(ui('small',join(m('기준 실행'),' · ',m('공통 해시'),' ',hash)),node('strong',base.d.asset),node('span',join(m(conditionLabel(base.d.config.condition)),' · ',base.d.run_id.slice(0,8))));
   choices.forEach(r=>select.add(option(join(r.asset,' · ',m(conditionLabel(r.condition)),' · ',r.run_id.slice(0,8)),r.run_id)));picker.append(select);toolbar.append(baseLabel,picker);body.append(toolbar,content);
   let ticket=0,dispose=()=>{};cleanups.push(()=>{ticket++;dispose();});
   select.onchange=load;load();

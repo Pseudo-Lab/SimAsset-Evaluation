@@ -2,7 +2,8 @@
 export const english = {
   '닫기':'Close', '그래프 모아보기':'Chart overview', '모아보기':'Overview',
   '실행 비교':'Compare runs', '기준 실행':'Reference run', '비교 실행':'Comparison run',
-  '같은 검사의 다른 실행이 없습니다.':'No other runs of this test are available.',
+  '검사 종류와 공통규약 해시가 일치하는 다른 실행이 없습니다.':'No other runs match this test and protocol hash.',
+  '공통 해시':'Protocol hash',
   '영상 시간':'Video time', '함께 재생':'Play both', '함께 일시정지':'Pause both', '처음으로':'Reset',
   '영상을 재생하지 못했습니다.':'Could not play the videos.',
   '기준·근거':'Rubric & evidence', '기준·근거 · {count}개 선택':'Rubric & evidence · {count} selected',

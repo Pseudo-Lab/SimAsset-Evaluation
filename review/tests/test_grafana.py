@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import edit_csv
-from simasset_review.db import import_bundle, add_judgment
+from conftest import edit_csv, edit_meta
+from simasset_review.db import import_bundle, add_judgment, list_runs
 
 
 def test_english_dashboard_is_current_and_preserves_data_queries():
@@ -113,8 +113,9 @@ def test_asset_compare_uses_protocol_units_rates_and_keeps_missing_values(databa
     edit_csv(bundle/'summary.csv',without_peak_pen)
     import_bundle(database,bundle,namespace+'-gap','fixture')
 
-    def run(sql,metric,scale='',condition="'ramp45deg'"):
+    def run(sql,metric,scale='',condition="'ramp45deg'",protocol='미기록'):
         sql=sql.replace('${test}','incline').replace('${metric}',metric).replace('${scale}',scale)
+        sql=sql.replace('${protocol:sqlstring}',"'"+protocol+"'")
         with database.connect() as conn: return conn.execute(sql.replace('${condition:sqlstring}',condition)).fetchall()
     def selected(sql,metric,**kw):
         scale=str(next(iter(run(variables['scale'],metric)[0].values())))
@@ -138,3 +139,49 @@ def test_asset_compare_uses_protocol_units_rates_and_keeps_missing_values(databa
     assert selected(queries[2],'peak_pen',condition="'other'")=={}
     far=run(queries[4],'peak_pen',str(first(variables['scale'],'peak_pen')))
     assert bad_run in [str(r['run_id']) for r in far]
+
+
+def test_asset_comparison_tables_show_long_variant_suffixes():
+    dashboard = json.loads((Path(__file__).parents[1]/'grafana/asset-compare.json').read_text())
+    panels = {panel['id']: panel for panel in dashboard['panels']}
+    # Original and _sim inputs share a long prefix. Both tables must show the suffix.
+    for panel_id in (3, 4):
+        overrides = panels[panel_id]['fieldConfig']['overrides']
+        asset = next(o for o in overrides if o['matcher'] == {'id': 'byName', 'options': '에셋'})
+        assert any(p['id'] == 'custom.wrapText' and p['value'] is True for p in asset['properties'])
+
+
+def test_comparison_filters_each_panel_and_single_value_metric_by_hash(database, bundle, namespace):
+    dashboard = json.loads((Path(__file__).parents[1]/'grafana/asset-compare.json').read_text())
+    variables = {v['name']: v for v in dashboard['templating']['list']}
+    assert not variables['protocol']['multi'] and not variables['protocol']['includeAll']
+    queries = {p['id']: p['targets'][0]['rawSql'] for p in dashboard['panels'] if p.get('targets')}
+    asset = 'same-asset-' + namespace
+    ids = {}
+    for i, stamp in enumerate(['AAAABBBB', 'ccccdddd', None]):
+        edit_meta(bundle/'meta.json', lambda m: m.update(common_hash=stamp))
+        def update(rows):
+            for row in rows:
+                row['asset_id'] = asset
+                if row['metric'] == 'peak_pen':
+                    row['value'] = str(i + 1)
+        edit_csv(bundle/'summary.csv', update)
+        ids[(stamp or '미기록').lower()] = import_bundle(database, bundle, namespace+str(i), 'fixture')['run_id']
+    assert {(r['common_hash'] or '미기록'):str(r['run_id']) for r in list_runs(database,asset=asset)} == ids
+
+    with database.connect() as conn:
+        def run(sql, protocol):
+            sql = sql.replace('${test}', 'incline').replace('${metric}', 'peak_pen').replace('${scale}', '1000')
+            sql = sql.replace('${condition:sqlstring}', "'ramp45deg'").replace('${protocol:sqlstring}', "'" + protocol + "'")
+            return conn.execute(sql).fetchall()
+        hashes = {next(iter(r.values())) for r in run(variables['protocol']['query'], '')}
+        assert set(ids) <= hashes
+        for i, (stamp, rid) in enumerate(ids.items()):
+            choices = run(variables['metric']['query'], stamp)
+            assert 'peak_pen' in {r['metric_name'] for r in choices}
+            bars = [r for r in run(queries[2], stamp) if r['에셋'] == asset]
+            assert len(bars) == 1 and bars[0]['대표값'] == pytest.approx(i + 1)
+            distribution = [r for r in run(queries[3], stamp) if r['에셋'] == asset]
+            assert len(distribution) == 1 and distribution[0]['전체 실행'] == 1
+            links = {str(r['run_id']) for r in run(queries[4], stamp)}
+            assert links.intersection(ids.values()) == {rid}

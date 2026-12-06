@@ -84,7 +84,8 @@ CREATE OR REPLACE VIEW v_run_metrics AS
  SELECT r.run_id, a.display_name AS asset, av.content_hash AS asset_version,
  p.test_type, p.protocol_version, r.seed, r.source_status, r.execution_status, r.origin,
  d.metric_name, m.metric_value, m.metric_text, d.unit, m.valid, m.invalid_reason,
- r.imported_at, c.config->>'condition' AS condition
+ r.imported_at, c.config->>'condition' AS condition,
+ nullif(lower(c.config->>'common_hash'), '') AS common_hash
  FROM test_runs r JOIN test_cases c USING(case_id) JOIN asset_variants av USING(variant_id)
  JOIN assets a USING(asset_id) JOIN test_protocols p USING(protocol_id)
  JOIN run_metrics m USING(run_id) JOIN metric_definitions d USING(metric_id);
