@@ -201,6 +201,12 @@ def predict(model, data, info, mu, cfg, support_body):
                 mode_pred=mode, accel_pred=float(a_pred))
 
 
+# 예측 가속도가 이 값(m/s²)보다 작으면 accel_err_pct 를 nan 으로 둡니다 (이슈 #30).
+# tanθ = μ (예: 45°, μ = 1.0) 이면 예측 가속도가 0 이고, 부동소수점에 따라 정확히 0(나누기 오류)이나
+# 1e-15 수준(수십조 % 의 의미 없는 값)이 됩니다.
+ACCEL_PRED_EPS = 1e-6
+
+
 def _classify(win: dict, rules: dict) -> tuple[str, float]:
     """빗면 위 구간의 운동 모드 (경험적 기준, [제안]).
 
@@ -459,7 +465,8 @@ def analyse(rows, extra, cfg, pred, mu, g, th, diag, t_first_ramp, t_land, t_set
             lift = E[w, 1] - E[w, 1][0]
             m += [("accel_m_s2", a_fit, "m/s2"), ("accel_fit_r2", r2, ""),
                   ("accel_pred_m_s2", pred["accel_pred"], "m/s2"),
-                  ("accel_err_pct", (a_fit - pred["accel_pred"]) / pred["accel_pred"] * 100, "%"),
+                  ("accel_err_pct", (a_fit - pred["accel_pred"]) / pred["accel_pred"] * 100
+                   if abs(pred["accel_pred"]) > ACCEL_PRED_EPS else np.nan, "%"),
                   ("mu_k_eff", mu_k, ""),
                   ("mu_k_err_pct", (mu_k - mu) / mu * 100 if mu else np.nan, "%"),
                   ("max_lift_mm", float(lift.max()), "mm"),
