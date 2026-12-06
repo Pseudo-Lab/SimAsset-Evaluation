@@ -96,6 +96,7 @@ python tools/convert_palatial.py <압축 푼 에셋 폴더> palatial_d00054-bowl
 - 부품이 여러 개면 export 의 상대 위치 그대로 강체 하나로 합칩니다 (뚜껑, 받침 등 포함).
 - 모든 부품에 `<inertial>` 이 있으면 평행축 정리로 합친 값을 쓰고 `<asset_id>.xml` 로 저장합니다.
 - `<inertial>` 이 없으면 충돌 geom 만으로 MuJoCo 가 계산한 값(밀도 1000 kg/m³)을 쓰고 `<asset_id>_sim.xml` 로 저장합니다.
+- `--mass json` 을 붙이면 같은 계산 뒤 질량과 관성을 같은 비율로 맞춰 총질량을 `physics_*.json` 의 `total_mass`(Palatial 추정값)로 하고 `<asset_id>_sim_json.xml` 로 저장합니다. 무게중심, 주축 방향, 관성 비율은 그대로입니다. `<inertial>` 이 있는 원본도 이 추정 질량을 쓰므로 같은 기준이 됩니다.
 - 텍스처는 빼고 색만 남깁니다. 별도 충돌 메시가 없는 SimReady 에셋은 시각 메시가 그대로 충돌 형상(볼록 껍질)이 됩니다.
 - Palatial MJCF 에는 friction 이 없어 MuJoCo 기본값 1.0 이 적용됩니다. 물성 json 의 마찰 추정값은 옮기지 않습니다.
 
