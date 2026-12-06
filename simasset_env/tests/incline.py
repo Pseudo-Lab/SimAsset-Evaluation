@@ -26,12 +26,13 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from common.load_asset import (MissingInertialError, asset_id_of, bbox_diag, build_model,
+from common.load_asset import (MissingInertialError, bbox_diag, build_model,
                                collision_points_world, sha256_of)
 from common.metrics import (TS_COLS, TS_UNITS, StateSampler, enable_energy, has_nan,
                             linear_fit_slope, total_energy)
 from common.settle import SettleDetector
 from common.writer import env_meta, run_dir, write_meta, write_summary, write_timeseries
+from tests._base import asset_id_of
 
 TEST = "incline"
 EXTRA_COLS = ["s_along_mm", "h_normal_mm", "tilt_deg", "v_contact_mm_s", "on_ramp", "on_floor"]
