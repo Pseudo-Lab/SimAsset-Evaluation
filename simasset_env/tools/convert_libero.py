@@ -17,20 +17,34 @@
 
 실행
   python tools/convert_libero.py <LIBERO 저장소 assets 폴더> <출력 폴더> akita_black_bowl moka_pot ...
+  python tools/convert_libero.py <버킷 assets 폴더> <출력 폴더> libero_akita_black_bowl ...
+    버킷 구조(assets/libero_{name}/{name}.xml)는 이슈 #6 규칙대로 <출력 폴더>/libero_{name}_sim/ 에
+    {name}_sim.xml 과 provenance.json(원본 asset_id·해시, 바꾼 내용)을 만듭니다.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
 
+BUCKET_PREFIX = "libero_"
+
+
 def find_xml(assets_root: Path, name: str) -> Path:
+    if name.startswith(BUCKET_PREFIX):                     # 버킷 assets/libero_{name}/{name}.xml
+        short = name[len(BUCKET_PREFIX):]
+        p = assets_root / name / f"{short}.xml"
+        if p.is_file():
+            return p
+        raise FileNotFoundError(f"{name}/{short}.xml 을 찾을 수 없습니다 ({assets_root})")
     hits = [p for p in assets_root.rglob(f"{name}.xml") if p.parent.name == name]
     if not hits:
         raise FileNotFoundError(f"{name}.xml 을 찾을 수 없습니다 ({assets_root})")
@@ -49,7 +63,8 @@ def loader_inertia(xml_path: Path):
 
 def convert(src_xml: Path, out_dir: Path) -> dict:
     name = src_xml.stem
-    dst = out_dir / name
+    bucket = src_xml.parent.name == BUCKET_PREFIX + name   # 버킷 구조면 asset_id 규칙을 따름
+    dst = out_dir / (f"{BUCKET_PREFIX}{name}_sim" if bucket else name)
     if dst.exists():
         shutil.rmtree(dst)
     shutil.copytree(src_xml.parent, dst)                 # 메시, 텍스처를 같은 상대 경로로
@@ -85,9 +100,32 @@ def convert(src_xml: Path, out_dir: Path) -> dict:
     tree.write(out_xml, encoding="utf-8")
     # 확인: 변형본이 그대로 불러와지고 같은 질량인지
     m2 = mujoco.MjModel.from_xml_path(str(out_xml))
-    return dict(name=name, out=str(out_xml), mass_kg=inn["mass"], mass_check_kg=float(m2.body_mass[1]),
+    info = dict(name=name, out=str(out_xml), mass_kg=inn["mass"], mass_check_kg=float(m2.body_mass[1]),
                 com_m=p.tolist(), inertia=I.tolist(), file_friction=obj.find("geom").get("friction"),
                 file_solref=obj.find("geom").get("solref"), file_density=obj.find("geom").get("density"))
+    if bucket:
+        (dst / f"{name}.xml").unlink()                    # 원본은 버킷 원본 폴더에 있으므로 _sim 폴더에는 변형본만
+        prov = {
+            "asset_id": dst.name,
+            "source_asset_id": src_xml.parent.name,
+            "source_mjcf": src_xml.name,
+            "source_sha256": hashlib.sha256(src_xml.read_bytes()).hexdigest(),
+            "mjcf": out_xml.name,
+            "sha256": hashlib.sha256(out_xml.read_bytes()).hexdigest(),
+            "tool": "simasset_env/tools/convert_libero.py",
+            "mujoco": mujoco.__version__,
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "mass_source": "충돌 geom(group 0) 부피 x 원본 밀도 (LIBERO 로더와 같은 계산)",
+            "mass_kg": inn["mass"],
+            "com_m": p.tolist(),
+            "diaginertia": I.tolist(),
+            "changes": ["바깥 body + 안쪽 body 'object' 를 body 하나('asset')로 합침 (object 의 pos 는 geom 위치에 더함)",
+                        "<inertial> 추가: 충돌 geom(group 0)만으로 원본 밀도로 MuJoCo 계산",
+                        "site(로봇 작업용 표시점) 제거"],
+            "unchanged": "geom 형상, friction, solref/solimp, 메시, 텍스처",
+        }
+        (dst / "provenance.json").write_text(json.dumps(prov, ensure_ascii=False, indent=1), encoding="utf-8")
+    return info
 
 
 def main():
