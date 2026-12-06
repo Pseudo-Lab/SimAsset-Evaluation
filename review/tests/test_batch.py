@@ -42,6 +42,54 @@ def test_audit_without_expected_plan_does_not_claim_submission_completeness(bund
     assert report['expected_count'] is None
 
 
+def test_metric_coverage_excludes_missing_files_and_keeps_real_zero(tmp_path, bundle):
+    root = tmp_path/'batch'
+    shutil.copytree(bundle, root/'one')
+    shutil.copytree(bundle, root/'partial')
+    (root/'partial'/'summary.csv').unlink()
+    edit_csv(root/'one'/'summary.csv', lambda rows: rows[-1].update(value='0'))
+    plan = expected(tmp_path/'plan.json', ['one', 'partial', 'absent'])
+    data = json.loads(plan.read_text())
+    for run in data['runs']:
+        run.update(asset_sha256='A'*64, track_metrics=['left_ramp', 'accel_err_pct', 'mu_k_eff'])
+    plan.write_text(json.dumps(data))
+    report = audit(root, plan)
+    assert report['issue_counts'] == {'missing_file': 1, 'missing_result': 1}
+    assert report['execution_status_counts'] == {'completed': 1}
+    counts = report['metric_counts']['incline']
+    assert counts['left_ramp'] == dict(total=1, present=1, absent=0, invalid=0)
+    assert counts['accel_err_pct']['invalid'] == counts['mu_k_eff']['absent'] == 1
+
+
+@pytest.mark.parametrize('extra,code', [
+    ({'track_metrics': ['typo']}, 'expected_metric'),
+    ({'asset_sha256': 'b'*64}, 'expected_asset_hash'),
+    ({'common_version': '4.0'}, 'expected_stamp'),
+])
+def test_audit_requires_planned_version_and_metric_names(bundle, tmp_path, extra, code):
+    plan = expected(tmp_path/'plan.json', ['source'])
+    data = json.loads(plan.read_text())
+    data['runs'][0].update(extra)
+    plan.write_text(json.dumps(data))
+    report = audit(tmp_path, plan)
+    assert report['issue_counts'] == {code: 1}
+    assert not report['ready_for_import'] and not report['metric_counts']
+
+
+@pytest.mark.parametrize('extra', [
+    {'common_hash': 'xyz'}, {'common_version': 4}, {'asset_sha256': 123},
+    {'track_metrics': 'mass_kg'}, {'track_metrics': ['a', 'a']}, {'track_metrics': [[]]},
+])
+def test_audit_rejects_ambiguous_expectations(tmp_path, extra):
+    plan = expected(tmp_path/'plan.json', ['source'])
+    data = json.loads(plan.read_text())
+    data['runs'][0].update(extra)
+    plan.write_text(json.dumps(data))
+    with pytest.raises(InvalidBundle) as error:
+        audit(tmp_path, plan)
+    assert error.value.code == 'expected_plan'
+
+
 def test_audit_expected_identity_artifacts_and_unknown_folders(bundle, tmp_path):
     root = tmp_path/'batch'; root.mkdir(); shutil.copytree(bundle, root/'one')
     plan = expected(tmp_path/'plan.json', ['one'])

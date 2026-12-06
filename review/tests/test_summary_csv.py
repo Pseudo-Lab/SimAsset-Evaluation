@@ -28,6 +28,23 @@ def stamped_summary(bundle):
     return bundle, [header, *rows]
 
 
+def test_audit_compares_the_csv_stamp_with_the_planned_protocol(stamped_summary, tmp_path):
+    source, _ = stamped_summary
+    target = dict(path=source.name, asset_id='cube', test='incline', seed=0,
+                  condition='ramp45deg', track_metrics=['mu_k_eff'], **STAMP)
+    plan = tmp_path/'plan.json'
+    for stamp, matches in [(STAMP, True), ({'common_hash':'11111111'}, False),
+                           ({'common_version':'4.1'}, False)]:
+        plan.write_text(json.dumps({'schema_version':1, 'runs':[{**target, **stamp}]}))
+        report = audit(tmp_path, plan)
+        assert report['expected_coverage_verified'] is matches
+        assert report['records'][0]['common_hash'] == STAMP['common_hash']
+        if matches:
+            assert report['metric_counts']['incline']['mu_k_eff']['absent'] == 1
+        else:
+            assert report['issue_counts'] == {'expected_stamp': 1}
+
+
 @pytest.mark.parametrize('meta_has_stamp', [False, True])
 def test_stamped_summary_is_audited_and_imported_with_its_provenance(
     database, stamped_summary, namespace, meta_has_stamp,
