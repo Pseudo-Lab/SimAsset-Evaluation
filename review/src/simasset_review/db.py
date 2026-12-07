@@ -7,11 +7,13 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import psycopg
+from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
+from .reviewers import Selection
 
 
 @dataclass
@@ -170,16 +172,30 @@ def asset_review(conn, variant_id):
     return {'summary':summary,'history':history}
 
 
-def add_judgment(settings, run_id, data):
+def insert_judgment(conn, table, reviewer_id, **fields):
+    # Leave the optional column out entirely on installations without the pilot schema.
+    if reviewer_id is not None:
+        fields['reviewer_id'] = reviewer_id
+    fields['judgment_id'] = uuid4()
+    conn.execute(sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(
+        sql.Identifier(table), sql.SQL(',').join(map(sql.Identifier, fields)),
+        sql.SQL(',').join(sql.Placeholder() for _ in fields)), tuple(fields.values()))
+    return {'judgment_id': str(fields['judgment_id'])}
+
+
+def add_judgment(settings, run_id, data, selection=Selection()):
     with settings.connect() as conn:
+        reviewer_id = selection.authorize(conn, data['reviewer'])
         if not conn.execute('SELECT 1 FROM test_runs WHERE run_id=%s',(run_id,)).fetchone():
             raise KeyError('실행이 없습니다.')
         # One current chain for a reviewer/criterion/rubric. Concurrent stale writes conflict.
-        key = uid('judgment-lock',run_id,data['reviewer'],data['criterion_key'],data['protocol_version'])
+        identity = reviewer_id or data['reviewer']
+        key = uid('judgment-lock',run_id,identity,data['criterion_key'],data['protocol_version'])
         conn.execute('SELECT pg_advisory_xact_lock(%s)',(int.from_bytes(key.bytes[:8],'big',signed=True),))
-        current = conn.execute('''SELECT judgment_id FROM v_current_judgments WHERE run_id=%s
-          AND reviewer=%s AND criterion_key=%s AND protocol_version=%s''',
-          (run_id,data['reviewer'],data['criterion_key'],data['protocol_version'])).fetchone()
+        column = sql.Identifier('reviewer_id' if reviewer_id else 'reviewer')
+        current = conn.execute(sql.SQL('''SELECT judgment_id FROM v_current_judgments WHERE run_id=%s
+          AND {}=%s AND criterion_key=%s AND protocol_version=%s ORDER BY reviewed_at DESC LIMIT 1''').format(column),
+          (run_id,identity,data['criterion_key'],data['protocol_version'])).fetchone()
         previous = data.get('supersedes_judgment_id')
         if (str(current['judgment_id']) if current else None) != (str(previous) if previous else None):
             raise ValueError('판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.')
@@ -188,19 +204,17 @@ def add_judgment(settings, run_id, data):
                                   (evidence,run_id)).fetchone()
             if not valid:
                 raise ValueError('다른 실행의 근거 또는 존재하지 않는 근거입니다.')
-        jid=uuid4()
-        conn.execute('''INSERT INTO run_judgments(judgment_id,run_id,outcome,reviewer,criterion_key,
-          protocol_version,rationale,evidence_ids,supersedes_judgment_id,reasons)
-          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-          (jid,run_id,data['outcome'],data['reviewer'],data['criterion_key'],data['protocol_version'],
-           data['rationale'],Jsonb([str(x) for x in data['evidence_ids']]),previous,
-           Jsonb(data.get('reasons',[]))))
-        return {'judgment_id':str(jid)}
+        return insert_judgment(conn, 'run_judgments', reviewer_id, run_id=run_id,
+            outcome=data['outcome'], reviewer=data['reviewer'], criterion_key=data['criterion_key'],
+            protocol_version=data['protocol_version'], rationale=data['rationale'],
+            evidence_ids=Jsonb([str(x) for x in data['evidence_ids']]),
+            supersedes_judgment_id=previous, reasons=Jsonb(data.get('reasons',[])))
 
 
-def add_asset_judgment(settings, variant_id, data):
+def add_asset_judgment(settings, variant_id, data, selection=Selection()):
     """Add the asset file's new latest judgment. Earlier rows stay as history."""
     with settings.connect() as conn:
+        reviewer_id = selection.authorize(conn, data['reviewer'])
         if not conn.execute('SELECT 1 FROM asset_variants WHERE variant_id=%s',(variant_id,)).fetchone():
             raise KeyError('에셋이 없습니다.')
         key = uid('asset-judgment-lock',variant_id)
@@ -220,7 +234,5 @@ def add_asset_judgment(settings, variant_id, data):
         details = {'reasons':data.get('reasons',[]),'memo':data.get('memo',''),
                    'run_judgment_ids':[str(x['judgment_id']) for x in runs],
                    'common_hashes':[x['h'] for x in hashes]}
-        jid = uuid4()
-        conn.execute('''INSERT INTO asset_judgments(judgment_id,variant_id,outcome,reviewer,details)
-          VALUES(%s,%s,%s,%s,%s)''',(jid,variant_id,data['outcome'],data['reviewer'],Jsonb(details)))
-        return {'judgment_id':str(jid)}
+        return insert_judgment(conn, 'asset_judgments', reviewer_id, variant_id=variant_id,
+            outcome=data['outcome'], reviewer=data['reviewer'], details=Jsonb(details))
