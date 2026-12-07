@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from conftest import edit_csv, edit_meta
-from simasset_review.db import import_bundle, add_judgment, list_runs
+from simasset_review.db import import_bundle, add_judgment, add_asset_judgment, list_runs
 
 
 def test_english_dashboard_is_current_and_preserves_data_queries():
@@ -185,3 +185,29 @@ def test_comparison_filters_each_panel_and_single_value_metric_by_hash(database,
             assert len(distribution) == 1 and distribution[0]['전체 실행'] == 1
             links = {str(r['run_id']) for r in run(queries[4], stamp)}
             assert links.intersection(ids.values()) == {rid}
+
+
+def test_asset_judgment_panel_lists_latest_asset_judgment(database,bundle,namespace):
+    queries=dashboard_queries()
+    asset='asset-panel-'+namespace
+    edit_csv(bundle/'summary.csv',lambda rows:[r.update(asset_id=asset) for r in rows])
+    run=import_bundle(database,bundle,namespace,'fixture')['run_id']
+    add_judgment(database,run,{'reviewer':'Dashboard test','outcome':'fail','reasons':['penetration','motion'],
+      'criterion_key':'overall','protocol_version':'test-v1','rationale':'','evidence_ids':[],
+      'supersedes_judgment_id':None})
+    with database.connect() as conn:
+        variant=conn.execute('SELECT variant_id FROM v_asset_judgments WHERE asset=%s',(asset,)).fetchone()['variant_id']
+    add_asset_judgment(database,variant,{'reviewer':'A','outcome':'pass','reasons':[],'memo':''})
+    add_asset_judgment(database,variant,{'reviewer':'B','outcome':'inconclusive','reasons':['stability'],'memo':'',
+      'latest_judgment_id':latest_asset_judgment(database,variant)})
+    with database.connect() as conn:
+        runs=[row for row in conn.execute(queries[2]).fetchall() if str(row['run_id'])==run]
+        assets=[row for row in conn.execute(queries[5]).fetchall() if row['asset']==asset]
+    assert [row['reasons'] for row in runs]==['penetration, motion']
+    assert [(row['outcome'],row['reviewer'],row['reasons'],row['fail_runs'],row['unreviewed_runs']) for row in assets]==[
+        ('inconclusive','B','stability',1,0)]
+
+
+def latest_asset_judgment(database,variant):
+    with database.connect() as conn:
+        return conn.execute('SELECT judgment_id FROM v_asset_judgments WHERE variant_id=%s',(variant,)).fetchone()['judgment_id']

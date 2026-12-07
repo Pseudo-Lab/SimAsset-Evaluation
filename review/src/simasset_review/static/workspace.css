@@ -113,6 +113,9 @@
   .chart-head { margin-bottom:3px; }
   .chart-head h3 { font-size:11px; }
   .chart-readout { margin:2px 2px 0; }
+  .verdict-column { min-height:0; overflow:auto; scrollbar-width:thin; position:static; gap:10px; }
+  .verdict-column .verdict-card { overflow:visible; flex-shrink:0; }
+  .verdict-card .reason-options { margin-top:2px; }
   .verdict-card { padding:13px; position:static; min-height:0; overflow:auto; display:flex; flex-direction:column; scrollbar-width:thin; }
   .verdict-card>* { flex-shrink:0; }
   .verdict-card>label { margin-top:9px; font-size:11px; }
