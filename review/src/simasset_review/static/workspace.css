@@ -243,3 +243,9 @@
 @media(max-width:680px) {
   .shared-heading { flex-wrap:wrap; }
 }
+/* Frame stepping under a clip and in the comparison transport. */
+.frame-step { display:flex; align-items:center; justify-content:center; gap:8px; padding:5px 10px; flex-shrink:0; }
+.frame-step[hidden] { display:none; }
+.frame-step .step-button { min-width:34px; padding:3px 8px; font-size:11px; }
+.frame-readout { min-width:150px; text-align:center; color:var(--muted); font-size:10px; font-variant-numeric:tabular-nums; }
+.compare-transport .frame-step { padding:0; flex-shrink:0; }

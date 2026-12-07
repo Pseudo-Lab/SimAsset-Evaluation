@@ -48,3 +48,20 @@ export function seekClip(video,seconds) {
   const position=clipTime(seconds,video.duration);
   if(position!==null)video.currentTime=position;
 }
+
+// Rendered clips use common.video.fps from simasset_env/common/config.yaml.
+export const CLIP_FPS=30;
+export function frameCount(duration,fps=CLIP_FPS) {
+  return Number.isFinite(duration)&&duration>0?Math.max(1,Math.round(duration*fps)):0;
+}
+export function frameAt(time,duration,fps=CLIP_FPS) {
+  const total=frameCount(duration,fps);
+  if(!total)return null;
+  return Math.max(0,Math.min(total-1,Math.floor((Number.isFinite(time)?time:0)*fps+1e-6)));
+}
+// Seek to the middle of a frame so the browser shows that frame and not its neighbour.
+export function frameTime(frame,duration,fps=CLIP_FPS) {
+  const total=frameCount(duration,fps);
+  if(!total)return null;
+  return Math.min(duration,(Math.max(0,Math.min(total-1,frame))+.5)/fps);
+}
