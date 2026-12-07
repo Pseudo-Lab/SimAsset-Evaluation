@@ -1,5 +1,6 @@
 // UI labels only. Authored judgments, names, filenames and source data are never translated.
 export const english = {
+  '에셋 파일을 찾을 수 없습니다.':'Asset file not found.',
   '닫기':'Close', '그래프 모아보기':'Chart overview', '모아보기':'Overview',
   '실행 비교':'Compare runs', '기준 실행':'Reference run', '비교 실행':'Comparison run',
   '검사 종류와 공통규약 해시가 일치하는 다른 실행이 없습니다.':'No other runs match this test and protocol hash.',
@@ -96,13 +97,22 @@ export const english = {
   '이미 저장한 동일 결과입니다.':'This identical result has already been stored.',
   '동일 원본 ID의 내용 또는 출처 분류가 다릅니다. 기존 실행은 보존했습니다.':'This source ID has different content or source classification. The existing run has been preserved.',
   '에셋 목록':'Assets', '목록 보기':'List view', '에셋별':'By asset', '실행별':'By run',
-  '실행 묶음':'Result batch', '모든 실행 묶음':'All batches', '에셋 목록 범위':'Asset scope', '판정 대상':'To review',
+  '모든 실행 묶음':'All batches', '에셋 목록 범위':'Asset scope', '판정 대상':'To review',
   'json 질량 변형본(_sim_json)이 있는 밀도 1000 변형본(_sim)은 뺍니다 (#33)':'Leaves out density-1000 variants (_sim) that have a json-mass variant (_sim_json) (#33)',
   '판정된 에셋':'Reviewed assets', '미판정':'Not reviewed', 'json 변형본이 있어 판정에서 뺌':'Not reviewed: json variant exists',
   '{reviewer} · {date}':'{reviewer} · {date}',
   '실행 {runs} · 미정지 {unsettled} · 대상 아님 {skipped} · 오류 {errors}':'{runs} runs · {unsettled} unsettled · {skipped} not applicable · {errors} errors',
   '조건에 맞는 에셋이 없습니다. 필터를 초기화해보세요.':'No matching assets. Try resetting the filters.',
   '{asset}\n에셋 해시 {version}':'{asset}\nAsset hash {version}',
+  '경로':'Breadcrumb', '정상':'OK', '미정지':'Unsettled', '조건':'Condition', '조건 × seed':'Condition × seed',
+  '아직 에셋 판정이 없습니다. 아래 표에서 영상을 확인한 뒤 오른쪽에 판정을 남겨주세요.':'No asset assessment yet. Check the videos in the table below, then record an assessment on the right.',
+  '칸을 누르면 그 실행의 영상과 측정값을 봅니다.':'Select a cell to see that run\'s video and measurements.',
+  ' · 영상 있음':' · has video', ' · 실행 판정 있음':' · has run assessment', '▶ 영상 있음':'▶ has video', '• 실행 판정 있음':'• has run assessment',
+  '에셋 해시 {version}':'Asset hash {version}', '실행 {count}':'{count} runs', '미정지 {count}':'{count} unsettled',
+  '에셋을 불러오지 못했습니다.':'Could not load the asset.',
+  '에셋 판정은 에셋 화면에서 남깁니다. 조건 × seed 표에서 다른 실행도 함께 볼 수 있습니다.':'Record the asset assessment on the asset page, where the condition × seed table shows the other runs.',
+  '에셋 화면으로':'Open asset page', '이전 seed':'Previous seed', '다음 seed':'Next seed',
+  '실행 판정 · 선택':'Run assessment · optional', '에셋 판정 수정':'Revise asset assessment',
 };
 
 let language = 'ko';

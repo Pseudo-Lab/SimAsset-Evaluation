@@ -252,3 +252,10 @@ def test_asset_list_has_latest_asset_judgment_and_run_links(database,bundle,name
         assert saved.status_code==201
         row=next(r for r in client.get('/api/assets').json() if r['variant_id']==run['variant_id'])
     assert (row['outcome'],row['reviewer'],row['judgment_id'])==('pass','A',saved.json()['judgment_id'])
+    with TestClient(create_app(database)) as client:
+        page=client.get(f"/api/variants/{run['variant_id']}")
+        missing=client.get(f'/api/variants/{uuid4()}')
+    # The asset page reads the same latest judgment and its history.
+    assert page.status_code==200 and page.json()['summary']['outcome']=='pass'
+    assert [j['judgment_id'] for j in page.json()['history']]==[saved.json()['judgment_id']]
+    assert missing.status_code==404

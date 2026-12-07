@@ -137,6 +137,12 @@ def list_assets(settings):
           ORDER BY asset, asset_version''').fetchall()
 
 
+def get_asset_review(settings, variant_id):
+    with settings.connect() as conn:
+        review = asset_review(conn, variant_id)
+    return review if review['summary'] else None
+
+
 def get_run(settings, run_id):
     with settings.connect() as conn:
         run = conn.execute('''SELECT r.*,a.display_name AS asset,av.content_hash AS asset_version,

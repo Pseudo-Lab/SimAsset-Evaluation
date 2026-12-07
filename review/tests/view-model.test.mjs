@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterRuns,assetRows,seriesSegments,keyMetrics,format} from '../src/simasset_review/static/view-model.mjs';
+import {filterRuns,assetRows,conditionGrid,cellState,seedSiblings,seriesSegments,keyMetrics,format} from '../src/simasset_review/static/view-model.mjs';
 
 test('execution success never implies human approval and skipped is not an error',()=>{
   const runs=[
@@ -71,4 +71,18 @@ test('runs can be narrowed to one seed by filter or search text',()=>{
   assert.deepEqual(filterRuns(runs,{seed:'0'}).map(r=>r.run_id),['a','c']);
   assert.deepEqual(filterRuns(runs,{seed:'1'}).map(r=>r.run_id),['b']);
   for(const search of ['seed 1','Seed1'])assert.deepEqual(filterRuns(runs,{search}).map(r=>r.run_id),['b']);
+});
+test('asset page table orders tests, keeps seeds as columns and shows each cell state',()=>{
+  const run=(id,test,condition,seed,extra={})=>({run_id:id,variant_id:'v',test_type:test,condition,seed,source_status:'ok',execution_status:'completed',...extra});
+  const runs=[run('p0','pick','rg6_160',0,{execution_status:'skipped'}),run('d1','drop','tilt30',1,{source_status:'unsettled'}),
+    run('d0','drop','tilt30',0),run('s0','settle','base',0),run('d0b','drop','base',0),run('x','incline','base',2,{execution_status:'error'}),
+    run('d0again','drop','tilt30',0)];
+  const grid=conditionGrid(runs);
+  assert.deepEqual(grid.seeds,[0,1,2]);
+  assert.deepEqual(grid.rows.map(r=>r.test+'/'+r.condition),['settle/base','drop/base','drop/tilt30','incline/base','pick/rg6_160']);
+  const tilt=grid.rows[2];
+  // A repeated import of the same cell keeps the first run and is counted, not shown twice.
+  assert.deepEqual([tilt.cells.get(0).run_id,tilt.cells.get(1).run_id,tilt.cells.has(2),tilt.repeats],['d0','d1',false,1]);
+  assert.deepEqual(runs.map(cellState),['skipped','unsettled','ok','ok','ok','error','ok']);
+  assert.deepEqual(seedSiblings([...runs,run('other','drop','tilt30',3,{variant_id:'w'})],runs[1]).map(r=>r.run_id),['d0','d0again','d1']);
 });

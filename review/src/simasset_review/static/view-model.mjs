@@ -71,3 +71,24 @@ export function keyMetrics(run) {
     return {key,label,unit:value===null?'':unit,value,reason:m?.invalid_reason||'미측정'};
   });
 }
+// Review order of tests inside one asset page.
+const testOrder=['settle','drop','incline','spin','pick','probe'];
+const byTest=(a,b)=>((testOrder.indexOf(a)+1)||99)-((testOrder.indexOf(b)+1)||99) || String(a).localeCompare(String(b));
+// What one seed cell shows: errors and skips first, then the harness settle state.
+export const cellState = run => run.execution_status==='error'?'error':run.execution_status==='skipped'?'skipped':run.source_status==='unsettled'?'unsettled':'ok';
+// One asset file: rows are test · condition, columns are seeds. A later import of the same cell is kept as a repeat.
+export function conditionGrid(runs) {
+  const seeds=[...new Set(runs.map(r=>r.seed))].sort((a,b)=>a-b),rows=new Map();
+  for(const r of runs) {
+    const key=r.test_type+'\u0000'+(r.condition||'');
+    if(!rows.has(key)) rows.set(key,{test:r.test_type,condition:r.condition,cells:new Map(),repeats:0});
+    const row=rows.get(key);
+    if(row.cells.has(r.seed)) row.repeats+=1; else row.cells.set(r.seed,r);
+  }
+  return {seeds,rows:[...rows.values()].sort((a,b)=>byTest(a.test,b.test) || String(a.condition).localeCompare(String(b.condition)))};
+}
+// The other seeds of the same asset file, test and condition, in seed order.
+export function seedSiblings(runs,run) {
+  return runs.filter(r=>r.variant_id===run.variant_id && r.test_type===run.test_type && (r.condition||'')===(run.condition||''))
+    .sort((a,b)=>a.seed-b.seed || String(a.run_id).localeCompare(String(b.run_id)));
+}
