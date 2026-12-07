@@ -22,7 +22,7 @@ from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle
 from .independent_reviews import (
     ROUND_ID_PATTERN, ReviewUnavailable, protected_variant_ids, read_my_review_queue,
-    read_personal_review, read_publication, save_personal_review,
+    read_personal_review, read_publication, read_shared_detail, read_shared_queue, save_personal_review,
 )
 from .reviewers import InvalidSession, Selection, enabled
 
@@ -132,12 +132,19 @@ class ReviewerChoice(BaseModel):
     reviewer_id: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,63}$')
 
 
+class EvidencePoint(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    artifact_id: UUID
+    seconds: float = Field(ge=0, le=86400, allow_inf_nan=False)
+
+
 class PersonalReview(VerdictFields):
     model_config = ConfigDict(extra='forbid')
 
     round_id: str = Field(pattern=ROUND_ID_PATTERN)
     memo: str = Field(default='', max_length=5000)
     evidence_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    evidence_points: list[EvidencePoint] = Field(default_factory=list, max_length=20)
     supersedes_review_id: UUID | None = None
 
     @field_validator('memo')
@@ -147,6 +154,8 @@ class PersonalReview(VerdictFields):
 
     @model_validator(mode='after')
     def reason_or_memo(self):
+        if len({point.artifact_id for point in self.evidence_points}) != len(self.evidence_points):
+            raise ValueError('근거 파일 하나에는 시점을 하나만 기록할 수 있습니다.')
         return self.require_reason(self.memo)
 
 
@@ -177,7 +186,7 @@ def create_app(settings: Settings | None = None):
         result=await call_next(request)
         path = request.url.path
         if (path.startswith(('/api/reviewer-session','/api/variants/'))
-                or path in ('/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue')
+                or path in ('/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue','/api/shared-review-queue')
                 or (path.startswith('/api/runs/') and path.count('/')==3)):
             result.headers['Cache-Control']='no-store'
         result.headers['X-Content-Type-Options']='nosniff'
@@ -298,6 +307,18 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/my-review-queue')
     def my_review_queue(request: Request):
         return read_my_review_queue(settings, selection(request))
+
+    @app.get('/api/shared-review-queue')
+    def shared_review_queue(request: Request, offset: int = Query(default=0, ge=0),
+                            limit: int = Query(default=12, ge=0, le=24)):
+        return read_shared_queue(settings, selection(request), offset, limit)
+
+    @app.get('/api/variants/{variant_id}/shared-review')
+    def shared_review(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
+        try:
+            return read_shared_detail(settings, variant_id, round_id, selection(request))
+        except ReviewUnavailable as error:
+            raise HTTPException(404, '조회할 수 있는 공동 검토 사례가 없습니다.') from error
 
     @app.get('/api/variants/{variant_id}/review-publication')
     def review_publication(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):

@@ -42,3 +42,9 @@ export function comparisonOptions(runs, current) {
 export function clipTime(time,duration) {
   return Number.isFinite(time)&&Number.isFinite(duration)&&duration>0?Math.max(0,Math.min(time,duration)):null;
 }
+
+// Playback metadata must be present before reopening a stored clip position.
+export function seekClip(video,seconds) {
+  const position=clipTime(seconds,video.duration);
+  if(position!==null)video.currentTime=position;
+}

@@ -1,7 +1,7 @@
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,seedSiblings,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
-import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime} from './comparison.mjs';
+import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip} from './comparison.mjs';
 import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 import {MyReviewQueue,filterMyReviews,nextPendingReview,roundProgress,takeMyReviewPreference} from './my-review-queue.mjs';
 initializeLanguage();
@@ -19,6 +19,18 @@ let loading=0,refreshTicket=0,queue='all',assetQueue='target',detailSection='met
 let generalView=(()=>{try{return localStorage.getItem('simasset-list-view')==='runs'?'runs':'assets';}catch{return 'assets';}})();
 let view=generalView,myRoundId='',myFilter='all';
 const myQueue=new MyReviewQueue();
+const sharedLabels={evidence_required:'근거 확인 필요',evaluating:'평가 중',awaiting_more:'추가 평가 대기',
+  mixed:'함께 검토',hold:'확인할 점이 있어요',different_reasons:'관찰 내용 공유',agreement:'합의 후보'};
+const reasonChecks={
+  penetration:'외형과 충돌 형상을 비교하고 접촉 관통 깊이가 커지는 구간을 확인하세요.',
+  stability:'초기 자세를 확인한 뒤 흔들림과 정지 여부를 보세요.',
+  motion:'미끄러지거나 구르거나 넘어지기 시작한 순간을 살펴보세요.',
+  cavity:'홈 입구의 충돌 형상과 공의 진입 깊이를 확인하세요.',
+  pick:'접촉, 들어 올리기, 이송 구간에서 물체의 움직임과 패드 관통을 확인하세요.',
+};
+const seriesChannels={'timeseries.csv':'asset','timeseries_probe.csv':'probe','timeseries_pick.csv':'pick'};
+let sharedAvailable=false,sharedPage=null,sharedOffset=0,sharedTicket=0,sharedSelection=null,sceneTicket=0;
+const sharedPageSize=12;
 const protectedVariants=new Set();
 const queueViewKey='simasset-my-review-view';
 let activeDialog=null;
@@ -73,9 +85,10 @@ function notice(text,error=false){
 $('#notice button').onclick=()=>$('#notice').classList.remove('show');
 const session=new ReviewerSession(request,{
   changed(){
-    const wasMine=view==='mine';
-    resetMyReviewView();
-    if(wasMine){
+    const wasPrivate=view==='mine'||view==='shared';
+    resetMyReviewView();resetSharedView();
+    $('#run-list').setAttribute('aria-busy','false');
+    if(wasPrivate){
       activeAsset=active=activeVariant=null;
       history.replaceState(null,'','#detail');
     }
@@ -86,7 +99,7 @@ const session=new ReviewerSession(request,{
     if(activeAsset)showAsset(activeAsset);
     else if(active)showRun(active);
     else refresh();
-    refreshMyReviews();
+    refreshMyReviews();refreshSharedAvailability();
   },
   warn(show){
     const warning=$('#reviewer-warning'),message=m('5분 안에 평가 세션이 만료됩니다. 작성한 판정을 저장해주세요.');
@@ -221,19 +234,24 @@ async function refresh(){
 }
 function showEmpty(title,text,retry=false){const e=node('div',undefined,'empty');e.append(node('div','◇','empty-symbol'),ui('h2',title),ui('p',text));if(retry)e.append(button('다시 불러오기',refresh));$('#detail').replaceChildren(e);}
 function setView(value){
-  if(value==='mine'&&!myQueue.rounds.length)return;
+  if((value==='mine'&&!myQueue.rounds.length)||(value==='shared'&&!sharedAvailable))return;
+  if(view==='shared'&&value!=='shared'){
+    loading++;activeDialog?.close();sharedSelection=null;
+    $('#detail').setAttribute('aria-busy','false');$('#detail').replaceChildren();
+  }
   view=value;
-  if(value!=='mine'){
+  if(value==='assets'||value==='runs'){
     generalView=value;
     try{localStorage.setItem('simasset-list-view',value);}catch{/* Optional preference. */}
   }
-  const mine=value==='mine';
+  const mine=value==='mine',shared=value==='shared';
+  $('#detail').classList.toggle('shared-detail',shared);
   document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===value)));
   $('#asset-controls').hidden=value!=='assets';
   $('#run-controls').hidden=value!=='runs';
   $('#my-review-controls').hidden=!mine;
-  $('#global-search').hidden=$('.sidebar-footer').hidden=$('#stats').hidden=mine;
-  setText($('#list-title'),m(mine?'내 평가 목록':value==='assets'?'에셋 목록':'실행 목록'));
+  $('#global-search').hidden=$('.sidebar-footer').hidden=$('#stats').hidden=mine||shared;
+  setText($('#list-title'),m(mine?'내 평가 목록':shared?'공동 검토 목록':value==='assets'?'에셋 목록':'실행 목록'));
   renderList();
 }
 function selectedReviewRound(){return myQueue.rounds.find(round=>round.round_id===myRoundId);}
@@ -262,7 +280,8 @@ async function refreshMyReviews(preference){
   }catch(error){notice(error.message,true);}
 }
 async function refreshCurrentView(){
-  if(view!=='mine')return Promise.all([refreshMyReviews(),refresh()]);
+  if(view==='shared')return refreshSharedPage(sharedOffset,sharedSelection);
+  if(view!=='mine')return Promise.all([refreshMyReviews(),refreshSharedAvailability(),refresh()]);
   const writer=session.writer,button=$('#refresh');
   button.disabled=true;button.setAttribute('aria-busy','true');
   try{
@@ -274,6 +293,176 @@ async function refreshCurrentView(){
   }finally{
     button.disabled=false;button.setAttribute('aria-busy','false');
   }
+}
+function resetSharedView(){
+  sharedAvailable=false;sharedPage=null;sharedSelection=null;sharedOffset=0;sharedTicket++;
+  $('[data-view=shared]').hidden=true;
+  if(view==='shared')setView(generalView);
+}
+async function refreshSharedAvailability(){
+  const writer=session.writer;
+  if(!writer?.reviewer_id)return;
+  try{
+    const {available}=await request('/api/shared-review-queue?limit=0',{headers:session.headers(writer)});
+    if(!session.checkWriter(writer))return;
+    sharedAvailable=available;
+    $('[data-view=shared]').hidden=!available;
+    document.querySelectorAll('.open-shared-review').forEach(button=>{button.hidden=!available;});
+  }catch(error){
+    if(writer===session.writer&&error.status===403)session.check();
+  }
+}
+function sharedPath(row){
+  return '/api/variants/'+row.variant_id+'/shared-review?'+new URLSearchParams({round_id:row.round_id});
+}
+function sameSharedCase(a,b){return a?.variant_id===b?.variant_id && a?.round_id===b?.round_id;}
+function enterSharedView(row){
+  loading++;refreshTicket++;activeDialog?.close();
+  $('#refresh').disabled=false;$('#refresh').setAttribute('aria-busy','false');
+  activeAsset=active=activeVariant=null;
+  history.replaceState(null,'','#detail');
+  setView('shared');
+  $('#detail').setAttribute('aria-busy','false');
+  showEmpty('공동 검토 목록','목록에서 에셋을 선택하세요.');
+  refreshSharedPage(0,row);
+}
+async function refreshSharedPage(offset,row){
+  const writer=session.writer,ticket=++sharedTicket,detailTicket=loading;
+  if(!writer?.reviewer_id)return;
+  const list=$('#run-list');
+  list.setAttribute('aria-busy','true');
+  try{
+    const path='/api/shared-review-queue?'+new URLSearchParams({offset,limit:sharedPageSize});
+    const page=await request(path,{headers:session.headers(writer)});
+    if(view!=='shared'||ticket!==sharedTicket||!session.checkWriter(writer))return;
+    if(offset&&!page.files.length)return refreshSharedPage(Math.max(0,offset-sharedPageSize),row);
+    sharedPage=page;sharedOffset=offset;
+    const pageControl=list.contains(document.activeElement)&&document.activeElement.dataset.page;
+    renderSharedQueue();
+    if(pageControl)(list.querySelector('[data-page='+pageControl+']:enabled')??list.querySelector('button:enabled'))?.focus();
+    if(row&&detailTicket===loading)await showSharedReview(row);
+  }catch(error){
+    if(view!=='shared'||ticket!==sharedTicket||writer!==session.writer)return;
+    if(error.status===403)session.check();
+    else notice(error.message,true);
+  }finally{if(ticket===sharedTicket)list.setAttribute('aria-busy','false');}
+}
+function renderSharedQueue(){
+  const list=$('#run-list'),files=sharedPage?.files??[];
+  list.replaceChildren();
+  $('#run-count').textContent=files.length?`${sharedOffset+1}–${sharedOffset+files.length}`:'—';
+  for(const row of files){
+    const current=sameSharedCase(row,sharedSelection);
+    const item=button('',()=>showSharedReview(row,true),'run asset-row'+(current?' active':''));
+    item.setAttribute('aria-current',String(current));
+    const name=node('span',undefined,'run-top');
+    name.append(userText('strong',row.asset),badge(sharedLabels[row.status]));
+    item.append(name,node('small',join(row.round_id,' · ',versionText(row.asset_hash)),'my-review-hash'));
+    list.append(item);
+  }
+  if(!files.length)list.append(ui('p',sharedPage?'조회할 수 있는 공동 검토 사례가 없습니다.':'공동 검토 목록을 불러오는 중입니다.','list-empty'));
+  if(sharedOffset||sharedPage?.has_more){
+    const paging=node('div',undefined,'shared-paging');
+    const prev=button('이전 페이지',()=>refreshSharedPage(sharedOffset-sharedPageSize));
+    const next=button('다음 페이지',()=>refreshSharedPage(sharedOffset+sharedPageSize));
+    prev.dataset.page='prev';next.dataset.page='next';
+    prev.disabled=!sharedOffset;next.disabled=!sharedPage.has_more;
+    paging.append(prev,next);list.append(paging);
+  }
+}
+async function showSharedReview(row,focus=false){
+  const writer=session.writer,ticket=++loading,root=$('#detail');
+  if(!writer?.reviewer_id)return;
+  sharedSelection=row;
+  renderSharedQueue();root.replaceChildren();root.setAttribute('aria-busy','true');
+  if(focus)root.focus();
+  try{
+    const result=await request(sharedPath(row),{headers:session.headers(writer)});
+    if(ticket!==loading||view!=='shared'||!session.checkWriter(writer))return;
+    for(const item of sharedPage?.files??[])if(sameSharedCase(item,row))item.status=result.status;
+    renderSharedQueue();
+    const head=node('header',undefined,'detail-head shared-heading'),identity=node('div',undefined,'identity');
+    identity.append(userText('h2',result.asset),ui('p',m('회차 {round} · 기준 {rubric}',{round:result.round_id,rubric:result.rubric_version}),'hint'),
+      ui('p',m('에셋 해시 {version}',{version:result.asset_hash}),'hint'));
+    head.append(identity,badge(sharedLabels[result.status]));root.append(head);
+    if(result.outcomes)renderSharedEvidence(root,row,result,writer);
+    else if(result.evidence_issue==='mixed_common_protocol')
+      root.append(ui('p','공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.','hint'));
+    else root.append(ui('p',result.status==='evidence_required'
+      ?'고정된 근거를 확인할 때까지 비교할 수 없습니다.'
+      :'공개 조건이 충족되면 익명 결과와 근거를 확인할 수 있습니다.','hint'));
+  }catch(error){
+    if(ticket!==loading||!session.checkWriter(writer))return;
+    if(error.status===403)session.check();
+    showEmpty('공동 검토를 불러오지 못했습니다.',error.message);
+  }finally{if(ticket===loading)root.setAttribute('aria-busy','false');}
+}
+function renderSharedEvidence(root,row,result,writer){
+  const findings=node('section',undefined,'panel shared-evidence');
+  findings.append(ui('h3','공개 결과'),ui('p',m('공개 요약 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}',result.outcomes)));
+  const reasons=node('ul',undefined,'shared-findings');
+  for(const {reason,count} of result.reasons){
+    const item=node('li');
+    item.append(ui('strong',m('{reason} · {count}건',{reason:m(reasonLabels[reason]),count})),ui('p',reasonChecks[reason]));
+    reasons.append(item);
+  }
+  if(result.reasons.length)findings.append(ui('h3','사유별 확인 항목'),reasons);
+  if(result.without_structured_reason)findings.append(ui('p','선택형 사유가 없는 의견이 있습니다. 실행의 조건, 영상 또는 측정값을 확인하세요.','hint'));
+  if(result.outcomes.inconclusive)findings.append(ui('p','보류된 건은 자료가 부족했는지, 기준이 모호했는지, 재실험이 필요한지 확인하세요.','hint'));
+  root.append(findings);
+  const evidence=node('section',undefined,'panel shared-evidence');
+  evidence.append(ui('h3','회차에 고정된 실행과 근거'));
+  for(const run of result.runs){
+    const group=node('section',undefined,'shared-run');
+    const title=join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed);
+    group.append(ui('h4',title),userText('small',run.run_id),
+      button('실행 근거 열기',event=>openSharedScene(row,run,null,writer,event.currentTarget)));
+    const files=node('ul',undefined,'shared-findings');
+    for(const artifact of run.artifacts){
+      const file=node('li');
+      file.append(userText('strong',artifact.filename));
+      if(!artifact.references.length&&artifact.channel)
+        file.append(button('근거 열기',event=>openSharedScene(row,run,{...artifact,seconds:null},writer,event.currentTarget)));
+      else if(!artifact.channel){
+        const link=ui('a','근거 열기');
+        link.href='/api/artifacts/'+artifact.artifact_id;link.target='_blank';link.rel='noopener';file.append(link);
+      }
+      for(const reference of artifact.references){
+        const entry=node('div',undefined,'shared-reference');
+        if(artifact.channel)entry.append(button(reference.seconds===null?'근거 열기':m(
+          artifact.channel==='video'?'영상 {seconds}초로 이동':'시뮬레이션 {seconds}초로 이동',{seconds:reference.seconds}),
+          event=>openSharedScene(row,run,{...artifact,seconds:reference.seconds},writer,event.currentTarget)));
+        if(reference.reasons.length)entry.append(ui('small',reasonText(reference.reasons)));
+        file.append(entry);
+      }
+      files.append(file);
+    }
+    group.append(files);evidence.append(group);
+  }
+  root.append(evidence);
+}
+async function openSharedScene(row,run,scene,writer,opener){
+  if(!session.checkWriter(writer))return;
+  const ticket=loading,sceneRequest=++sceneTicket;
+  const stillOpen=()=>ticket===loading&&sceneRequest===sceneTicket&&view==='shared'&&opener.isConnected&&session.checkWriter(writer);
+  opener.disabled=true;
+  try{
+    const check=await request(sharedPath(row),{headers:session.headers(writer)});
+    if(!stillOpen())return;
+    if(!check.outcomes){await showSharedReview(row);return;}
+    const {d,series,auxiliary}=await runBundle(run.run_id);
+    if(!stillOpen())return;
+    opener.disabled=false;
+    const {body,cleanups}=openDialog('실행 근거','shared-scene');
+    cleanups.push(()=>{if(stillOpen())opener.focus();});
+    body.append(ui('p',join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed)));
+    if(scene?.channel==='video'||!scene)body.append(mediaPanel(d,scene));
+    body.append(metricStrip(d),chartPanel(series,auxiliary,scene?.channel==='video'?null:scene));
+  }catch(error){
+    if(!stillOpen())return;
+    if(error.status===403)session.check();
+    else notice(error.message,true);
+  }finally{opener.disabled=false;}
 }
 function renderMyReviews(){
   const round=selectedReviewRound(),rows=filterMyReviews(round,myFilter);
@@ -330,6 +519,7 @@ function scrollToCurrent(){
 }
 function renderList(){
   if(view==='mine')return renderMyReviews();
+  if(view==='shared')return renderSharedQueue();
   if(view==='assets')return renderAssets();
   const rows=filterRuns(allRuns,{asset:$('#asset').value,test:$('#test').value,version:$('#version').value,origin:$('#origin').value,seed:$('#seed').value,search:$('#search').value,queue});
   $('#run-count').textContent=`${rows.length} / ${allRuns.length}`;
@@ -363,7 +553,7 @@ function metricStrip(d){
   });
   return strip;
 }
-function mediaPanel(d){
+function mediaPanel(d,scene){
   const panel=node('section',undefined,'panel'),head=node('div',undefined,'panel-heading');
   const duration=ui('small','저장된 실행');
   head.append(ui('h3','시뮬레이션 영상'),duration);panel.append(head);
@@ -389,17 +579,18 @@ function mediaPanel(d){
   const mediaError=ui('p','영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.','warning');mediaError.hidden=true;
   video.addEventListener('error',()=>{mediaError.hidden=false;});
   const labels={'clip_visual.mp4':'외형 보기','clip_collision.mp4':'충돌 형상'};
-  function select(v,b){
-    const at=Number.isFinite(video.currentTime)?video.currentTime:0;
+  function select(v,b,initial=video.currentTime){
+    const at=Number.isFinite(initial)?initial:0;
     // Loading another source can discard the queued pause event.
     video.pause();syncPlayButton();mediaError.hidden=true;
     video.defaultPlaybackRate=video.playbackRate;
     video.src='/api/artifacts/'+v.artifact_id;
-    video.onloadedmetadata=()=>{setText(duration,Number.isFinite(video.duration)?m('영상 {seconds}초',{seconds:format(video.duration,3)}):m('저장된 실행'));if(at>0&&Number.isFinite(video.duration))video.currentTime=Math.min(at,video.duration);};
+    video.onloadedmetadata=()=>{setText(duration,Number.isFinite(video.duration)?m('영상 {seconds}초',{seconds:format(video.duration,3)}):m('저장된 실행'));if(at>0)seekClip(video,at);};
     tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
     filename.textContent=v.filename;link.href=video.src;
   }
-  videos.forEach((v,i)=>{const b=button(labels[v.filename]||v.filename,()=>select(v,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(i===0)select(v,b);});
+  const chosen=videos.find(v=>v.artifact_id===scene?.artifact_id)??videos[0];
+  videos.forEach(v=>{const b=button(labels[v.filename]||v.filename,()=>select(v,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(v===chosen)select(v,b,scene?.seconds);});
   panel.append(tabs,video,caption,mediaError);return panel;
 }
 function svgNode(tag,attrs={},text){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);Object.entries(attrs).forEach(([k,v])=>attribute(e,k,v));if(text!==undefined)setText(e,text);return e;}
@@ -445,6 +636,11 @@ function chart(points,key,label,{domain=chartDomain([points],key),onInspect,colo
     marker=svgNode('g',{visibility:'hidden'});line=svgNode('line',{y1:top,y2:bottom,stroke:'var(--muted)','stroke-dasharray':'3 4'});dot=svgNode('circle',{r:3,fill:color,stroke:'var(--bg)','stroke-width':2});marker.append(line,dot);svg.append(marker);
     if(lastTime!==null)wrap.inspectAt(lastTime);
   }
+  wrap.startAt=time=>{
+    const observation=observationAt(points,key,time);
+    if(observation)pointIndex=timeline.findIndex(point=>point.t===observation.t);
+    wrap.inspectAt(time);
+  };
   const inspect=time=>{wrap.inspectAt(time);onInspect?.(time);};
   svg.onpointermove=e=>{if(!geometry)return;const r=svg.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*geometry.W;inspect(domain.start+Math.max(0,Math.min(1,(px-geometry.left)/(geometry.right-geometry.left)))*(domain.end-domain.start));};
   svg.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();pointIndex=Math.max(0,Math.min(timeline.length-1,e.key==='Home'?0:e.key==='End'?timeline.length-1:pointIndex+(e.key==='ArrowRight'?1:-1)));inspect(timeline[pointIndex].t);}};
@@ -460,12 +656,19 @@ function openChartBoard(series,auxiliary){
   });
   body.append(grid);
 }
-function chartPanel(series,auxiliary){
+function chartPanel(series,auxiliary,scene){
   const choices=chartChoices(series,auxiliary);
   if(!choices.length)return ui('p','시계열이 기록되지 않았습니다.','hint');
   const panel=node('section',undefined,'panel chart-panel'),bar=node('div',undefined,'chart-toolbar'),tabs=node('div',undefined,'chart-select'),body=node('div',undefined,'chart-body');tabs.setAttribute('role','group');attribute(tabs,'aria-label',m('그래프 항목'));
-  choices.forEach((c,i)=>{const b=button(c.short,()=>select(c,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(i===0)select(c,b);});
-  function select(c,b){tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));body.replaceChildren(chart(c.points,c.key,c.title));if(panel.isConnected)pruneCharts();}
+  const target=scene?(scene.channel==='asset'?series.points:auxiliary?.points):null;
+  const chosen=choices.find(c=>c.points===target)??choices[0];
+  choices.forEach(c=>{const b=button(c.short,()=>select(c,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(c===chosen)select(c,b);});
+  function select(c,b){
+    tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    const plot=chart(c.points,c.key,c.title);
+    if(Number.isFinite(scene?.seconds)&&c.points===target)plot.startAt?.(scene.seconds);
+    body.replaceChildren(plot);if(panel.isConnected)pruneCharts();
+  }
   bar.append(tabs);if(choices.length>1)bar.append(button('모아보기',()=>openChartBoard(series,auxiliary),'text-button chart-expand'));
   panel.append(bar,body);return panel;
 }
@@ -766,7 +969,7 @@ function personalReviewForm(variantId,assignment){
   if(assignment.closed_at){
     personalDrafts.delete(key);dirtyRuns.delete(key);
     form.append(ui('p','마감된 평가 회차입니다.','hint'));
-    appendPersonalHistory(form,assignment.history,'내 평가 이력');
+    appendPersonalHistory(form,assignment.history,'내 평가 이력',assignment.runs);
     form.append(publicationPanel(variantId,assignment.round_id,writer));
     return form;
   }
@@ -788,6 +991,37 @@ function personalReviewForm(variantId,assignment){
       check.type='checkbox';check.name='evidence';check.value=artifact.artifact_id;
       check.checked=(draft.evidence_ids||[]).includes(artifact.artifact_id);
       label.append(check,userText('span',artifact.filename));scope.append(label);
+      const seriesChannel=seriesChannels[artifact.filename];
+      const channel=artifact.artifact_type==='video'?'video':
+        artifact.artifact_type==='trajectory'&&['asset',run.test_type].includes(seriesChannel)?seriesChannel:null;
+      if(channel){
+        const time=node('input'),timeLabel=ui('label',channel==='video'?'영상 시점(초)':'시뮬레이션 시점(초)','evidence-time');
+        time.type='number';time.name='evidence-time';time.min='0';time.max='86400';time.step='any';
+        time.dataset.artifact=artifact.artifact_id;
+        time.value=(draft.evidence_points||[]).find(point=>point.artifact_id===artifact.artifact_id)?.seconds??'';
+        time.disabled=!check.checked;
+        check.addEventListener('change',()=>{time.disabled=!check.checked;});
+        timeLabel.append(time);scope.append(timeLabel);
+        if(channel==='video'){
+          const find=button('시점 찾기',()=>{
+            if(!session.checkWriter(writer))return;
+            const {dialog,body}=openDialog('시점 찾기','shared-scene');
+            const player=mediaPanel({artifacts:[artifact]},{artifact_id:artifact.artifact_id,seconds:time.valueAsNumber});
+            const video=player.querySelector('video');
+            const use=button('현재 영상 시점 사용',()=>{
+              if(!form.isConnected||!session.checkWriter(writer))return;
+              time.value=Math.round(video.currentTime*1000)/1000;
+              remember(true);dialog.close();time.focus();
+            });
+            use.disabled=true;
+            video.addEventListener('loadedmetadata',()=>{use.disabled=false;});
+            body.append(player,use);
+          });
+          find.disabled=!check.checked;
+          check.addEventListener('change',()=>{find.disabled=!check.checked;});
+          scope.append(find);
+        }
+      }
     }
     evidence.append(scope);
   }
@@ -795,13 +1029,15 @@ function personalReviewForm(variantId,assignment){
   const submit=ui('button',text,'primary'),state=ui('p',dirtyRuns.has(key)?'미저장':'','draft-state dirty');
   submit.type='submit';
   form.append(...fields.nodes,evidence,state,submit);
-  appendPersonalHistory(form,earlier,'내 이전 평가');
+  appendPersonalHistory(form,earlier,'내 이전 평가',assignment.runs);
   form.append(publicationPanel(variantId,assignment.round_id,writer));
 
   function remember(dirty=false){
     if(writer!==session.writer)return;
     const value={...fields.sync(),round_id:assignment.round_id,supersedes_review_id:base,
-      evidence_ids:[...form.querySelectorAll('[name=evidence]:checked')].map(input=>input.value)};
+      evidence_ids:[...form.querySelectorAll('[name=evidence]:checked')].map(input=>input.value),
+      evidence_points:[...form.querySelectorAll('[name=evidence-time]:enabled')].filter(input=>input.value!=='')
+        .map(input=>({artifact_id:input.dataset.artifact,seconds:input.valueAsNumber}))};
     if(dirty){personalDrafts.set(key,value);dirtyRuns.add(key);setText(state,m('미저장'));}
     return value;
   }
@@ -821,14 +1057,14 @@ function personalReviewForm(variantId,assignment){
       if(!saved||!session.checkWriter(writer))return;
       personalDrafts.delete(key);dirtyRuns.delete(key);
       notice('내 평가를 저장했습니다.');
-      await Promise.all([refreshMyReviews(),form.isConnected?showAsset(variantId):null]);
+      await Promise.all([refreshMyReviews(),refreshSharedAvailability(),form.isConnected?showAsset(variantId):null]);
     }catch(error){
       saveFailure(error,form,()=>{personalDrafts.delete(key);dirtyRuns.delete(key);showAsset(variantId);});
     }finally{submit.disabled=false;setText(submit,text);}
   };
   return form;
 }
-function appendPersonalHistory(form,entries,label){
+function appendPersonalHistory(form,entries,label,runs){
   if(!entries.length)return;
   const history=node('details',undefined,'evidence');
   history.append(ui('summary',label));
@@ -837,6 +1073,11 @@ function appendPersonalHistory(form,entries,label){
     item.append(badge(outcomes[entry.outcome],entry.outcome),node('small',date(entry.submitted_at)));
     if(entry.reasons.length)item.append(node('p',reasonText(entry.reasons),'history-reasons'));
     if(entry.memo)item.append(userText('p',entry.memo));
+    for(const point of entry.evidence_points||[]){
+      const artifact=runs.flatMap(run=>run.artifacts).find(file=>file.artifact_id===point.artifact_id);
+      if(artifact)item.append(ui('p',join(artifact.filename,' · ',m(artifact.artifact_type==='video'
+        ?'영상 {seconds}초':'시뮬레이션 {seconds}초',{seconds:point.seconds})),'hint'));
+    }
     history.append(item);
   }
   form.append(history);
@@ -859,7 +1100,11 @@ function publicationPanel(variantId,roundId,writer){
       setText(summary,m(error.message));
     }finally{check.disabled=false;}
   });
-  section.append(check,summary);
+  const open=button('공동 검토 열기',()=>{
+    if(session.checkWriter(writer)&&sharedAvailable)enterSharedView({variant_id:variantId,round_id:roundId});
+  },'open-shared-review');
+  open.hidden=!sharedAvailable;
+  section.append(check,open,summary);
   return section;
 }
 function assetJudgmentItem(j,label){
@@ -927,8 +1172,11 @@ $('#asset-queue').addEventListener('click',e=>{const b=e.target.closest('[data-a
 $('#view-switch').addEventListener('click',event=>{
   const button=event.target.closest('[data-view]');
   if(!button)return;
+  const wasShared=view==='shared';
+  if(button.dataset.view==='shared'){enterSharedView();return;}
   setView(button.dataset.view);
   if(view==='mine')openFirstMyReview();
+  else if(wasShared)refresh();
 });
 $('#my-review-round').onchange=event=>{
   myRoundId=event.target.value;renderMyReviews();openFirstMyReview();
@@ -949,7 +1197,7 @@ window.addEventListener('pagehide',()=>{
       sessionStorage.setItem(queueViewKey,JSON.stringify({owner:writer.reviewer_id,round:myRoundId,filter:myFilter}));
     else sessionStorage.removeItem(queueViewKey);
   }catch{/* Optional preference. */}
-  loading++;refreshTicket++;
+  loading++;refreshTicket++;sharedTicket++;sharedPage=null;
   activeDialog?.close();
   for(const selector of ['#run-list','#detail','#stats'])$(selector).replaceChildren();
   $('#run-count').textContent='—';
@@ -964,6 +1212,7 @@ window.addEventListener('pagehide',()=>{
 window.addEventListener('pageshow',async event=>{
   if(!event.persisted)return;
   $('#refresh').disabled=false;$('#refresh').setAttribute('aria-busy','false');
+  if(view==='shared'){await refreshSharedPage(sharedOffset,sharedSelection);return;}
   if(view!=='mine'){await refresh();return;}
   const writer=session.writer;
   await refreshMyReviews();
@@ -979,5 +1228,5 @@ try{await session.open();}catch(error){notice(error.message,true);}
 renderReviewer(!session.writer);
 let queuePreference;
 try{queuePreference=takeMyReviewPreference(sessionStorage,queueViewKey,session.writer);}catch{/* Optional preference. */}
-await refreshMyReviews(queuePreference);
+await Promise.all([refreshMyReviews(queuePreference),refreshSharedAvailability()]);
 refresh();

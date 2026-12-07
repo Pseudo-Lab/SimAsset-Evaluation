@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS personal_asset_reviews (
  UNIQUE(round_id, variant_id, reviewer_id, revision),
  CHECK((revision=1) = (supersedes_review_id IS NULL))
 );
+ALTER TABLE personal_asset_reviews ADD COLUMN IF NOT EXISTS evidence_points jsonb NOT NULL DEFAULT '[]';
 CREATE TABLE IF NOT EXISTS asset_review_publications (
  round_id text NOT NULL, variant_id uuid NOT NULL,
  review_ids uuid[] NOT NULL CHECK(cardinality(review_ids)>=2),

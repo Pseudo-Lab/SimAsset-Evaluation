@@ -1,4 +1,5 @@
 """Round administration and private append-only asset assessments."""
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
@@ -11,10 +12,16 @@ from .bundle import uid
 from .reviewers import InvalidSession, enabled
 
 ROUND_ID_PATTERN = r'^[a-z0-9][a-z0-9_-]{0,63}$'
+TIMESERIES_CHANNELS = {'timeseries.csv': 'asset', 'timeseries_probe.csv': 'probe', 'timeseries_pick.csv': 'pick'}
+OUTCOMES = ('pass', 'fail', 'inconclusive')
 
 
 class ReviewUnavailable(Exception):
     """The requested assignment is unavailable to this reviewer."""
+
+
+class MixedCommonProtocol(ArtifactIntegrityError):
+    """The runs pinned to one asset disagree about the common protocol."""
 
 
 class Target(BaseModel):
@@ -123,6 +130,15 @@ def frozen_runs(conn, variant_id, namespace, run_ids):
     return runs
 
 
+def check_common_protocol(runs):
+    # Equal missing fields preserve legacy batches. Compare recorded fields
+    # and their presence across every run pinned to the same file.
+    stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower())
+              for run in runs}
+    if len(stamps) > 1:
+        raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
+
+
 def apply_round(settings, manifest):
     with settings.connect() as conn:
         if not has_publication_schema(conn):
@@ -147,6 +163,10 @@ def apply_round(settings, manifest):
             runs = frozen_runs(conn, target.variant_id, manifest.source_namespace, target.run_ids)
             if len(runs) != len(target.run_ids):
                 raise ValueError(f'실행이 지정한 에셋 파일 또는 실행 묶음에 속하지 않습니다 ({target.variant_id}).')
+            try:
+                check_common_protocol(runs)
+            except MixedCommonProtocol as error:
+                raise ValueError(f'{target.variant_id}: {error}') from error
             roster = conn.execute('SELECT reviewer_id FROM reviewers WHERE active AND reviewer_id=ANY(%s)',
                                   (target.reviewers,)).fetchall()
             if len(roster) != len(target.reviewers):
@@ -265,8 +285,8 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
                 info = active if active and assigned(conn, variant_id, active['round_id'], reviewer) else None
             if info:
                 history = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids,
-                       supersedes_review_id, submitted_at
-                    FROM personal_asset_reviews WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
+                       coalesce(to_jsonb(p)->'evidence_points', '[]') AS evidence_points, supersedes_review_id, submitted_at
+                    FROM personal_asset_reviews p WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
                     ORDER BY revision DESC''', (info['round_id'], variant_id, reviewer)).fetchall()
                 assignment = {**info, 'history': history}
         if round_id and not assignment:
@@ -275,7 +295,9 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
 
 
 def check_frozen_run_metadata(conn, variant_id, target):
+    """Require a single common-protocol stamp and unchanged frozen metadata."""
     runs = target['runs']
+    check_common_protocol(runs)
     variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
                            (variant_id,)).fetchone()
     current = frozen_runs(conn, variant_id, target['source_namespace'], [UUID(run['run_id']) for run in runs])
@@ -283,40 +305,185 @@ def check_frozen_run_metadata(conn, variant_id, target):
         raise ArtifactIntegrityError('고정된 근거가 변경되었거나 누락되었습니다. 회차를 확인해주세요.')
 
 
-def read_publication(settings, variant_id, round_id, selection):
+# An open later round suppresses old comparisons while it gathers opinions.
+SHARED_TARGETS = """FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
+    JOIN asset_review_assignments a USING(round_id,variant_id)
+    JOIN asset_variants v USING(variant_id) JOIN assets asset USING(asset_id)
+    LEFT JOIN asset_review_publications p USING(round_id,variant_id)
+    WHERE a.reviewer_id=%s AND NOT EXISTS (
+        SELECT 1 FROM asset_review_targets newer JOIN asset_review_rounds open_round USING(round_id)
+        WHERE newer.variant_id=t.variant_id AND newer.round_id<>t.round_id AND open_round.closed_at IS NULL)"""
+SHARED_FIELDS = """t.variant_id,t.round_id,r.source_namespace,r.rubric_version,r.closed_at,
+    r.publication_held,t.asset_hash,t.runs,p.review_ids,asset.display_name AS asset"""
+
+
+def check_shared_evidence(conn, settings, target, *, cached):
+    try:
+        check_frozen_run_metadata(conn, target['variant_id'], target)
+        verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=cached)
+    except MixedCommonProtocol:
+        return {'status': 'evidence_required', 'evidence_issue': 'mixed_common_protocol'}
+    except ArtifactIntegrityError:
+        return {'status': 'evidence_required'}
+    return None
+
+
+def shared_result(target, evidence_issue, *, include_evidence):
+    if evidence_issue:
+        return evidence_issue
+    if target['publication_held'] or not target['review_ids']:
+        return {'status': 'awaiting_more' if target['closed_at'] else 'evaluating'}
+    reviews = target['reviews'] or []
+    if len(reviews) != len(target['review_ids']) or len(reviews) < 2:
+        return {'status': 'evidence_required'}
+    counts = Counter(review['outcome'] for review in reviews)
+    if counts['pass'] and counts['fail']:
+        status = 'mixed'
+    elif counts['inconclusive']:
+        status = 'hold'
+    elif len({frozenset(review['reasons']) for review in reviews}) > 1:
+        status = 'different_reasons'
+    else:
+        status = 'agreement'
+    result = {'status': status, 'outcomes': {outcome: counts[outcome] for outcome in OUTCOMES}}
+    if include_evidence:
+        result.update(shared_evidence(target['runs'], reviews))
+    return result
+
+
+def evidence_channel(run, artifact):
+    if artifact['artifact_type'] == 'video':
+        return 'video'
+    if artifact['artifact_type'] == 'trajectory':
+        channel = TIMESERIES_CHANNELS.get(artifact['filename'])
+        if channel in ('asset', run['test_type']):
+            return channel
+
+
+def shared_evidence(runs, reviews):
+    reason_counts = Counter(reason for review in reviews for reason in review['reasons'])
+    references = {}
+    for review in reviews:
+        points = {point['artifact_id']: point['seconds'] for point in review['evidence_points']}
+        for artifact_id in review['evidence_ids']:
+            references.setdefault(artifact_id, {}).setdefault(points.get(artifact_id), set()).update(review['reasons'])
+
+    def artifacts_for(run):
+        for item in run['artifacts']:
+            marks = references.get(item['artifact_id'], {})
+            yield {
+                **{field: item[field] for field in ('artifact_id', 'filename', 'artifact_type')},
+                'channel': evidence_channel(run, item),
+                'references': [{'seconds': seconds, 'reasons': sorted(reasons)}
+                               for seconds, reasons in sorted(marks.items(), key=lambda mark: (
+                                   mark[0] is not None, mark[0] if mark[0] is not None else 0))],
+            }
+
+    return {
+        'reasons': [{'reason': reason, 'count': count} for reason, count in sorted(reason_counts.items())],
+        'without_structured_reason': sum(not review['reasons'] for review in reviews),
+        'runs': [
+            {**{field: run[field] for field in ('run_id', 'test_type', 'condition', 'seed', 'common_hash')},
+             'artifacts': list(artifacts_for(run))}
+            for run in runs
+        ],
+    }
+
+
+def shared_reviewer(conn, selection):
+    if not enabled(conn):
+        raise InvalidSession
+    return selection.check(conn)['reviewer_id']
+
+
+def frozen_evidence(target):
+    return target['source_namespace'], target['asset_hash'], target['runs']
+
+
+def read_shared_cases(settings, selection, scope, params, *, limit, cached=False, include_evidence=False):
+    # Read publication state and its immutable opinions in the same final SQL snapshot.
+    opinion_fields = "'outcome',opinion.outcome,'reasons',opinion.reasons"
+    if include_evidence:
+        opinion_fields += """,'evidence_ids',opinion.evidence_ids,
+            'evidence_points',coalesce(to_jsonb(opinion)->'evidence_points','[]')"""
+    publication = """, CASE WHEN NOT r.publication_held AND p.review_ids IS NOT NULL THEN (
+        SELECT jsonb_agg(jsonb_build_object(""" + opinion_fields + """))
+        FROM personal_asset_reviews opinion
+        WHERE opinion.round_id=t.round_id AND opinion.variant_id=t.variant_id
+          AND opinion.review_id=ANY(p.review_ids)) END AS reviews """
+    query = SHARED_TARGETS + scope
+
     with settings.connect() as conn:
-        if not enabled(conn):
-            raise InvalidSession
-        reviewer = selection.check(conn)['reviewer_id']
-        if not has_publication_schema(conn):
-            return {'state': 'waiting'}
-        lock_asset(conn, variant_id)
-        target = conn.execute('''SELECT r.source_namespace,r.publication_held,t.asset_hash,t.runs,p.review_ids
-            FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
-            JOIN asset_review_assignments a USING(round_id,variant_id)
-            LEFT JOIN asset_review_publications p USING(round_id,variant_id)
-            WHERE t.variant_id=%s AND t.round_id=%s AND a.reviewer_id=%s
-              AND NOT EXISTS (
-                SELECT 1 FROM asset_review_targets newer JOIN asset_review_rounds open_round USING(round_id)
-                WHERE newer.variant_id=t.variant_id AND newer.round_id<>t.round_id AND open_round.closed_at IS NULL)
-            FOR SHARE OF r''',
-            (variant_id, round_id, reviewer)).fetchone()
-        if not target or target['publication_held'] or not target['review_ids']:
-            return {'state': 'waiting'}
-        try:
-            check_frozen_run_metadata(conn, variant_id, target)
-            verify_frozen_artifacts(conn, settings.state/'objects', target['runs'])
-        except ArtifactIntegrityError:
-            return {'state': 'evidence_required'}
-        rows = conn.execute('''SELECT outcome,count(*) AS n FROM personal_asset_reviews
-            WHERE round_id=%s AND variant_id=%s AND review_id=ANY(%s) GROUP BY outcome''',
-            (round_id, variant_id, target['review_ids'])).fetchall()
-        distribution = dict.fromkeys(('pass','fail','inconclusive'), 0)
-        distribution.update({row['outcome']: row['n'] for row in rows})
-        if sum(distribution.values()) != len(target['review_ids']):
-            return {'state': 'evidence_required'}
-        selection.check(conn)
-        return {'state': 'published', 'outcomes': distribution}
+        # File checks run between short authorization transactions; their SELECTs
+        # do not leave session, asset, or round locks open while reading bytes.
+        conn.autocommit = True
+        with conn.transaction():
+            reviewer = shared_reviewer(conn, selection)
+            if not has_publication_schema(conn):
+                return [], False, False
+            rows = conn.execute('SELECT ' + SHARED_FIELDS + ' ' + query, (reviewer, *params)).fetchall()
+        if not rows:
+            return [], False, False
+
+        checked = {}
+
+        def verified(target):
+            key = target['round_id'], target['variant_id']
+            return key in checked and checked[key][0] == frozen_evidence(target)
+
+        # A new round or a shifted page can introduce new evidence during a check.
+        # Retry once on the current page and omit any still-unverified cases.
+        for _ in range(2):
+            for target in rows[:limit]:
+                if not verified(target):
+                    issue = check_shared_evidence(conn, settings, target, cached=cached)
+                    checked[target['round_id'], target['variant_id']] = frozen_evidence(target), issue
+            with conn.transaction():
+                if shared_reviewer(conn, selection) != reviewer:
+                    raise InvalidSession
+                rows = conn.execute('SELECT ' + SHARED_FIELDS + publication + query,
+                                    (reviewer, *params)).fetchall()
+            if all(verified(target) for target in rows[:limit]):
+                break
+
+    cases = [(target, shared_result(target, checked[target['round_id'], target['variant_id']][1],
+                                   include_evidence=include_evidence))
+             for target in rows[:limit] if verified(target)]
+    return cases, bool(rows), len(rows) > limit
+
+
+def read_shared_queue(settings, selection, offset, limit):
+    if not limit:
+        with settings.connect() as conn:
+            reviewer = shared_reviewer(conn, selection)
+            available = has_publication_schema(conn) and conn.execute(
+                'SELECT 1 ' + SHARED_TARGETS + ' LIMIT 1', (reviewer,)).fetchone()
+        return {'available': bool(available), 'files': [], 'has_more': False}
+    scope = ' ORDER BY r.opened_at DESC,t.round_id,asset.display_name,t.variant_id OFFSET %s LIMIT %s'
+    cases, available, has_more = read_shared_cases(
+        settings, selection, scope, (offset, limit+1), limit=limit, cached=True)
+    files = [{key: target[key] for key in ('round_id', 'variant_id', 'asset', 'asset_hash')} |
+             {'status': result['status']} for target, result in cases]
+    return {'available': available, 'files': files, 'has_more': has_more}
+
+
+def read_shared_detail(settings, variant_id, round_id, selection, *, summary=False):
+    cases, _, _ = read_shared_cases(
+        settings, selection, ' AND t.variant_id=%s AND t.round_id=%s', (variant_id, round_id),
+        limit=1, include_evidence=not summary)
+    if cases:
+        target, result = cases[0]
+        return {key: target[key] for key in ('round_id', 'asset', 'asset_hash', 'rubric_version')} | result
+    if summary:
+        return {'status': 'evaluating'}
+    raise ReviewUnavailable
+
+
+def read_publication(settings, variant_id, round_id, selection):
+    result = read_shared_detail(settings, variant_id, round_id, selection, summary=True)
+    if 'outcomes' in result:
+        return {'state': 'published', 'outcomes': result['outcomes']}
+    return {'state': 'evidence_required' if result['status'] == 'evidence_required' else 'waiting'}
 
 
 def save_personal_review(settings, variant_id, selection, data):
@@ -339,16 +506,24 @@ def save_personal_review(settings, variant_id, selection, data):
 
         runs = target['runs']
         evidence = sorted({str(item) for item in data.evidence_ids})
+        points = sorted(({'artifact_id': str(point.artifact_id), 'seconds': point.seconds}
+                         for point in data.evidence_points), key=lambda point: point['artifact_id'])
+        channels = {item['artifact_id']: evidence_channel(run, item) for run in runs for item in run['artifacts']}
+        if any(point['artifact_id'] not in evidence or not channels.get(point['artifact_id']) for point in points):
+            raise ValueError('시점은 선택한 영상이나 지원되는 시계열에만 기록할 수 있습니다.')
         check_frozen_run_metadata(conn, variant_id, target)
+        if not conn.execute("""SELECT 1 FROM pg_attribute WHERE attrelid='personal_asset_reviews'::regclass
+            AND attname='evidence_points' AND NOT attisdropped""").fetchone():
+            raise ValueError('독립 평가 DB를 먼저 초기화해주세요.')
 
         scope = (target['round_id'], variant_id, reviewer)
-        latest = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids FROM personal_asset_reviews
+        latest = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids, evidence_points FROM personal_asset_reviews
             WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
             ORDER BY revision DESC LIMIT 1''', scope).fetchone()
         if (latest['review_id'] if latest else None) != data.supersedes_review_id:
             raise ValueError('내 판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.')
-        if latest and (latest['outcome'], latest['reasons'], latest['memo'], latest['evidence_ids']) == (
-                data.outcome, data.reasons, data.memo, evidence):
+        if latest and (latest['outcome'], latest['reasons'], latest['memo'], latest['evidence_ids'], latest['evidence_points']) == (
+                data.outcome, data.reasons, data.memo, evidence, points):
             raise ValueError('이전 제출과 같은 내용입니다.')
 
         verify_frozen_artifacts(conn, settings.state/'objects', runs, evidence)
@@ -358,9 +533,9 @@ def save_personal_review(settings, variant_id, selection, data):
         revision = latest['revision'] + 1 if latest else 1
         conn.execute('''INSERT INTO personal_asset_reviews
             (review_id, round_id, variant_id, reviewer_id, revision, outcome, reasons, memo,
-             evidence_ids, supersedes_review_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
+             evidence_ids, evidence_points, supersedes_review_id)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
             (review_id, *scope, revision, data.outcome, Jsonb(data.reasons), data.memo,
-             Jsonb(evidence), data.supersedes_review_id))
+             Jsonb(evidence), Jsonb(points), data.supersedes_review_id))
         freeze_publication(conn, target['round_id'], variant_id)
         return {'review_id': review_id, 'revision': revision}

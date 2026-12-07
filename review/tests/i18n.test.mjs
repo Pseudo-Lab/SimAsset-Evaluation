@@ -15,6 +15,8 @@ test('Unicode limits count code points rather than UTF-16 units',()=>{
 test('English and Korean labels preserve interpolation values',()=>{
   assert.equal(t('판정 {count}',{count:3},'en'),'3 assessments');
   assert.equal(t('판정 {count}',{count:3},'ko'),'판정 3');
+  assert.equal(t('{reason} · {count}건',{reason:'Stability',count:1},'en'),'Stability · Reviews: 1');
+  assert.equal(t('{reason} · {count}건',{reason:'Stability',count:2},'en'),'Stability · Reviews: 2');
   assert.equal(t('실행 오류 · {reason}',{reason:'原文 오류'},'en'),'Execution error · 原文 오류');
   assert.equal(t('source_{original}',{},'en'),'source_{original}');
 });

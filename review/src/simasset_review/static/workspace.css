@@ -106,6 +106,8 @@
   .run-bottom { margin-top:5px; }
   .sidebar-footer { flex-shrink:0; margin-top:7px; padding-top:7px; }
   #detail { padding:14px; display:flex; flex-direction:column; min-height:0; }
+  #detail.shared-detail { overflow-y:auto; scrollbar-width:thin; }
+  #detail.shared-detail > * { flex-shrink:0; }
   .detail-head { margin-bottom:12px; gap:10px; flex-shrink:0; align-items:center; }
   .identity h2 { font-size:20px; }
   .identity-title { margin-bottom:4px; }
@@ -207,3 +209,21 @@
   #my-review-progress,#my-review-next { grid-column:1/-1; }
   #my-review-next,#my-review-controls select { min-height:38px; }
 }
+
+.shared-heading { align-items:flex-start; gap:12px; }
+.shared-heading .identity { min-width:0; overflow-wrap:anywhere; }
+.shared-evidence { padding:16px; margin-block:12px; }
+.shared-run { padding-block:12px; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.shared-run h4 { margin:0 0 4px; }
+.shared-run small { display:block; margin-bottom:8px; }
+.shared-findings { margin:8px 0; padding-inline-start:20px; }
+.shared-findings p { margin:4px 0 8px; }
+.shared-findings li { overflow-wrap:anywhere; margin:6px 0; }
+.shared-findings li > button,.shared-findings li > a { margin-inline-start:8px; }
+.shared-reference,.shared-paging { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.shared-reference { margin-block:4px; }
+.shared-reference small { margin:0; }
+.shared-paging { padding:8px; }
+.shared-evidence button { max-width:100%; white-space:normal; }
+.personal-evidence-run .evidence-time { flex-wrap:wrap; align-items:center; }
+.personal-evidence-run .evidence-time input { width:min(8rem,100%); }
