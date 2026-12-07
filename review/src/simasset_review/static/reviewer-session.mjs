@@ -6,8 +6,8 @@ const WARNING=5*60_000;
 const manual=Object.freeze({});
 const randomId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 
-export function owns(writer,row){
-  return Boolean(writer && (!writer.reviewer_id || row.reviewer_id===writer.reviewer_id));
+export function canReviseRun(writer,row){
+  return Boolean(writer && (writer.reviewer_id??null)===(row.reviewer_id??null));
 }
 
 // A refresh must not silently rebase another tab's unsaved work on a newer row.
@@ -22,6 +22,7 @@ export class ReviewerSession {
   busy=false;
   deadline=Infinity;
   lastTouch=0;
+  pendingSaves=new Set();
   constructor(request,{changed,warn,failed},host=window){
     this.request=request;
     this.changed=changed;
@@ -151,22 +152,31 @@ export class ReviewerSession {
     }finally{this.busy=false;}
   }
 
+  checkWriter(writer){
+    if(!writer || writer!==this.writer)return false;
+    if(Date.now()<this.deadline)return true;
+    this.lost();
+    return false;
+  }
+
   async save(writer,path,data){
-    // A detached form or a late response must never acquire the next writer.
-    if(!writer || writer!==this.writer || this.busy)return null;
-    if(Date.now()>=this.deadline){this.lost();return null;}
+    if(!this.checkWriter(writer) || this.busy || this.pendingSaves.has(path))return null;
+    this.pendingSaves.add(path);
     try{
       const saved=await this.request(path,{method:'POST',headers:{...this.headers(writer),'Content-Type':'application/json'},
         body:JSON.stringify({...data,reviewer:writer.name??data.reviewer.trim()})});
-      if(this.writer!==writer)return null;
+      // A delayed timer must not let a response from an expired writer reach the form.
+      if(!this.checkWriter(writer))return null;
       if(writer===manual){
         try{this.host.localStorage.setItem('simasset-reviewer',data.reviewer.trim());}catch{}
       }else this.check();
-      return saved;
+      return writer===this.writer?saved:null;
     }catch(error){
-      if(this.writer!==writer)return null;
+      if(!this.checkWriter(writer))return null;
       if(error.status===403 && writer!==manual){this.lost();return null;}
       throw error;
+    }finally{
+      this.pendingSaves.delete(path);
     }
   }
 }

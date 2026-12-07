@@ -2,7 +2,7 @@ import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabe
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
 import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime} from './comparison.mjs';
-import {ReviewerSession,owns,revisionBase} from './reviewer-session.mjs';
+import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 initializeLanguage();
 const $=selector=>document.querySelector(selector);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)setText(e,text);if(cls)e.className=cls;return e;};
@@ -501,8 +501,8 @@ function judgmentHistory(d){
     const h=node('article',undefined,'history'),top=node('div',undefined,'history-top');top.append(badge(outcomes[j.outcome],j.outcome),userText('strong',j.reviewer));if(!j.current)top.append(ui('small','이전 판정'));
     const context=node('small');if(j.criterion_key!=='overall')context.append(userText('bdi',j.criterion_key),document.createTextNode(' · '));context.append(userText('bdi',j.protocol_version),document.createTextNode(' · '),node('span',date(j.reviewed_at)));
     h.append(top);if(j.reasons?.length)h.append(node('p',reasonText(j.reasons),'history-reasons'));if(j.rationale)h.append(userText('p',j.rationale));h.append(context);
-    if(j.current&&j.criterion_key==='overall'&&owns(session.writer,j))h.append(button('이 판정 수정',async()=>{
-      if(!owns(session.writer,j))return;
+    if(j.current&&j.criterion_key==='overall'&&canReviseRun(session.writer,j))h.append(button('이 판정 수정',async()=>{
+      if(!canReviseRun(session.writer,j))return;
       judgmentDrafts.set(d.run_id,{reviewer:j.reviewer,outcome:j.outcome,reasons:j.reasons||[],rationale:j.rationale,protocol_version:j.protocol_version,evidence_ids:j.evidence_ids||[],supersedes_judgment_id:j.judgment_id});dirtyRuns.delete(d.run_id);
       activeDialog?.close();await showRun(d.run_id);$('#detail [name=rationale]')?.focus();
     },'edit-judgment'));section.append(h);
@@ -557,7 +557,9 @@ function judgmentForm(d){
   d.artifacts.filter(a=>['video','screenshot','trajectory'].includes(a.artifact_type)).forEach(a=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='evidence';check.value=a.artifact_id;check.checked=(draft.evidence_ids||[]).includes(a.artifact_id);label.append(check,node('span',a.filename));evidence.append(label);});
   const saveLabel=writer.name?m('{reviewer} · 실행 판정 저장',{reviewer:writer.name}):m('판정 저장');
   const submit=ui('button',saveLabel,'primary'),context=node('p',undefined,'save-context');submit.type='submit';
-  const current=()=>d.judgments.find(j=>j.current&&(writer.reviewer_id?owns(writer,j):j.reviewer===reviewer.value.trim())&&j.protocol_version===version.value.trim()&&j.criterion_key==='overall');
+  const current=()=>d.judgments.find(j=>j.current && canReviseRun(writer,j)
+    && (writer.reviewer_id || j.reviewer===reviewer.value.trim())
+    && j.protocol_version===version.value.trim() && j.criterion_key==='overall');
   const remember=(dirty=false)=>{
     if(writer!==session.writer)return;
     const f=fields.sync(),value={reviewer:reviewer.value,outcome:f.outcome,reasons:f.reasons,rationale:f.memo,criterion_key:'overall',protocol_version:version.value,evidence_ids:[...form.querySelectorAll('[name=evidence]:checked')].map(x=>x.value)};
@@ -575,7 +577,7 @@ function judgmentForm(d){
     value.protocol_version=value.protocol_version.trim();
     try{
       const saved=await session.save(writer,'/api/runs/'+d.run_id+'/judgments',value);
-      if(!saved)return;
+      if(!saved || !session.checkWriter(writer))return;
       judgmentDrafts.set(d.run_id,{...value,reviewer:value.reviewer.trim(),supersedes_judgment_id:saved.judgment_id});dirtyRuns.delete(d.run_id);
       notice('판정과 근거를 저장했습니다.');await refresh();
     }catch(error){saveFailure(error,form,()=>{
@@ -595,7 +597,9 @@ function assetJudgmentItem(j,label){
 // One judgment per asset file: the latest saved row is the asset's judgment.
 function assetForm(d){
   const writer=session.writer,{summary:s,history}=d.asset_review,key='asset:'+d.variant_id,form=node('form',undefined,'verdict-card asset-card');
-  const draft=assetDrafts.get(d.variant_id)||(s.judgment_id&&owns(writer,s)?{outcome:s.outcome,reasons:s.details?.reasons||[],memo:s.details?.memo||''}:{});
+  // Asset assessments share one latest row, including when the pilot is off.
+  const prefill=writer && s.judgment_id && (!writer.reviewer_id || writer.reviewer_id===s.reviewer_id);
+  const draft=assetDrafts.get(d.variant_id)||(prefill?{outcome:s.outcome,reasons:s.details?.reasons||[],memo:s.details?.memo||''}:{});
   const heading=node('div',undefined,'form-heading'),state=ui('span',dirtyRuns.has(key)?'미저장':'','draft-state'+(dirtyRuns.has(key)?' dirty':''));heading.append(ui('h3',s.judgment_id?'에셋 판정 수정':'에셋 판정'),state);
   const scope=node('p',undefined,'hint');scope.append(userText('bdi',s.asset),document.createTextNode(' · '),node('span',m(versionText(s.asset_version))));
   form.append(heading,scope,ui('p',m('실행 판정 · 통과 {pass} · 불통과 {fail} · 보류 {hold} · 미판정 {none}',{pass:s.pass_runs,fail:s.fail_runs,hold:s.inconclusive_runs,none:s.runs-s.reviewed_runs}),'hint asset-counts'));
@@ -624,7 +628,8 @@ function assetForm(d){
     e.preventDefault();if(writer!==session.writer||submit.disabled)return;
     const value=remember();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
     try{
-      if(!await session.save(writer,'/api/variants/'+d.variant_id+'/judgments',value))return;
+      const saved=await session.save(writer,'/api/variants/'+d.variant_id+'/judgments',value);
+      if(!saved || !session.checkWriter(writer))return;
       assetDrafts.delete(d.variant_id);dirtyRuns.delete(key);
       notice('에셋 판정을 저장했습니다.');await refresh();
     }catch(error){saveFailure(error,form,()=>{

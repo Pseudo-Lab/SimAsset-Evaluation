@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {ReviewerSession,owns,revisionBase} from '../src/simasset_review/static/reviewer-session.mjs';
+import {ReviewerSession,canReviseRun,revisionBase} from '../src/simasset_review/static/reviewer-session.mjs';
 import {t} from '../src/simasset_review/static/i18n.mjs';
 
 globalThis.crypto??=webcrypto;
@@ -124,6 +124,34 @@ test('a late save response cannot restore a previous draft, even after switching
   assert.equal(await save,null);
 });
 
+for(const path of ['/api/runs/r/judgments','/api/variants/v/judgments']){
+  test(`a committed save response received after expiry is ignored for ${path}`,async t=>{
+    let now=1_000_000;
+    t.mock.method(Date,'now',()=>now);
+    const {session,ui}=tab();
+    await session.open();await session.change(A.reviewer_id,yes);
+    const writer=session.writer;
+    const request=session.request;
+    let finish, writes=0;
+    session.request=(url,options)=>{
+      if(url!==path)return request(url,options);
+      writes++;
+      return new Promise(resolve=>{finish=resolve;});
+    };
+    const saving=session.save(writer,path,{reviewer:A.name});
+    // A rerendered form for this target must wait for the pending request.
+    assert.equal(await session.save(writer,path,{reviewer:A.name}),null);
+    now=session.deadline;
+    // Advance the clock without running the expiry timer.
+    finish({judgment_id:'committed'});
+    assert.equal(await saving,null);
+    assert.equal(session.writer,null);
+    assert.equal(ui.changes,2);
+    assert.equal(await session.save(writer,path,{reviewer:A.name}),null);
+    assert.equal(writes,1);
+  });
+}
+
 test('storage and focus recheck without sending activity; a stale tab drops its writer',async()=>{
   const {session,events,ui,calls}=tab();await session.open();await session.change(A.reviewer_id,yes);
   session.lastTouch=0;
@@ -166,10 +194,14 @@ test('a rejected token clears the selection but a normal write conflict does not
 });
 
 test('history ownership uses IDs and a draft keeps the previous ID it actually saw',()=>{
-  assert.equal(owns(null,A),false);
-  assert.equal(owns(A,{reviewer:A.name,reviewer_id:null}),false);
-  assert.equal(owns(A,B),false);
-  assert.equal(owns(A,{reviewer_id:A.reviewer_id,reviewer:'old display name'}),true);
+  const legacy={reviewer:A.name,reviewer_id:null};
+  assert.equal(canReviseRun(null,A),false);
+  assert.equal(canReviseRun({},A),false);
+  assert.equal(canReviseRun({},legacy),true);
+  assert.equal(canReviseRun({},{reviewer:A.name}),true);
+  assert.equal(canReviseRun(A,legacy),false);
+  assert.equal(canReviseRun(A,B),false);
+  assert.equal(canReviseRun(A,{reviewer_id:A.reviewer_id,reviewer:'old display name'}),true);
   for(const field of ['latest_judgment_id','supersedes_judgment_id']){
     assert.equal(revisionBase(A,{},field,'new'),'new');
     assert.equal(revisionBase(A,{[field]:null},field,'new'),null);

@@ -6,7 +6,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
 
-from conftest import edit_meta
+from conftest import disposable_database, edit_meta
+from simasset_review import db
 from simasset_review.api import create_app
 from simasset_review.db import import_bundle, initialize
 from simasset_review.reviewers import configure, read_roster
@@ -92,6 +93,88 @@ def test_legacy_history_is_not_claimed_by_matching_name(database, client, paths)
     configure(database, None)
     blocked(client, paths, key)
     assert client.post(run, json={**PASS,'reviewer':'자유 입력'}).status_code == 201
+
+
+def test_switching_modes_preserves_separate_run_revision_chains(database, client, paths):
+    run, _ = paths
+
+    def write(previous=None, headers=None, expected=201):
+        result = client.post(run, headers=headers, json={**PASS, 'supersedes_judgment_id': previous})
+        assert result.status_code == expected
+        if expected == 201:
+            return result.json()['judgment_id']
+
+    legacy = write()
+    configure(database, ROSTER)
+    key = choose(client)
+    pilot = write(headers=key)
+    configure(database, None)
+    write(pilot, expected=409)
+    legacy_revision = write(legacy)
+    configure(database, ROSTER)
+    key = choose(client)
+    write(legacy_revision, headers=key, expected=409)
+    pilot_revision = write(pilot, headers=key)
+    history = client.get(run.removesuffix('/judgments')).json()['judgments']
+    assert {row['judgment_id']: (row['reviewer_id'], row['current'], row['supersedes_judgment_id'])
+            for row in history} == {
+                legacy: (None, False, None),
+                pilot: (A, False, None),
+                legacy_revision: (None, True, legacy),
+                pilot_revision: (A, True, pilot),
+            }
+
+
+def test_legacy_schema_upgrade_and_rollback_keep_asset_view_and_judgments(tmp_path, bundle, namespace):
+    # Reconstruct the pre-pilot schema from the shared DDL so the test can run
+    # from an exported checkout without git history.
+    schema = Path(db.__file__).with_name('schema.sql').read_text(encoding='utf-8')
+    before_pilot = schema.split('CREATE TABLE IF NOT EXISTS reviewer_settings', 1)[0]
+    after_pilot = schema.split('CREATE TABLE IF NOT EXISTS import_attempts', 1)[1]
+    legacy_schema = before_pilot + 'CREATE TABLE IF NOT EXISTS import_attempts' + after_pilot
+    asset_columns = {'variant_id','asset','asset_version','runs','reviewed_runs','pass_runs','fail_runs',
+                     'inconclusive_runs','judgment_id','outcome','reviewer','details','reviewed_at'}
+
+    with disposable_database(tmp_path) as settings:
+        with settings.connect() as conn:
+            conn.execute(legacy_schema)
+        run_id = import_bundle(settings, bundle, namespace, 'fixture')['run_id']
+        with TestClient(create_app(settings)) as legacy:
+            assert legacy.get(ROOT).json() == {'enabled': False}
+            run_path = '/api/runs/' + run_id
+            variant = legacy.get(run_path).json()['variant_id']
+            asset_path = '/api/variants/' + variant
+            run_post, asset_post = run_path+'/judgments', asset_path+'/judgments'
+            legacy_run = legacy.post(run_post, json=PASS)
+            assert legacy_run.status_code == 201
+            legacy_run = legacy.post(run_post, json={**PASS,'supersedes_judgment_id':legacy_run.json()['judgment_id']})
+            legacy_asset = legacy.post(asset_post, json=PASS)
+            assert legacy_run.status_code == legacy_asset.status_code == 201
+            assert legacy.get(asset_path).json()['summary']['reviewer_id'] is None
+            assert 'reviewer_id' not in legacy.get(run_path).json()['judgments'][0]
+            assert set(legacy.get('/api/assets').json()[0]) == asset_columns
+
+        initialize(settings)
+        configure(settings, ROSTER)
+        with TestClient(create_app(settings)) as pilot:
+            key = choose(pilot)
+            pilot_run = pilot.post(run_post, headers=key, json=PASS)
+            pilot_asset = pilot.post(asset_post, headers=key, json={
+                **PASS, 'latest_judgment_id': legacy_asset.json()['judgment_id']})
+            assert pilot_run.status_code == pilot_asset.status_code == 201
+            assert pilot.get(asset_path).json()['summary']['reviewer_id'] == A
+            assert pilot.get(run_path).json()['asset_review']['summary']['reviewer_id'] == A
+            assert set(pilot.get('/api/assets').json()[0]) == asset_columns
+            before_rollback = pilot.get(run_path).json()
+        configure(settings, None)
+        with settings.connect() as conn:
+            conn.execute(legacy_schema)
+        with TestClient(create_app(settings)) as restored:
+            assert restored.get(run_path).json() == before_rollback
+            assert set(restored.get('/api/assets').json()[0]) == asset_columns
+            assert restored.post(run_post, json={
+                **PASS, 'supersedes_judgment_id': legacy_run.json()['judgment_id']}).status_code == 201
+        initialize(settings)
 
 
 def test_session_is_required_for_both_paths_and_cross_site_changes_are_blocked(database, client, paths):

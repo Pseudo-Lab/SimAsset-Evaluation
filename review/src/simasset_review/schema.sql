@@ -148,7 +148,7 @@ CREATE OR REPLACE VIEW v_asset_judgments AS
  coalesce(runs.runs,0) AS runs, coalesce(runs.reviewed_runs,0) AS reviewed_runs,
  coalesce(runs.pass_runs,0) AS pass_runs, coalesce(runs.fail_runs,0) AS fail_runs,
  coalesce(runs.inconclusive_runs,0) AS inconclusive_runs,
- latest.judgment_id, latest.outcome, latest.reviewer, latest.details, latest.reviewed_at, latest.reviewer_id
+ latest.judgment_id, latest.outcome, latest.reviewer, latest.details, latest.reviewed_at
  FROM asset_variants av JOIN assets a USING(asset_id)
  LEFT JOIN runs USING(variant_id) LEFT JOIN latest USING(variant_id);
 -- Servers set up before this view: let the existing Grafana reader see it without a new password.

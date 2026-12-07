@@ -166,7 +166,11 @@ def get_run(settings, run_id):
 
 def asset_review(conn, variant_id):
     """Latest asset judgment with run counts, plus every earlier asset judgment."""
-    summary = conn.execute('SELECT * FROM v_asset_judgments WHERE variant_id=%s',(variant_id,)).fetchone()
+    # Keep the shared view's columns compatible with older init-db scripts.
+    # Reading the optional field via JSON also works on pre-pilot tables.
+    summary = conn.execute('''SELECT v.*, to_jsonb(j)->>'reviewer_id' AS reviewer_id
+      FROM v_asset_judgments v LEFT JOIN asset_judgments j USING(judgment_id)
+      WHERE v.variant_id=%s''',(variant_id,)).fetchone()
     history = conn.execute('''SELECT * FROM asset_judgments WHERE variant_id=%s
       ORDER BY reviewed_at DESC, judgment_id''',(variant_id,)).fetchall()
     return {'summary':summary,'history':history}
@@ -192,9 +196,13 @@ def add_judgment(settings, run_id, data, selection=Selection()):
         identity = reviewer_id or data['reviewer']
         key = uid('judgment-lock',run_id,identity,data['criterion_key'],data['protocol_version'])
         conn.execute('SELECT pg_advisory_xact_lock(%s)',(int.from_bytes(key.bytes[:8],'big',signed=True),))
-        column = sql.Identifier('reviewer_id' if reviewer_id else 'reviewer')
-        current = conn.execute(sql.SQL('''SELECT judgment_id FROM v_current_judgments WHERE run_id=%s
-          AND {}=%s AND criterion_key=%s AND protocol_version=%s ORDER BY reviewed_at DESC LIMIT 1''').format(column),
+        if reviewer_id is not None:
+            owner = sql.SQL('j.reviewer_id=%s')
+        else:
+            # The optional ID is NULL both for legacy rows and before init-db.
+            owner = sql.SQL("j.reviewer=%s AND to_jsonb(j)->>'reviewer_id' IS NULL")
+        current = conn.execute(sql.SQL('''SELECT judgment_id FROM v_current_judgments j WHERE run_id=%s
+          AND {} AND criterion_key=%s AND protocol_version=%s ORDER BY reviewed_at DESC LIMIT 1''').format(owner),
           (run_id,identity,data['criterion_key'],data['protocol_version'])).fetchone()
         previous = data.get('supersedes_judgment_id')
         if (str(current['judgment_id']) if current else None) != (str(previous) if previous else None):
