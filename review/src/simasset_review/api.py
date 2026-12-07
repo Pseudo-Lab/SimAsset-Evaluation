@@ -185,6 +185,8 @@ class TeamReview(BaseModel):
 
     @model_validator(mode='after')
     def validate_action(self):
+        if not self.reason:
+            raise ValueError('사유를 입력해주세요.')
         followup = (self.followup_check, self.followup_reviewer_id, self.followup_date)
         if len({point.artifact_id for point in self.evidence_points}) != len(self.evidence_points):
             raise ValueError('근거 파일 하나에는 시점을 하나만 기록할 수 있습니다.')

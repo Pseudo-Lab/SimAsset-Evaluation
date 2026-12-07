@@ -103,7 +103,7 @@ def test_explicit_team_decision_and_re_review(database, client, case):
     save(client, variant, {**alice, 'Origin':'https://example.invalid'}, value, 403)
     save(client, variant, alice, {**value, 'confirmed':False}, 422)
     saved_note = save(client, variant, alice, payload(manifest, ready, action='continue',
-                       outcome=None, confirmed=False, reason='공동 확인을 이어갑니다.'))
+                       outcome=None, confirmed=False, reason=' \t공동 확인을 이어갑니다.\n'))
     assert client.get(variant).json()['summary']['judgment_id'] is None
     save(client, variant, alice, value, 409)
     ready = state(client, variant, manifest, alice)
@@ -111,6 +111,7 @@ def test_explicit_team_decision_and_re_review(database, client, case):
 
     # An explicit decision may differ from the anonymous distribution.
     decided = save(client, variant, alice, payload(manifest, ready, outcome='fail', evidence_ids=[fixed],
+                   reason=' \t동일 조건에서 팀이 근거를 확인했습니다.\n',
                    evidence_points=[{'artifact_id':fixed,'seconds':0.002}]))['judgment_id']
     save(client, variant, alice, payload(manifest, ready, evidence_ids=[fixed]), 409)
     visible = client.get(variant).json()
@@ -118,6 +119,7 @@ def test_explicit_team_decision_and_re_review(database, client, case):
     assert [row['judgment_id'] for row in visible['history']] == [decided]
     assert visible['discussions'][0]['note'] == '공동 확인을 이어갑니다.'
     details = visible['summary']['details']
+    assert details['memo'] == '동일 조건에서 팀이 근거를 확인했습니다.'
     assert details['previous_judgment_id'] == legacy_id and details['rubric_version'] == manifest['rubric_version']
     assert details['evidence'][0]['artifact_id'] == fixed and details['evidence'][0]['seconds'] == 0.002
     assert details['evidence'][0]['bundle_sha256'] == run['bundle_sha256']
@@ -168,7 +170,7 @@ def test_explicit_team_decision_and_re_review(database, client, case):
     assert ready['latest_judgment_id'] == decided
     hold = payload(later, ready, outcome='inconclusive', evidence_ids=[fixed])
     save(client, variant, alice, hold, 422)
-    invalid_owner = {**hold, 'followup_check':'재현 여부', 'followup_reviewer_id':C, 'followup_date':'2027-01-01'}
+    invalid_owner = {**hold, 'followup_check':' \t재현 여부\n', 'followup_reviewer_id':C, 'followup_date':'2027-01-01'}
     save(client, variant, alice, invalid_owner, 409)
     next_id = save(client, variant, alice, {**invalid_owner, 'followup_reviewer_id':B})['judgment_id']
     configure(database, None)
@@ -365,3 +367,39 @@ def test_superseded_round_cannot_record_even_after_newer_round_closes(database, 
     assert not state(client, variant, later, alice)['can_record']
     assert not state(client, variant, manifest, alice)['can_record']
     save(client, variant, alice, value, 409)
+
+
+@pytest.mark.parametrize(('action', 'outcome', 'field'), [
+    ('continue', None, 'reason'),
+    ('confirm', 'pass', 'reason'),
+    ('confirm', 'inconclusive', 'reason'),
+    ('confirm', 'inconclusive', 'followup_check'),
+], ids=['discussion-reason', 'decision-reason', 'deferral-reason', 'deferral-followup'])
+@pytest.mark.parametrize('blank', ['', ' ', '\t', '\n', ' \t\r\n\u00a0\u3000'],
+                         ids=['empty', 'space', 'tab', 'newline', 'mixed-whitespace'])
+def test_team_record_rejects_blank_text_without_writing(database, client, case, selected, action, outcome, field, blank):
+    variant, personal, run, initial = case
+    alice, bob, _ = selected
+    manifest = recorder_manifest(initial)
+    open_round(database, manifest)
+    submit(client, personal, alice, manifest)
+    submit(client, personal, bob, manifest)
+    close_round(database, manifest['round_id'])
+    ready = state(client, variant, manifest, alice)
+    assert ready['can_record']
+
+    fields = {'action': action, 'outcome': outcome, 'confirmed': action == 'confirm'}
+    if action == 'confirm':
+        fields['evidence_ids'] = [frozen_asset(run)]
+    if outcome == 'inconclusive':
+        fields.update(followup_check='근거를 다시 확인합니다.', followup_reviewer_id=B, followup_date='2027-01-01')
+    fields[field] = blank
+    value = payload(manifest, ready, **fields)
+    response = client.post(variant+'/team-decision', headers=alice, json=value)
+    assert response.status_code == 422, response.text
+    with database.connect() as conn:
+        counts = conn.execute("""SELECT
+            (SELECT count(*) FROM asset_judgments) AS judgments,
+            (SELECT count(*) FROM asset_review_decisions) AS decisions,
+            (SELECT count(*) FROM asset_review_discussions) AS discussions""").fetchone()
+    assert counts == {'judgments': 0, 'decisions': 0, 'discussions': 0}
