@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "round_id": "demo-round-1",
+  "source_namespace": "sa02-demo",
+  "rubric_version": "demo-rubric-1",
+  "targets": [
+    {
+      "variant_id": "d3375055-a559-5ab9-a64f-ac8063b69c6a",
+      "asset_hash": "5090d2f89f3ffe751ec2afb5ae6d6ec80bb2613eebe09ab213cfa6522f2758dd",
+      "run_ids": [
+        "c11e167b-ad55-5e9a-aa9c-ada08a753bc3"
+      ],
+      "reviewers": [
+        "demo-a",
+        "demo-b"
+      ]
+    }
+  ]
+}

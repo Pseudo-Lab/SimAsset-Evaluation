@@ -89,6 +89,36 @@ CREATE TABLE IF NOT EXISTS reviewer_sessions (
  last_active_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX IF NOT EXISTS reviewer_sessions_browser ON reviewer_sessions(browser_id);
+-- Independent reviews are opt-in. A round's targets and evidence stay fixed.
+CREATE TABLE IF NOT EXISTS asset_review_rounds (
+ round_id text PRIMARY KEY, source_namespace text NOT NULL, rubric_version text NOT NULL,
+ opened_at timestamptz NOT NULL DEFAULT clock_timestamp(), closed_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS asset_review_targets (
+ round_id text NOT NULL REFERENCES asset_review_rounds,
+ variant_id uuid NOT NULL REFERENCES asset_variants, asset_hash text NOT NULL,
+ runs jsonb NOT NULL, PRIMARY KEY(round_id, variant_id)
+);
+CREATE INDEX IF NOT EXISTS asset_review_targets_variant ON asset_review_targets(variant_id);
+CREATE TABLE IF NOT EXISTS asset_review_assignments (
+ round_id text NOT NULL, variant_id uuid NOT NULL, reviewer_id text NOT NULL REFERENCES reviewers,
+ PRIMARY KEY(round_id, variant_id, reviewer_id),
+ FOREIGN KEY(round_id, variant_id) REFERENCES asset_review_targets
+);
+CREATE TABLE IF NOT EXISTS personal_asset_reviews (
+ review_id uuid PRIMARY KEY, round_id text NOT NULL, variant_id uuid NOT NULL, reviewer_id text NOT NULL,
+ revision integer NOT NULL CHECK(revision>0),
+ outcome text NOT NULL CHECK(outcome IN ('pass','fail','inconclusive')),
+ reasons jsonb NOT NULL, memo text NOT NULL, evidence_ids jsonb NOT NULL,
+ supersedes_review_id uuid UNIQUE,
+ submitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ FOREIGN KEY(round_id, variant_id, reviewer_id) REFERENCES asset_review_assignments,
+ UNIQUE(round_id, variant_id, reviewer_id, review_id),
+ FOREIGN KEY(round_id, variant_id, reviewer_id, supersedes_review_id)
+   REFERENCES personal_asset_reviews(round_id, variant_id, reviewer_id, review_id),
+ UNIQUE(round_id, variant_id, reviewer_id, revision),
+ CHECK((revision=1) = (supersedes_review_id IS NULL))
+);
 CREATE TABLE IF NOT EXISTS import_attempts (
  attempt_id uuid PRIMARY KEY, source_path text NOT NULL, source_namespace text NOT NULL,
  bundle_sha256 text, run_id uuid REFERENCES test_runs,

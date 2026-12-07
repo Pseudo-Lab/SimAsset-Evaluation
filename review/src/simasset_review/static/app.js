@@ -11,7 +11,7 @@ const button=(text,action,cls)=>{const b=ui('button',text,cls);b.type='button';b
 const badge=(text,status='')=>ui('span',text,'badge '+status);
 const date=dateText;
 const option=(label,value)=>{const o=new Option('',value);setText(o,label);return o;};
-const judgmentDrafts=new Map(), assetDrafts=new Map(), dirtyRuns=new Set();
+const judgmentDrafts=new Map(), assetDrafts=new Map(), personalDrafts=new Map(), dirtyRuns=new Set();
 let allRuns=[],active=/^#[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice(1):null;
 let activeAsset=/^#asset-[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice(7):null;
 let loading=0,refreshTicket=0,queue='all',assetQueue='target',detailSection='metrics',noticeTimer,assetJudgments=new Map(),activeVariant=null;
@@ -68,7 +68,7 @@ function notice(text,error=false){
 $('#notice button').onclick=()=>$('#notice').classList.remove('show');
 const session=new ReviewerSession(request,{
   changed(){
-    judgmentDrafts.clear();assetDrafts.clear();dirtyRuns.clear();detailSection='metrics';
+    judgmentDrafts.clear();assetDrafts.clear();personalDrafts.clear();dirtyRuns.clear();detailSection='metrics';
     activeDialog?.close();$('#detail').replaceChildren();pruneCharts();
     renderReviewer(false);
     if(activeAsset)showAsset(activeAsset);
@@ -406,7 +406,7 @@ function verdictBanner(s){
   if(details.memo)box.append(userText('p',details.memo));
   return box;
 }
-function seedTable(runs){
+function seedTable(runs,{showJudgments=true}={}){
   const {seeds,rows}=conditionGrid(runs),panel=node('section',undefined,'panel condition-panel'),head=node('div',undefined,'panel-heading');
   head.append(ui('h3','조건 × seed'),ui('small',m('칸을 누르면 그 실행의 영상과 측정값을 봅니다.')));panel.append(head);
   const wrap=node('div',undefined,'table-wrap'),table=node('table',undefined,'seed-table'),thead=node('thead'),tr=node('tr');
@@ -425,24 +425,40 @@ function seedTable(runs){
   table.append(body);wrap.append(table);panel.append(wrap);
   const legend=node('div',undefined,'seed-legend');
   [['ok','정상'],['unsettled','미정지'],['skipped','대상 아님'],['error','실행 오류']].forEach(([state,label])=>{const item=node('span');item.append(node('i','', 'seed-cell '+state),ui('span',label));legend.append(item);});
-  legend.append(ui('span','▶ 영상 있음'),ui('span','• 실행 판정 있음'));panel.append(legend);
+  legend.append(ui('span','▶ 영상 있음'));
+  if(showJudgments)legend.append(ui('span','• 실행 판정 있음'));
+  panel.append(legend);
   return panel;
 }
 async function showAsset(id){
   const ticket=++loading;$('#detail').setAttribute('aria-busy','true');
+  const writer=session.writer,path='/api/variants/'+id;
   try{
-    const review=await request('/api/variants/'+id);
-    if(ticket!==loading)return;
-    const s=review.summary,runs=allRuns.filter(r=>r.variant_id===id),namespaces=[...new Set(runs.map(r=>r.source_namespace))];
+    const [review,personal]=await Promise.all([request(path),
+      request(path+'/personal-review',{headers:writer?.reviewer_id?session.headers(writer):{}})]);
+    if(ticket!==loading||writer!==session.writer)return;
+    const s=review.summary,assignment=personal.assignment;
+    let runs=allRuns.filter(r=>r.variant_id===id);
+    if(personal.active)runs=assignment
+      ?assignment.runs.map(run=>({...run,videos:run.artifacts.some(a=>a.artifact_type==='video')}))
+      :runs.map(run=>({...run,judgments:0}));
+    const namespaces=[...new Set(runs.map(r=>r.source_namespace))];
     activeAsset=id;active=null;activeVariant=id;history.replaceState(null,'','#asset-'+id);renderList();const root=$('#detail');root.replaceChildren();
     root.append(crumbs([[namespaces.join(', ')||m('실행 묶음')],[s.asset]]));
     const head=node('div',undefined,'detail-head'),identity=node('div',undefined,'identity'),title=node('div',undefined,'identity-title'),meta=node('div',undefined,'identity-meta');
     title.append(node('h2',s.asset),ui('span','에셋','type-tag'));
     [m('에셋 해시 {version}',{version:versionText(s.asset_version)}),m('실행 {count}',{count:runs.length}),m('미정지 {count}',{count:runs.filter(r=>r.source_status==='unsettled').length})].forEach(t=>meta.append(node('span',t)));
-    identity.append(title,meta);head.append(identity);root.append(head,verdictBanner(s));
+    identity.append(title,meta);head.append(identity);root.append(head);
+    if(!personal.active)root.append(verdictBanner(s));
     const columns=node('div',undefined,'columns asset-page'),side=node('div',undefined,'verdict-column');
-    side.append(assetForm({variant_id:id,asset_review:review}));columns.append(seedTable(runs),side);root.append(columns);pruneCharts();
-  }catch(error){if(ticket===loading){notice(error.message,true);showEmpty('에셋을 불러오지 못했습니다.',error.message,true);}}
+    side.append(personal.active?personalReviewForm(id,assignment):assetForm({variant_id:id,asset_review:review}));
+    columns.append(seedTable(runs,{showJudgments:!personal.active}),side);root.append(columns);pruneCharts();
+  }catch(error){
+    if(ticket===loading){
+      if(error.status===403 && writer?.reviewer_id)session.check();
+      notice(error.message,true);showEmpty('에셋을 불러오지 못했습니다.',error.message,true);
+    }
+  }
   finally{if(ticket===loading)$('#detail').setAttribute('aria-busy','false');}
 }
 // A small link back to the asset page, where the asset judgment is recorded.
@@ -584,6 +600,88 @@ function judgmentForm(d){
       judgmentDrafts.delete(d.run_id);dirtyRuns.delete(d.run_id);showRun(d.run_id);
     });}
     finally{submit.disabled=false;setText(submit,saveLabel);}
+  };
+  return form;
+}
+function personalReviewForm(variantId,assignment){
+  const writer=session.writer,form=node('form',undefined,'verdict-card asset-card');
+  form.append(ui('h3','내 에셋 평가'));
+  if(!writer?.reviewer_id)return browsing(form);
+  if(!assignment){
+    form.append(ui('p','이 회차에서 내게 배정된 평가가 없습니다.','hint'));
+    return form;
+  }
+
+  form.autocomplete='off';
+  const key='personal:'+assignment.round_id+':'+variantId;
+  const [current,...earlier]=assignment.history;
+  const draft=personalDrafts.get(key)??current??{};
+  // Keep the revision the reviewer saw even when refreshing a dirty draft.
+  const base=personalDrafts.has(key)?draft.supersedes_review_id:current?.review_id??null;
+  const scope=ui('p',m('회차 {round} · 기준 {rubric}',{round:assignment.round_id,rubric:assignment.rubric_version}),'hint personal-scope');
+  const hash=ui('p',m('에셋 해시 {version}',{version:assignment.asset_hash}),'hint personal-scope');
+  form.append(scope,hash,reviewerField(writer,draft).label);
+  const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.memo||'',memoName:'memo',includePick:true});
+  const evidence=node('details',undefined,'evidence');
+  evidence.append(ui('summary','회차 근거 선택'));
+  for(const run of assignment.runs){
+    const link=ui('a',join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed));
+    link.href='#'+run.run_id;
+    link.onclick=event=>{event.preventDefault();showRun(run.run_id);};
+    const scope=node('div',undefined,'personal-evidence-run');
+    scope.append(link,ui('small',join(m('공통규약 해시'),' ',run.common_hash??m('미기록'))));
+    for(const artifact of run.artifacts){
+      const label=node('label'),check=node('input');
+      check.type='checkbox';check.name='evidence';check.value=artifact.artifact_id;
+      check.checked=(draft.evidence_ids||[]).includes(artifact.artifact_id);
+      label.append(check,userText('span',artifact.filename));scope.append(label);
+    }
+    evidence.append(scope);
+  }
+  const text=m(current?'{reviewer} · 내 평가 정정':'{reviewer} · 내 평가 제출',{reviewer:writer.name});
+  const submit=ui('button',text,'primary'),state=ui('p',dirtyRuns.has(key)?'미저장':'','draft-state dirty');
+  submit.type='submit';
+  form.append(...fields.nodes,evidence,state,submit);
+  if(earlier.length){
+    const history=node('details',undefined,'evidence');
+    history.append(ui('summary','내 이전 평가'));
+    for(const entry of earlier){
+      const item=node('article',undefined,'history');
+      item.append(badge(outcomes[entry.outcome],entry.outcome),node('small',date(entry.submitted_at)));
+      if(entry.reasons.length)item.append(node('p',reasonText(entry.reasons),'history-reasons'));
+      if(entry.memo)item.append(userText('p',entry.memo));
+      history.append(item);
+    }
+    form.append(history);
+  }
+
+  function remember(dirty=false){
+    if(writer!==session.writer)return;
+    const value={...fields.sync(),round_id:assignment.round_id,supersedes_review_id:base,
+      evidence_ids:[...form.querySelectorAll('[name=evidence]:checked')].map(input=>input.value)};
+    if(dirty){personalDrafts.set(key,value);dirtyRuns.add(key);setText(state,m('미저장'));}
+    return value;
+  }
+  form.addEventListener('input',()=>remember(true));
+  form.addEventListener('change',()=>remember(true));
+  remember();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(writer!==session.writer||submit.disabled||!form.isConnected)return;
+    const value=remember();
+    form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);
+    if(!form.reportValidity())return;
+    if(value.evidence_ids.length>20){notice('근거는 20개까지 선택할 수 있습니다.',true);return;}
+    submit.disabled=true;setText(submit,m('저장 중…'));
+    try{
+      const saved=await session.save(writer,'/api/variants/'+variantId+'/personal-review',value);
+      if(!saved||!session.checkWriter(writer))return;
+      personalDrafts.delete(key);dirtyRuns.delete(key);
+      notice('내 평가를 저장했습니다.');
+      if(form.isConnected)await showAsset(variantId);
+    }catch(error){
+      saveFailure(error,form,()=>{personalDrafts.delete(key);dirtyRuns.delete(key);showAsset(variantId);});
+    }finally{submit.disabled=false;setText(submit,text);}
   };
   return form;
 }

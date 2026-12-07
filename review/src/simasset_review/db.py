@@ -13,6 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
+from .independent_reviews import guard_representative, lock_asset
 from .reviewers import Selection
 
 
@@ -225,8 +226,8 @@ def add_asset_judgment(settings, variant_id, data, selection=Selection()):
         reviewer_id = selection.authorize(conn, data['reviewer'])
         if not conn.execute('SELECT 1 FROM asset_variants WHERE variant_id=%s',(variant_id,)).fetchone():
             raise KeyError('에셋이 없습니다.')
-        key = uid('asset-judgment-lock',variant_id)
-        conn.execute('SELECT pg_advisory_xact_lock(%s)',(int.from_bytes(key.bytes[:8],'big',signed=True),))
+        lock_asset(conn, variant_id)
+        guard_representative(conn, variant_id)
         latest = conn.execute('SELECT judgment_id FROM v_asset_judgments WHERE variant_id=%s',
                               (variant_id,)).fetchone()['judgment_id']
         seen = data.get('latest_judgment_id')

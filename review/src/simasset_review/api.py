@@ -15,10 +15,12 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle
+from .independent_reviews import ROUND_ID_PATTERN, ReviewUnavailable, read_personal_review, save_personal_review
 from .reviewers import InvalidSession, Selection, enabled
 
 # One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
@@ -64,17 +66,10 @@ def clean_text(v):
     return v.strip()
 
 
-class Verdict(BaseModel):
-    """One overall outcome, optional reasons and an optional memo."""
+class VerdictFields(BaseModel):
+    """An outcome and the accompanying reasons or memo."""
     outcome: Literal['pass','fail','inconclusive']
-    reviewer: str = Field(min_length=1,max_length=100)
     reasons: list[Reason] = Field(default_factory=list,max_length=len(REASONS))
-
-    @field_validator('reviewer')
-    @classmethod
-    def not_blank(cls,v):
-        if not v.strip(): raise ValueError('빈 값은 저장할 수 없습니다.')
-        return clean_text(v)
 
     @field_validator('reasons')
     @classmethod
@@ -85,6 +80,16 @@ class Verdict(BaseModel):
         if self.outcome != 'pass' and not self.reasons and not note:
             raise ValueError('불통과·보류는 사유를 고르거나 메모를 남겨주세요.')
         return self
+
+
+class Verdict(VerdictFields):
+    reviewer: str = Field(min_length=1,max_length=100)
+
+    @field_validator('reviewer')
+    @classmethod
+    def not_blank(cls,v):
+        if not v.strip(): raise ValueError('빈 값은 저장할 수 없습니다.')
+        return clean_text(v)
 
 
 class Judgment(Verdict):
@@ -124,6 +129,24 @@ class ReviewerChoice(BaseModel):
     reviewer_id: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,63}$')
 
 
+class PersonalReview(VerdictFields):
+    model_config = ConfigDict(extra='forbid')
+
+    round_id: str = Field(pattern=ROUND_ID_PATTERN)
+    memo: str = Field(default='', max_length=5000)
+    evidence_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    supersedes_review_id: UUID | None = None
+
+    @field_validator('memo')
+    @classmethod
+    def memo_text(cls, value):
+        return clean_text(value)
+
+    @model_validator(mode='after')
+    def reason_or_memo(self):
+        return self.require_reason(self.memo)
+
+
 def selection(request: Request):
     return Selection(request.headers.get('X-Reviewer-Browser', ''), request.headers.get('X-Reviewer-Session', ''))
 
@@ -148,7 +171,7 @@ def create_app(settings: Settings | None = None):
             if urlsplit(origin).netloc != request.headers.get('host'):
                 return JSONResponse({'detail':'같은 화면에서 요청해주세요.'},status_code=403)
         result=await call_next(request)
-        if request.url.path.startswith('/api/reviewer-session'):
+        if request.url.path.startswith('/api/reviewer-session') or request.url.path.endswith('/personal-review'):
             result.headers['Cache-Control']='no-store'
         result.headers['X-Content-Type-Options']='nosniff'
         result.headers['Referrer-Policy']='same-origin'
@@ -191,14 +214,12 @@ def create_app(settings: Settings | None = None):
 
     def artifact(artifact_id):
         with settings.connect() as conn:
-            ar=conn.execute('SELECT * FROM run_artifacts WHERE artifact_id=%s',(artifact_id,)).fetchone()
+            ar=find_artifacts(conn,[artifact_id]).get(str(artifact_id))
         if not ar: raise HTTPException(404,'근거 파일이 없습니다.')
-        path=Path(ar['storage_uri']).resolve()
-        if not path.is_relative_to((settings.state/'objects').resolve()) or not path.is_file():
-            raise HTTPException(409,'보관 파일을 찾을 수 없습니다.')
-        if hashlib.sha256(path.read_bytes()).hexdigest()!=ar['sha256']:
-            raise HTTPException(409,'보관 파일이 변경됐습니다. 원본과 대조해야 합니다.')
-        return ar,path
+        try:
+            return ar, verified_artifact_path(settings.state/'objects', ar)
+        except ArtifactIntegrityError as error:
+            raise HTTPException(409,str(error)) from error
 
     @app.get('/api/runs')
     def runs(asset:str='',test:str='',version:str='',origin:str='',offset:int=Query(default=0,ge=0)):
@@ -261,6 +282,22 @@ def create_app(settings: Settings | None = None):
         try: return add_asset_judgment(settings,variant_id,data.model_dump(),selection(request))
         except KeyError as e: raise HTTPException(404,str(e)) from e
         except ValueError as e: raise HTTPException(409,str(e)) from e
+
+    @app.get('/api/variants/{variant_id}/personal-review')
+    def personal_review(variant_id: UUID, request: Request, round_id: str | None = Query(default=None, pattern=ROUND_ID_PATTERN)):
+        try:
+            return read_personal_review(settings, variant_id, selection(request), round_id)
+        except ReviewUnavailable as error:
+            raise HTTPException(404, '조회할 수 있는 개인 평가 배정이 없습니다.') from error
+
+    @app.post('/api/variants/{variant_id}/personal-review', status_code=201)
+    def submit_personal_review(variant_id: UUID, data: PersonalReview, request: Request):
+        try:
+            return save_personal_review(settings, variant_id, selection(request), data)
+        except ReviewUnavailable as error:
+            raise HTTPException(404, '조회할 수 있는 개인 평가 배정이 없습니다.') from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
 
     @app.get('/api/imports')
     def imports():

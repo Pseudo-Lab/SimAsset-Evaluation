@@ -76,6 +76,30 @@ uv run simasset-review reviewers --disable
 
 브라우저는 같은 출처의 탭을 구분하기 위한 임의 값만 공유합니다. 탭의 선택 정보는 이동 시 `sessionStorage`로 전달하며 URL이나 쿠키에 넣지 않습니다. 브라우저 저장소가 제한되면 재선택이 필요하거나 조회만 가능합니다. 선택을 해제해도 저장된 판정과 이력은 남습니다.
 
+## 개인 에셋 평가 시범
+
+개인 에셋 평가는 기본적으로 꺼져 있습니다. [로컬 실행](#실행)을 마친 전용 DB의 `review/` 폴더에서 가상 명단과 예제 배정을 적용합니다.
+
+```bash
+uv run simasset-review init-db
+uv run simasset-review import examples/settle-v4 --namespace sa02-demo --origin fixture
+uv run simasset-review reviewers --enable reviewers.example.json
+uv run simasset-review review-rounds --apply review-round.example.json
+uv run simasset-review serve
+```
+
+에셋별 목록에서 `guide-cube` 파일을 열고 본인을 선택합니다. 배정받은 평가자는 **내 에셋 평가**에서 첫 의견을 제출하거나 정정할 수 있습니다. 제출란에서 회차·기준·파일 해시를 확인하고 고정된 실행의 근거를 선택합니다. 선택한 근거 파일의 보관 위치와 해시가 일치해야 저장할 수 있습니다. 두 사람이 제출해도 기존 에셋 대표 판정은 그대로입니다. 정정하면 첫 의견과 이전 정정이 이력으로 남습니다. 충돌 안내가 나오면 최신 내 평가를 읽고 다시 작성합니다.
+
+[배정 파일 예시](review-round.example.json)의 `schema_version`은 1입니다. 고유한 `round_id`, 가져올 때 사용한 `source_namespace`, `rubric_version`과 대상 목록을 지정합니다. 대상별로 **에셋 파일 UUID(`variant_id`)**, **전체 파일 해시(`asset_hash`)**, 평가에 포함할 **실행 UUID 목록(`run_ids`)**, 활성 명단의 **평가자 ID 목록(`reviewers`)**을 넣습니다. 파일 ID와 전체 해시는 에셋 상세 응답에서, 실행 UUID는 실행 상세 주소에서 확인할 수 있습니다. 적용 시 실행별 시드·규약·결과 묶음 해시와 근거 파일의 ID·해시를 고정합니다. 같은 파일에 새 실행이 등록되어도 기존 회차에는 들어가지 않습니다.
+
+같은 DB를 사용하는 터미널에서 회차를 닫으면 개인 제출이 중단되고 그 파일의 기존 에셋 판정 입력이 다시 열립니다. 기존 회차 ID와 제출 이력은 보존됩니다. 범위나 기준을 바꾸려면 새 회차 ID를 사용하세요. 평가자 선택 명단만 끄면 활성 회차의 대표 판정 보호는 계속 적용됩니다.
+
+```bash
+uv run simasset-review review-rounds --close demo-round-1
+```
+
+개인 평가 API는 선택된 평가자 본인의 배정과 이력만 반환합니다. 목록·Grafana·기존 실행 및 에셋 조회는 이전 판정 데이터를 계속 표시합니다. 공개 전 화면 전반의 가림과 팀 결론 확정은 별도 기능입니다. 이름 선택의 한계와 공용 로그인 동작은 [평가자 선택 시범](#평가자-선택-시범)을 참고하세요.
+
 ## 팀 결과 가져오기
 
 `--namespace`는 결과 제공자나 배치를 구분하고, `--origin`은 팀 공유 원본, 직접 재현, 기능 시험 데이터를 구분합니다. 별도 상태 폴더로 검토 서버를 열었다면, 다른 터미널에서 가져올 때도 같은 `SIMASSET_STATE_DIR`을 지정합니다.
