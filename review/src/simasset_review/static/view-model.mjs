@@ -17,16 +17,34 @@ export function format(value,precision=5) {
   if(value!==0 && Math.abs(value)<.0001) return value.toExponential(2);
   return value.toLocaleString('ko-KR',{maximumSignificantDigits:precision});
 }
-export function filterRuns(runs,{asset='',test='',version='',origin='',search='',queue='all'}={}) {
+export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',search='',queue='all'}={}) {
   const query=searchText(search.trim());
   const aliases={probe:'cavity test',incline:'incline test',settle:'settle test',drop:'drop test',spin:'spin test',pick:'pick and place · 파지',
     decomposed:'convex decomposition',single_hull:'single convex hull',ramp45deg:'45° incline',
     base:'base pose',yaw90:'rotated 90°',tilt30:'tilted 30°',geom_axis_min:'minimum inertia axis',
     geom_axis_mid:'intermediate inertia axis',geom_axis_max:'maximum inertia axis'};
   return runs.filter(r=>(!asset || r.asset===asset) && (!test || r.test_type===test)
-    && (!version || versionKey(r)===version) && (!origin || r.origin===origin)
+    && (!version || versionKey(r)===version) && (!origin || r.origin===origin) && (seed==='' || String(r.seed)===String(seed))
     && (queue!=='unreviewed' || r.judgments===0) && (queue!=='error' || r.execution_status==='error')
-    && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id].join(' ')).includes(query)));
+    && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed}`].join(' ')).includes(query)));
+}
+// #33: when a batch has both Palatial density (`X_sim`) and json-mass (`X_sim_json`) files, only json is reviewed.
+export const supersededAsset = (name,names) => name.endsWith('_sim') && names.has(name+'_json');
+// One row per asset file (variant). The representative run is seed 0 with a video when there is one.
+export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',search=''}={}) {
+  const rows=new Map();
+  for(const r of runs) {
+    if(namespace && r.source_namespace!==namespace) continue;
+    let row=rows.get(r.variant_id);
+    if(!row) rows.set(r.variant_id,row={variant_id:r.variant_id,asset:r.asset,asset_version:r.asset_version,runs:0,unsettled:0,skipped:0,errors:0,run:r});
+    row.runs+=1;row.unsettled+=r.source_status==='unsettled';row.skipped+=r.execution_status==='skipped';row.errors+=r.execution_status==='error';
+    const rank=x=>(x.seed===0?0:2)+(x.videos?0:1);
+    if(rank(r)<rank(row.run)) row.run=r;
+  }
+  const names=new Set([...rows.values()].map(r=>r.asset)),query=searchText(search.trim());
+  return [...rows.values()].map(r=>({...r,superseded:supersededAsset(r.asset,names),judgment:judgments.get(r.variant_id)?.outcome?judgments.get(r.variant_id):null}))
+    .filter(r=>(queue==='all' || !r.superseded) && (queue!=='unreviewed' || !r.judgment) && (!query || searchText(r.asset).includes(query)))
+    .sort((a,b)=>a.asset.localeCompare(b.asset) || String(a.asset_version).localeCompare(String(b.asset_version)));
 }
 export function seriesSegments(points,key) {
   const segments=[]; let current=[];

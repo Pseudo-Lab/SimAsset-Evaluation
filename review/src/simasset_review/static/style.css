@@ -451,6 +451,20 @@ main {
   color:var(--text);
   border-color:var(--border);
 }
+.filters.single {
+  grid-template-columns:1fr;
+  margin-bottom:9px;
+}
+.filters.run-filters {
+  grid-template-columns:minmax(0,1fr) 72px;
+}
+.filters.run-filters label:first-child {
+  grid-column:1 / -1;
+}
+.asset-row .run-bottom small {
+  margin-top:0;
+  font-family:ui-monospace,SFMono-Regular,monospace;
+}
 #run-list {
   max-height:760px;
   overflow:auto;

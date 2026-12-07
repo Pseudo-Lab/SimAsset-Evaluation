@@ -236,3 +236,19 @@ def test_asset_judgment_latest_history_and_run_links(database,bundle,namespace):
     with database.connect() as conn:
         row=conn.execute('SELECT * FROM v_asset_judgments WHERE variant_id=%s',(variant,)).fetchone()
     assert row['outcome']=='fail' and row['fail_runs']==1
+
+
+def test_asset_list_has_latest_asset_judgment_and_run_links(database,bundle,namespace):
+    asset='asset-list-'+namespace
+    edit_csv(bundle/'summary.csv',lambda rows:[r.update(asset_id=asset) for r in rows])
+    rid=import_bundle(database,bundle,namespace,'fixture')['run_id']
+    with TestClient(create_app(database)) as client:
+        run=next(r for r in client.get('/api/runs',params={'asset':asset}).json() if r['run_id']==rid)
+        # The list carries the asset file and batch so the browser can group runs by asset.
+        assert run['source_namespace']==namespace and run['variant_id']
+        row=next(r for r in client.get('/api/assets').json() if r['variant_id']==run['variant_id'])
+        assert (row['asset'],row['runs'],row['outcome'])==(asset,1,None)
+        saved=client.post(f"/api/variants/{run['variant_id']}/judgments",json={'reviewer':'A','outcome':'pass'})
+        assert saved.status_code==201
+        row=next(r for r in client.get('/api/assets').json() if r['variant_id']==run['variant_id'])
+    assert (row['outcome'],row['reviewer'],row['judgment_id'])==('pass','A',saved.json()['judgment_id'])

@@ -1,4 +1,4 @@
-import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,seriesSegments,keyMetrics} from './view-model.mjs';
+import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
 import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime} from './comparison.mjs';
@@ -12,7 +12,8 @@ const date=dateText;
 const option=(label,value)=>{const o=new Option('',value);setText(o,label);return o;};
 const judgmentDrafts=new Map(), assetDrafts=new Map(), dirtyRuns=new Set();
 let allRuns=[],active=/^#[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice(1):null;
-let loading=0,refreshTicket=0,queue='all',detailSection='metrics',noticeTimer;
+let loading=0,refreshTicket=0,queue='all',assetQueue='target',detailSection='metrics',noticeTimer,assetJudgments=new Map(),activeVariant=null;
+let view=(()=>{try{return localStorage.getItem('simasset-list-view')==='runs'?'runs':'assets';}catch{return 'assets';}})();
 let activeDialog=null;
 const chartRenderers=new Map();
 const chartObserver=new ResizeObserver(entries=>entries.forEach(({target})=>chartRenderers.get(target)?.()));
@@ -70,25 +71,60 @@ async function refresh(){
   try{
     const runs=[];
     for(let offset=0;;offset+=1000){const page=await request('/api/runs?offset='+offset);runs.push(...page);if(page.length<1000)break;}
+    const judged=await request('/api/assets');
     if(ticket!==refreshTicket)return;
-    allRuns=runs;
+    const first=!allRuns.length;allRuns=runs;assetJudgments=new Map(judged.map(j=>[j.variant_id,j]));
     optionFilter('#asset',runs.map(r=>r.asset),'전체 에셋');optionFilter('#test',runs.map(r=>r.test_type),'전체 검사',v=>m(testLabel(v)));
     optionFilter('#version',runs.map(versionKey),'전체 버전',v=>v==='__missing__'?m('해시 미기록'):versionText(v));
+    optionFilter('#seed',runs.map(r=>String(r.seed)),'전체');optionFilter('#namespace',runs.map(r=>r.source_namespace),'모든 실행 묶음');
+    // Start on the most recently imported batch; the reviewer can widen it.
+    if(first&&runs.length)$('#namespace').value=runs.reduce((a,b)=>a.imported_at>b.imported_at?a:b).source_namespace;
     $('#stats').replaceChildren();
-    for(const [value,label]of [[runs.length,'저장된 실행'],[new Set(runs.map(r=>r.asset)).size,'에셋 이름'],[runs.filter(r=>r.judgments>0).length,'판정된 실행']]){
+    for(const [value,label]of [[runs.length,'저장된 실행'],[new Set(runs.map(r=>r.asset)).size,'에셋 이름'],[runs.filter(r=>r.judgments>0).length,'판정된 실행'],[judged.filter(j=>j.outcome).length,'판정된 에셋']]){
       const stat=node('div',undefined,'stat');stat.append(node('b',String(value)),ui('span',label));$('#stats').append(stat);
     }
     renderList();
     if(active)await showRun(active);
-    else if(runs.length)await showRun((runs.find(r=>r.videos>0)||runs[0]).run_id);
+    else if(runs.length){const asset=view==='assets'&&assetRows(runs,assetJudgments,{namespace:$('#namespace').value,queue:assetQueue})[0];await showRun(asset?asset.run.run_id:(runs.find(r=>r.videos>0)||runs[0]).run_id);}
     else showEmpty('아직 가져온 실행이 없습니다.','결과 폴더를 가져오면 영상과 측정값이 여기에 표시됩니다.');
     await renderImports();
   }catch(error){notice(error.message,true);if(!allRuns.length)showEmpty('결과를 불러오지 못했습니다.','서버 연결을 확인한 뒤 다시 시도해주세요.',true);}
   finally{if(ticket===refreshTicket){$('#refresh').disabled=false;$('#refresh').setAttribute('aria-busy','false');}}
 }
 function showEmpty(title,text,retry=false){const e=node('div',undefined,'empty');e.append(node('div','◇','empty-symbol'),ui('h2',title),ui('p',text));if(retry)e.append(button('다시 불러오기',refresh));$('#detail').replaceChildren(e);}
+function setView(value){
+  view=value;try{localStorage.setItem('simasset-list-view',value);}catch{/* Optional preference. */}
+  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===value)));
+  $('#asset-controls').hidden=value!=='assets';$('#run-controls').hidden=value!=='runs';setText($('#list-title'),m(value==='assets'?'에셋 목록':'실행 목록'));renderList();
+}
+// Opening an asset shows its seed 0 runs; the asset judgment card is on every run of that file.
+function openAsset(row){
+  ['#test','#origin','#search'].forEach(id=>$(id).value='');$('#asset').value=row.asset;$('#version').value=versionKey(row);
+  $('#seed').value=[...$('#seed').options].some(o=>o.value==='0')?'0':'';queue='all';
+  document.querySelectorAll('[data-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.queue==='all')));
+  detailSection='metrics';setView('runs');showRun(row.run.run_id);
+}
+function renderAssets(){
+  const rows=assetRows(allRuns,assetJudgments,{namespace:$('#namespace').value,queue:assetQueue,search:$('#search').value});
+  const total=assetRows(allRuns,assetJudgments,{namespace:$('#namespace').value,queue:'all'}).length;
+  $('#run-count').textContent=`${rows.length} / ${total}`;$('#run-list').replaceChildren();
+  for(const r of rows){
+    const current=r.variant_id===activeVariant,b=button('',()=>openAsset(r),'run asset-row'+(current?' active':''));b.setAttribute('aria-current',String(current));
+    attribute(b,'title',m('{asset}\n에셋 해시 {version}',{asset:r.asset,version:r.asset_version||m('해시 미기록')}));
+    const top=node('div',undefined,'run-top');top.append(node('strong',r.asset),r.judgment?badge(outcomes[r.judgment.outcome],r.judgment.outcome):badge('미판정'));
+    const bottom=node('div',undefined,'run-bottom');bottom.append(node('small',m(versionText(r.asset_version))),ui('span',r.superseded?'json 변형본이 있어 판정에서 뺌':r.judgment?m('{reviewer} · {date}',{reviewer:r.judgment.reviewer,date:date(r.judgment.reviewed_at)}):'','review-mark'));
+    b.append(top,ui('small',m('실행 {runs} · 미정지 {unsettled} · 대상 아님 {skipped} · 오류 {errors}',r)),bottom);$('#run-list').append(b);
+  }
+  if(!rows.length)$('#run-list').append(ui('p','조건에 맞는 에셋이 없습니다. 필터를 초기화해보세요.','list-empty'));
+  scrollToCurrent();
+}
+function scrollToCurrent(){
+  const selected=$('#run-list [aria-current="true"]');
+  if(selected){const list=$('#run-list'),item=selected.getBoundingClientRect(),bounds=list.getBoundingClientRect();if(item.bottom>bounds.bottom)list.scrollTop+=item.bottom-bounds.bottom;else if(item.top<bounds.top)list.scrollTop-=bounds.top-item.top;}
+}
 function renderList(){
-  const rows=filterRuns(allRuns,{asset:$('#asset').value,test:$('#test').value,version:$('#version').value,origin:$('#origin').value,search:$('#search').value,queue});
+  if(view==='assets')return renderAssets();
+  const rows=filterRuns(allRuns,{asset:$('#asset').value,test:$('#test').value,version:$('#version').value,origin:$('#origin').value,seed:$('#seed').value,search:$('#search').value,queue});
   $('#run-count').textContent=`${rows.length} / ${allRuns.length}`;
   const extras=Number(Boolean($('#version').value))+Number(Boolean($('#origin').value));$('#filter-count').textContent=extras?`· ${extras}`:'';
   $('#run-list').replaceChildren();
@@ -102,11 +138,11 @@ function renderList(){
     $('#run-list').append(b);
   }
   if(!rows.length)$('#run-list').append(ui('p','조건에 맞는 실행이 없습니다. 필터를 초기화해보세요.','list-empty'));
-  const selected=$('#run-list [aria-current="true"]');
-  if(selected){const list=$('#run-list'),item=selected.getBoundingClientRect(),bounds=list.getBoundingClientRect();if(item.bottom>bounds.bottom)list.scrollTop+=item.bottom-bounds.bottom;else if(item.top<bounds.top)list.scrollTop-=bounds.top-item.top;}
+  scrollToCurrent();
 }
 function setQueue(value){queue=value;document.querySelectorAll('[data-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.queue===value)));renderList();}
-function clearFilters(){['#asset','#test','#version','#origin','#search'].forEach(id=>$(id).value='');setQueue('all');}
+function setAssetQueue(value){assetQueue=value;document.querySelectorAll('[data-asset-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.assetQueue===value)));renderList();}
+function clearFilters(){['#asset','#test','#version','#origin','#seed','#search'].forEach(id=>$(id).value='');queue='all';document.querySelectorAll('[data-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.queue==='all')));setAssetQueue('target');}
 function metricStrip(d){
   const strip=node('dl',undefined,'key-metrics');
   keyMetrics(d).forEach(metric=>{
@@ -284,7 +320,7 @@ async function showRun(id){
   try{
     const {d,series,auxiliary}=await runBundle(id);
     if(ticket!==loading)return;
-    active=id;history.replaceState(null,'','#'+id);renderList();const root=$('#detail');root.replaceChildren();
+    active=id;activeVariant=d.variant_id;history.replaceState(null,'','#'+id);renderList();const root=$('#detail');root.replaceChildren();
     const head=node('div',undefined,'detail-head'),identity=node('div',undefined,'identity'),title=node('div',undefined,'identity-title'),meta=node('div',undefined,'identity-meta');
     title.append(node('h2',d.asset),ui('span',testLabel(d.test_type),'type-tag'),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
     [m(conditionLabel(d.config.condition)),`MuJoCo ${d.engine_version}`,`seed ${d.seed}`].forEach(t=>meta.append(node('span',t)));
@@ -431,8 +467,11 @@ async function renderImports(){
   const labels={imported:'가져옴',duplicate:'중복',conflict:'충돌',invalid:'형식 오류'};
   rows.forEach(r=>{const article=node('article'),body=node('div');body.append(node('strong',r.source_namespace),ui('p',r.diagnostics.message||r.diagnostics.code||'파일 검증 완료'));article.append(badge(labels[r.status]||r.status,['conflict','invalid'].includes(r.status)?'error':''),body,node('small',date(r.created_at)));$('#imports').append(article);});
 }
-['#asset','#test','#version','#origin'].forEach(id=>$(id).onchange=renderList);
+['#asset','#test','#version','#origin','#seed','#namespace'].forEach(id=>$(id).onchange=renderList);
 $('#search').oninput=renderList;$('#clear-filters').onclick=clearFilters;$('#refresh').onclick=refresh;
-$('.queue-filter').addEventListener('click',e=>{const b=e.target.closest('[data-queue]');if(b)setQueue(b.dataset.queue);});
+$('#run-queue').addEventListener('click',e=>{const b=e.target.closest('[data-queue]');if(b)setQueue(b.dataset.queue);});
+$('#asset-queue').addEventListener('click',e=>{const b=e.target.closest('[data-asset-queue]');if(b)setAssetQueue(b.dataset.assetQueue);});
+$('#view-switch').addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b)setView(b.dataset.view);});
+setView(view);
 window.addEventListener('beforeunload',e=>{if(dirtyRuns.size){e.preventDefault();e.returnValue='';}});
 refresh();

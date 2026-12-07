@@ -94,7 +94,15 @@ export const english = {
   '영상이 없는 수치 결과입니다. 화면 관찰이 필요한 판정에는 추가 근거가 필요합니다.':'This result contains measurements without video. Assessments requiring visual inspection need additional evidence.',
   '공을 놓은 이후의 관측값이 없습니다. 홈 통과 여부를 확인할 수 없습니다.':'No observations were recorded after the ball was released. Cavity passage cannot be confirmed.',
   '이미 저장한 동일 결과입니다.':'This identical result has already been stored.',
-  '동일 원본 ID의 내용 또는 출처 분류가 다릅니다. 기존 실행은 보존했습니다.':'This source ID has different content or source classification. The existing run has been preserved.'
+  '동일 원본 ID의 내용 또는 출처 분류가 다릅니다. 기존 실행은 보존했습니다.':'This source ID has different content or source classification. The existing run has been preserved.',
+  '에셋 목록':'Assets', '목록 보기':'List view', '에셋별':'By asset', '실행별':'By run',
+  '실행 묶음':'Result batch', '모든 실행 묶음':'All batches', '에셋 목록 범위':'Asset scope', '판정 대상':'To review',
+  'json 질량 변형본(_sim_json)이 있는 밀도 1000 변형본(_sim)은 뺍니다 (#33)':'Leaves out density-1000 variants (_sim) that have a json-mass variant (_sim_json) (#33)',
+  '판정된 에셋':'Reviewed assets', '미판정':'Not reviewed', 'json 변형본이 있어 판정에서 뺌':'Not reviewed: json variant exists',
+  '{reviewer} · {date}':'{reviewer} · {date}',
+  '실행 {runs} · 미정지 {unsettled} · 대상 아님 {skipped} · 오류 {errors}':'{runs} runs · {unsettled} unsettled · {skipped} not applicable · {errors} errors',
+  '조건에 맞는 에셋이 없습니다. 필터를 초기화해보세요.':'No matching assets. Try resetting the filters.',
+  '{asset}\n에셋 해시 {version}':'{asset}\nAsset hash {version}',
 };
 
 let language = 'ko';
