@@ -13,7 +13,8 @@
 순서
   1. 구멍 찾기: 에셋을 똑바로 세운 자세에서 visual geom(group 1)에 위에서 아래로 광선을 쏩니다
      (규약 v4 5장, 미결 21). 처음 닿는 높이가 윗면보다 높이의 30% 이상 낮은 점들 중 가장 큰
-     연결 영역을 구멍으로 봅니다. 키트 detect_cavity() 와 같은 규칙입니다.
+     연결 영역을 구멍으로 봅니다. 키트 detect_cavity() 와 같은 규칙에, 그 영역 가장자리의 대부분이
+     벽(광선이 맞는 칸)으로 둘러싸여 있어야 한다는 조건을 더했습니다 (눕힌 망치 손잡이 같은 곳 제외).
      visual geom 이 없으면 충돌 geom 으로 찾고 meta.json 의 cavity.source 에 적습니다.
      구멍이 없으면 실행하지 않고 status=not_applicable (규약 v4 7장).
   2. 에셋을 최저점이 바닥 1 mm 위가 되게 놓고(seed 별 기울기 ±2°, 위치 ±1 mm) 먼저 안착시킵니다.
@@ -145,7 +146,26 @@ def detect_cavity(model, info, pcfg) -> dict | None:
             best, best_n = cur, n
     if best_n < pcfg["min_cells"]:
         return None
-    region = (labels == best).ravel()
+    # 둘러싸임 확인: 영역 가장자리 바로 바깥 칸이 광선에 안 맞거나(물체 밖) 격자 끝이면 옆이 트인 곳입니다.
+    # 눕힌 망치 손잡이처럼 윗면보다 낮기만 한 곳을 구멍으로 잡지 않도록, 트인 비율이 기준을 넘으면 구멍이 아닙니다.
+    reg2 = labels == best
+    hit2 = ~np.isnan(first_z).reshape(gx.shape)
+    n_edge, n_open = 0, 0
+    for (r, c) in zip(*np.nonzero(reg2)):
+        for da, db in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            na, nb = r + da, c + db
+            if 0 <= na < grid.shape[0] and 0 <= nb < grid.shape[1]:
+                if reg2[na, nb]:
+                    continue
+                n_edge += 1
+                n_open += int(not hit2[na, nb])
+            else:
+                n_edge += 1
+                n_open += 1
+    open_ratio = n_open / max(1, n_edge)
+    if open_ratio > pcfg["max_open_ratio"]:
+        return None
+    region = reg2.ravel()
     xy = np.stack([gx.ravel(), gy.ravel()], 1)
     inside, outside = xy[region], xy[~region]
     # 입구 중심 = 영역 안에서 가장자리로부터 가장 먼 점 (내접원 중심)
@@ -166,7 +186,9 @@ def detect_cavity(model, info, pcfg) -> dict | None:
         "rim_z_m": rim_z - org[2],
         "depth_m": rim_z - floor_z,
         "source": src,
-        "method": f"raycast_top_down grid={step * 1000:.2f}mm min_depth_ratio={pcfg['min_depth_ratio']}",
+        "open_edge_ratio": open_ratio,
+        "method": (f"raycast_top_down grid={step * 1000:.2f}mm min_depth_ratio={pcfg['min_depth_ratio']} "
+                   f"max_open_ratio={pcfg['max_open_ratio']}"),
     }
 
 

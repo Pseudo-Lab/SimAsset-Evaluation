@@ -178,6 +178,7 @@ tests:
       max_grid_n: 250             # 큰 에셋은 한 변이 이 칸 수를 넘지 않게 격자를 키움
       min_depth_ratio: 0.3        # 윗면보다 높이의 30% 이상 낮아야 구멍 안쪽으로 봄
       min_cells: 10
+      max_open_ratio: 0.1         # 구멍 영역 가장자리 중 옆이 트인 칸(광선이 안 맞음, 격자 끝) 비율 상한
     ball:                         # 검사 도구 geom (규약 v4 3-1장)
       radius_ratio: 0.3           # 공 반지름 = 입구 내접 반지름 x 0.3
       radius_min_m: 0.003
