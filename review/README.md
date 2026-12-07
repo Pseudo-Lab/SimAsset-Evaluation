@@ -202,6 +202,8 @@ python3 scripts/build_grafana_languages.py --check
 
 테스트는 `simasset_review_test_...` 임시 DB를 만들고 끝난 뒤 해당 DB만 정리합니다. 실제 시제품 데이터는 지우지 않습니다.
 
+검토 앱을 다시 시작하면 정적 파일의 내용으로 URL 버전을 정합니다. 배포 후 일반 새로고침으로 HTML과 그 버전의 JS·CSS를 불러옵니다. 새 모듈을 추가할 때는 같은 버전 경로에서 불러오도록 상대 경로로 가져옵니다. `uv run pytest -q tests/test_static_cache.py`로 DB 없이 기존 캐시와 모듈 변경을 검사할 수 있습니다.
+
 - [필드 대응·선택 이유·남은 질문](docs/필드대응과선택.md)
 - [로컬 검증 결과](docs/검증결과.md)
 - [화면 개편과 검증](docs/화면개편_검증.md)

@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -25,6 +25,7 @@ from .reviewers import InvalidSession, Selection, enabled
 UPLOAD_FILES = 100
 UPLOAD_BYTES = 256 * 1024 * 1024
 UPLOAD_TAR_BYTES = UPLOAD_BYTES + 1024 * 1024
+STATIC_DIR = Path(__file__).with_name('static')
 
 
 def unpack_run(tar_path: Path, target: Path):
@@ -293,9 +294,21 @@ def create_app(settings: Settings | None = None):
         with settings.connect() as conn: conn.execute('SELECT 1')
         return {'status':'ok','scope':'local-prototype'}
 
-    static=Path(__file__).with_name('static')
-    app.mount('/static',StaticFiles(directory=static),name='static')
+    # Give the whole UI a new path when any file changes. Relative module
+    # imports and CSS URLs then inherit the same version as the entry point.
+    fingerprint = hashlib.sha256()
+    for path in sorted(p for p in STATIC_DIR.rglob('*') if p.is_file()):
+        fingerprint.update(path.relative_to(STATIC_DIR).as_posix().encode() + b'\0')
+        fingerprint.update(hashlib.sha256(path.read_bytes()).digest())
+    static_path = f'/static/v-{fingerprint.hexdigest()[:16]}'
+    html = (STATIC_DIR/'index.html').read_text(encoding='utf-8')
+    html = html.replace('"/static/', f'"{static_path}/')
 
     @app.get('/')
-    def index(): return FileResponse(static/'index.html')
+    @app.api_route('/static/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
+    def index():
+        return HTMLResponse(html, headers={'Cache-Control': 'no-store'})
+
+    app.mount(static_path, StaticFiles(directory=STATIC_DIR), name='versioned_static')
+    app.mount('/static', StaticFiles(directory=STATIC_DIR), name='static')
     return app
