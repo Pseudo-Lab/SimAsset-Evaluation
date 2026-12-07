@@ -149,8 +149,7 @@ def detect_cavity(model, info, pcfg) -> dict | None:
     xy = np.stack([gx.ravel(), gy.ravel()], 1)
     inside, outside = xy[region], xy[~region]
     # 입구 중심 = 영역 안에서 가장자리로부터 가장 먼 점 (내접원 중심)
-    dist = np.sqrt(((inside[:, None, :] - outside[None, :, :]) ** 2).sum(-1)).min(1) \
-        if len(inside) * len(outside) < 4e7 else _nearest(inside, outside)
+    dist = _nearest(inside, outside)
     k = int(np.argmax(dist))
     center, r_in = inside[k], float(dist[k])
     floor_z = float(first_z[region][k])              # 입구 중심 바로 아래 바닥 높이
@@ -171,8 +170,10 @@ def detect_cavity(model, info, pcfg) -> dict | None:
     }
 
 
-def _nearest(a, b, chunk=2000):
+def _nearest(a, b):
+    """a 의 각 점에서 b 의 가장 가까운 점까지 거리. 메모리를 아끼려고 나눠서 계산합니다 (한 번에 약 80 MB)."""
     out = np.empty(len(a))
+    chunk = max(1, int(5e6 // max(1, len(b))))
     for i in range(0, len(a), chunk):
         d = ((a[i:i + chunk, None, :] - b[None, :, :]) ** 2).sum(-1)
         out[i:i + chunk] = np.sqrt(d.min(1))
