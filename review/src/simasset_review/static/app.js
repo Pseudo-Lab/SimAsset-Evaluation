@@ -1,7 +1,7 @@
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,seedSiblings,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
-import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip} from './comparison.mjs';
+import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip,CLIP_FPS,frameAt,frameCount,frameTime} from './comparison.mjs';
 import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 import {MyReviewQueue,filterMyReviews,nextPendingReview,roundProgress,takeMyReviewPreference} from './my-review-queue.mjs';
 initializeLanguage();
@@ -731,7 +731,7 @@ function metricStrip(d){
   });
   return strip;
 }
-function mediaPanel(d,scene){
+function mediaPanel(d,scene,{frameSteps=true}={}){
   const panel=node('section',undefined,'panel'),head=node('div',undefined,'panel-heading');
   const duration=ui('small','저장된 실행');
   head.append(ui('h3','시뮬레이션 영상'),duration);panel.append(head);
@@ -753,6 +753,10 @@ function mediaPanel(d,scene){
   }
   for(const event of ['play','pause','ended','emptied'])video.addEventListener(event,syncPlayButton);
   const controls=node('div',undefined,'media-tools');controls.append(duration,slow,play);head.append(controls);
+  const steps=frameStepper(delta=>{video.pause();const at=frameTime(frameAt(video.currentTime,video.duration)+delta,video.duration);if(at!==null)video.currentTime=at;},
+    ()=>({time:video.currentTime,duration:video.duration}));
+  for(const event of ['loadedmetadata','timeupdate','seeked','emptied'])video.addEventListener(event,steps.update);
+  if(frameSteps)panel.addEventListener('keydown',steps.onKey);else steps.hidden=true;
   caption.append(filename,link);
   const mediaError=ui('p','영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.','warning');mediaError.hidden=true;
   video.addEventListener('error',()=>{mediaError.hidden=false;});
@@ -769,7 +773,27 @@ function mediaPanel(d,scene){
   }
   const chosen=videos.find(v=>v.artifact_id===scene?.artifact_id)??videos[0];
   videos.forEach(v=>{const b=button(labels[v.filename]||v.filename,()=>select(v,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(v===chosen)select(v,b,scene?.seconds);});
-  panel.append(tabs,video,caption,mediaError);return panel;
+  panel.append(tabs,video,steps,caption,mediaError);return panel;
+}
+// Previous/next frame buttons with the current frame number; ',' and '.' keys do the same.
+function frameStepper(step,position){
+  const bar=node('div',undefined,'frame-step'),readout=node('output','','frame-readout');
+  const prev=button('◀',()=>step(-1),'step-button'),next=button('▶',()=>step(1),'step-button');
+  attribute(prev,'aria-label',m('이전 프레임'));attribute(next,'aria-label',m('다음 프레임'));
+  attribute(prev,'title',m('이전 프레임 (,)'));attribute(next,'title',m('다음 프레임 (.)'));
+  bar.append(prev,readout,next);
+  bar.update=()=>{
+    const {time,duration}=position(),total=frameCount(duration),frame=frameAt(time,duration);
+    prev.disabled=next.disabled=!total;
+    if(!total){setText(readout,'');return;}
+    prev.disabled=frame<=0;next.disabled=frame>=total-1;
+    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:format(frame/CLIP_FPS,3)}));
+  };
+  bar.onKey=e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey||e.target.closest('input,textarea,select'))return;
+    if(e.key===','||e.key==='.'){e.preventDefault();step(e.key===','?-1:1);}
+  };
+  bar.update();return bar;
 }
 function svgNode(tag,attrs={},text){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);Object.entries(attrs).forEach(([k,v])=>attribute(e,k,v));if(text!==undefined)setText(e,text);return e;}
 function chart(points,key,label,{domain=chartDomain([points],key),onInspect,color='var(--accent)'}={}){
@@ -874,8 +898,15 @@ function videoTransport(videos){
   }
   const events=['loadedmetadata','timeupdate','play','pause','ended','error','emptied'];
   videos.forEach(v=>events.forEach(event=>v.addEventListener(event,update)));
-  controls.append(play,reset,slow,timeLabel,readout);update();
-  controls.dispose=()=>videos.forEach(v=>{events.forEach(event=>v.removeEventListener(event,update));v.pause();});return controls;
+  const longest=()=>Math.max(...videos.map(v=>Number.isFinite(v.duration)?v.duration:0));
+  const steps=frameStepper(delta=>{
+    const at=frameTime(frameAt(Number(slider.value),longest())+delta,longest());if(at===null)return;
+    videos.forEach(v=>{v.pause();const t=clipTime(at,v.duration);if(t!==null)v.currentTime=t;});slider.value=at;
+  },()=>({time:Number(slider.value),duration:longest()}));
+  videos.forEach(v=>['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.addEventListener(event,steps.update)));
+  controls.steps=steps;
+  controls.append(play,reset,slow,steps,timeLabel,readout);update();
+  controls.dispose=()=>videos.forEach(v=>{events.forEach(event=>v.removeEventListener(event,update));['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.removeEventListener(event,steps.update));v.pause();});return controls;
 }
 function openRunComparison(base){
   const choices=comparisonOptions(allRuns,base.d),{dialog,body,cleanups}=openDialog('실행 비교','run-compare-dialog');
@@ -893,8 +924,9 @@ function openRunComparison(base){
       const bundles=[base,other],grid=node('div',undefined,'run-compare-grid'),plots=node('div',undefined,'comparison-plots'),chartToolbar=node('div',undefined,'comparison-chart-toolbar'),metricLabel=ui('label','그래프 항목'),metric=node('select');
       const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.auxiliary)).map(c=>[c.key,c])).values()];
       options.forEach(c=>metric.add(option(m(c.short),c.key)));metricLabel.append(metric);chartToolbar.append(metricLabel);
-      bundles.forEach((b,i)=>{const card=node('section',undefined,'compare-run');attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));const h=node('div',undefined,'compare-run-heading');h.append(node('b',i?'B':'A'),node('strong',b.d.asset),badge(executionLabel[b.d.execution_status]||b.d.source_status,b.d.execution_status));card.append(h,node('small',join(m(conditionLabel(b.d.config.condition)),' · seed ',b.d.seed,' · ',versionText(b.d.asset_version))),mediaPanel(b.d),metricStrip(b.d));grid.append(card);});
-      const transport=videoTransport([...grid.querySelectorAll('video')]);dispose=()=>transport.dispose();
+      bundles.forEach((b,i)=>{const card=node('section',undefined,'compare-run');attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));const h=node('div',undefined,'compare-run-heading');h.append(node('b',i?'B':'A'),node('strong',b.d.asset),badge(executionLabel[b.d.execution_status]||b.d.source_status,b.d.execution_status));card.append(h,node('small',join(m(conditionLabel(b.d.config.condition)),' · seed ',b.d.seed,' · ',versionText(b.d.asset_version))),mediaPanel(b.d,undefined,{frameSteps:false}),metricStrip(b.d));grid.append(card);});
+      const transport=videoTransport([...grid.querySelectorAll('video')]);dialog.addEventListener('keydown',transport.steps.onKey);
+      dispose=()=>{dialog.removeEventListener('keydown',transport.steps.onKey);transport.dispose();};
       content.replaceChildren(transport,grid,chartToolbar,plots);
       function plot(){
         const c=options.find(c=>c.key===metric.value),collections=bundles.map(b=>(chartChoices(b.series,b.auxiliary).find(x=>x.key===c.key)?.points)||[]),domain=chartDomain(collections,c.key),charts=[];

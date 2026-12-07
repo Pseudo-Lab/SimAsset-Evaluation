@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip} from '../src/simasset_review/static/comparison.mjs';
+import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip,frameAt,frameCount,frameTime} from '../src/simasset_review/static/comparison.mjs';
 
 test('compared charts use a shared range including negative values and true zero',()=>{
   const a=[{t:0,v:0},{t:1,v:2},{t:2,v:null}],b=[{t:.5,v:-5},{t:4,v:20}];
@@ -57,4 +57,19 @@ test('opening a recorded scene seeks its loaded video in clip seconds',()=>{
   assert.equal(video.currentTime,1.25);
   seekClip(video,0);
   assert.equal(video.currentTime,0);
+});
+
+test('frame stepping lands in the middle of each 30 fps frame and stays inside the clip',()=>{
+  const duration=34/30;
+  assert.equal(frameCount(duration),34);
+  assert.equal(frameCount(NaN),0);
+  assert.equal(frameAt(0,duration),0);
+  assert.equal(frameAt(duration,duration),33);
+  // Seeking to a frame and reading it back gives the same frame.
+  for(const f of [0,1,12,33])assert.equal(frameAt(frameTime(f,duration),duration),f);
+  assert.equal(frameTime(-1,duration),frameTime(0,duration));
+  assert.equal(frameTime(99,duration),frameTime(33,duration));
+  assert.ok(frameTime(33,duration)<=duration);
+  assert.equal(frameTime(0,NaN),null);
+  assert.equal(frameAt(1,0),null);
 });
