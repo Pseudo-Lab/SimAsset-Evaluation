@@ -166,3 +166,29 @@ tests:
       slip_m: 0.005               # F4/F5 손 안에서 5 mm 넘게 미끄러짐
       inhand_rot_deg: 15.0        # F5 옮기는 동안 15° 넘게 돎
       place_tilt_deg: 20.0        # F6 놓은 뒤 처음 자세보다 20° 넘게 기울어짐
+
+  probe:
+    # 홈 검사. 강민경 키트(probe_kit 2026-11-17, 규약 v3)를 v4 공통 코드로 옮김 (2026-12-07). 값은 모두 [제안]
+    conditions: [decomposed, single_hull]   # 파일의 충돌 형상 그대로 / 충돌 꼭짓점 전체의 볼록 껍질 하나
+    place_height_m: 0.001         # [결정] 2026-11-17 최저점이 바닥 1 mm 위 (낙하 검사가 아님)
+    presettle_max_s: 3.0          # 공을 놓기 전에 에셋을 먼저 안착시키는 최대 시간
+    max_time_s: 8.0               # 공을 놓은 뒤 상한
+    cavity:                       # 구멍 찾기 (visual geom 에 위에서 광선, 규약 미결 21)
+      grid_mm: 1.0
+      max_grid_n: 250             # 큰 에셋은 한 변이 이 칸 수를 넘지 않게 격자를 키움
+      min_depth_ratio: 0.3        # 윗면보다 높이의 30% 이상 낮아야 구멍 안쪽으로 봄
+      min_cells: 10
+    ball:                         # 검사 도구 geom (규약 v4 3-1장)
+      radius_ratio: 0.3           # 공 반지름 = 입구 내접 반지름 x 0.3
+      radius_min_m: 0.003
+      radius_max_m: 0.02
+      density: 1000.0             # kg/m3
+      condim: 6                   # [결정] 2026-11-17 구름 마찰 포함
+      priority: 2                 # [결정] 에셋(1)보다 우선 → 공-에셋 접촉은 공 friction 사용
+      friction: [0.5, 0.005, 0.002]   # 미끄럼 0.5 는 키트 값 (미결 30), 구름 0.002 [결정]
+      drop_clearance_m: 0.02      # 공 아래끝이 테두리보다 2 cm 위에서 시작
+    pass:
+      inside_radius_scale: 1.0    # 공 중심이 (테두리 − r) 아래 + 입구 내접원 안이면 통과
+    video:                        # 구멍 안의 공이 보이게 가까이에서 내려다봄 (키트: 대각선 x 1.5)
+      cam_dist_factor: 1.5
+      cam_elevation_deg: 40
