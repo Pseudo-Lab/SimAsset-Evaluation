@@ -163,8 +163,10 @@ export class ReviewerSession {
     if(!this.checkWriter(writer) || this.busy || this.pendingSaves.has(path))return null;
     this.pendingSaves.add(path);
     try{
+      const body=Object.hasOwn(data,'reviewer')
+        ?{...data,reviewer:writer.name??data.reviewer.trim()}:data;
       const saved=await this.request(path,{method:'POST',headers:{...this.headers(writer),'Content-Type':'application/json'},
-        body:JSON.stringify({...data,reviewer:writer.name??data.reviewer.trim()})});
+        body:JSON.stringify(body)});
       // A delayed timer must not let a response from an expired writer reach the form.
       if(!this.checkWriter(writer))return null;
       if(writer===manual){

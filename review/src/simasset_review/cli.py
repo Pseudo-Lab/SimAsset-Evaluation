@@ -2,10 +2,13 @@ import argparse
 import json
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from .db import Settings, initialize, import_bundle
 from .batch import audit, discover
 from .bundle import InvalidBundle
 from .reviewers import configure, read_roster
+from .independent_reviews import apply_round, close_round, read_round
 
 
 def main():
@@ -16,6 +19,10 @@ def main():
     mode=picker.add_mutually_exclusive_group(required=True)
     mode.add_argument('--enable',type=Path,metavar='ROSTER.json',help='활성 평가자 전체 명단을 적용합니다.')
     mode.add_argument('--disable',action='store_true',help='기존 자유 입력 방식으로 돌아갑니다.')
+    rounds=sub.add_parser('review-rounds',help='개인 평가 회차와 고정 배정을 관리합니다.')
+    operation=rounds.add_mutually_exclusive_group(required=True)
+    operation.add_argument('--apply',type=Path,metavar='MANIFEST.json',help='새 회차를 열고 배정을 적용합니다.')
+    operation.add_argument('--close',metavar='ROUND_ID',help='회차 제출을 마감하고 판정 이력을 보존합니다.')
     imp=sub.add_parser('import')
     imp.add_argument('paths',nargs='+',type=Path)
     imp.add_argument('--namespace',required=True)
@@ -47,6 +54,19 @@ def main():
         except (ValueError,OSError) as error:
             parser.error(str(error))
         print('평가자 선택 시범 꺼짐' if roster is None else f'평가자 선택 시범 켜짐 · {len(roster)}명')
+    elif args.command=='review-rounds':
+        try:
+            if args.apply:
+                manifest = read_round(args.apply)
+                apply_round(settings, manifest)
+                print(f'개인 평가 회차 시작 · {manifest.round_id} · 에셋 {len(manifest.targets)}개')
+            else:
+                close_round(settings, args.close)
+                print(f'개인 평가 회차 종료 · {args.close}')
+        except ValidationError as error:
+            parser.error(error.json(include_input=False, include_context=False, include_url=False))
+        except (ValueError,OSError) as error:
+            parser.error(str(error))
     elif args.command=='import':
         paths=discover(args.paths,args.recursive)
         results=[]

@@ -190,3 +190,8 @@
   .chart-board .chart-head h3 { font-size:11px; }
   .chart-toolbar { flex-wrap:wrap; gap:0; }
 }
+.personal-scope,.personal-evidence-run { overflow-wrap:anywhere; }
+.personal-evidence-run { display:grid; gap:4px; margin-block:8px; }
+.personal-evidence-run small { color:var(--muted); }
+.personal-evidence-run label { display:flex; gap:6px; align-items:baseline; }
+.personal-evidence-run input[type=checkbox] { width:auto; margin:0; }

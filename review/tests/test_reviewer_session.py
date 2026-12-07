@@ -144,6 +144,7 @@ def test_legacy_schema_upgrade_and_rollback_keep_asset_view_and_judgments(tmp_pa
             run_path = '/api/runs/' + run_id
             variant = legacy.get(run_path).json()['variant_id']
             asset_path = '/api/variants/' + variant
+            assert legacy.get(asset_path+'/personal-review').json() == {'active': False, 'assignment': None}
             run_post, asset_post = run_path+'/judgments', asset_path+'/judgments'
             legacy_run = legacy.post(run_post, json=PASS)
             assert legacy_run.status_code == 201
