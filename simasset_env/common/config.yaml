@@ -190,6 +190,9 @@ tests:
       drop_clearance_m: 0.02      # 공 아래끝이 테두리보다 2 cm 위에서 시작
     pass:
       inside_radius_scale: 1.0    # 공 중심이 (테두리 − r) 아래 + 입구 내접원 안이면 통과
-    video:                        # 구멍 안의 공이 보이게 가까이에서 내려다봄 (키트: 대각선 x 1.5)
+    video:                        # 구멍 안의 공이 보이게 가까이에서 찍음 (키트: 대각선 x 1.5)
       cam_dist_factor: 1.5
-      cam_elevation_deg: 40
+      cam_elevation_deg_visual: 45      # 2026-12-03 합의: visual 은 위에서 45° (불투명이라 옆에서는 공이 안 보임)
+      cam_elevation_deg_collision: 8    # 2026-12-03 합의: collision 은 옆에서 거의 수평 (8° 내려다봄)
+      collision_rgb: [0.15, 0.6, 0.62]  # collision 영상의 에셋 충돌 geom 색 (키트와 비슷한 청록)
+      collision_alpha: 0.35             # 투명도 (안쪽 공 높이가 보이게)
