@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .artifacts import verify_frozen_artifacts
 from .bundle import uid
 from .reviewers import InvalidSession, enabled
 
@@ -203,10 +204,7 @@ def save_personal_review(settings, variant_id, selection, data):
             raise ReviewUnavailable
 
         runs = target['runs']
-        allowed = {artifact['artifact_id'] for run in runs for artifact in run['artifacts']}
         evidence = sorted({str(item) for item in data.evidence_ids})
-        if not set(evidence) <= allowed:
-            raise ValueError('회차에 고정된 실행의 근거만 선택할 수 있습니다.')
         variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
                                (variant_id,)).fetchone()
         current_runs = frozen_runs(conn, variant_id, target['source_namespace'],
@@ -224,6 +222,7 @@ def save_personal_review(settings, variant_id, selection, data):
                 data.outcome, data.reasons, data.memo, evidence):
             raise ValueError('이전 제출과 같은 내용입니다.')
 
+        verify_frozen_artifacts(conn, settings.state/'objects', runs, evidence)
         # The lock may have taken time. Recheck expiry before writing.
         selection.check(conn, touch=True)
         review_id = uuid4()

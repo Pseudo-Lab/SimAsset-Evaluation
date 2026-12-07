@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle
 from .independent_reviews import ROUND_ID_PATTERN, ReviewUnavailable, read_personal_review, save_personal_review
 from .reviewers import InvalidSession, Selection, enabled
@@ -213,14 +214,12 @@ def create_app(settings: Settings | None = None):
 
     def artifact(artifact_id):
         with settings.connect() as conn:
-            ar=conn.execute('SELECT * FROM run_artifacts WHERE artifact_id=%s',(artifact_id,)).fetchone()
+            ar=find_artifacts(conn,[artifact_id]).get(str(artifact_id))
         if not ar: raise HTTPException(404,'근거 파일이 없습니다.')
-        path=Path(ar['storage_uri']).resolve()
-        if not path.is_relative_to((settings.state/'objects').resolve()) or not path.is_file():
-            raise HTTPException(409,'보관 파일을 찾을 수 없습니다.')
-        if hashlib.sha256(path.read_bytes()).hexdigest()!=ar['sha256']:
-            raise HTTPException(409,'보관 파일이 변경됐습니다. 원본과 대조해야 합니다.')
-        return ar,path
+        try:
+            return ar, verified_artifact_path(settings.state/'objects', ar)
+        except ArtifactIntegrityError as error:
+            raise HTTPException(409,str(error)) from error
 
     @app.get('/api/runs')
     def runs(asset:str='',test:str='',version:str='',origin:str='',offset:int=Query(default=0,ge=0)):

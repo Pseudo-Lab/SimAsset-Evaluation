@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from conftest import edit_csv, edit_meta
+from simasset_review.artifacts import ArtifactIntegrityError, verify_frozen_artifacts
 from simasset_review.db import import_bundle, initialize
 from simasset_review.independent_reviews import RoundManifest, apply_round, close_round
 from simasset_review.reviewers import configure
@@ -187,3 +188,61 @@ def test_stale_tabs_round_close_and_parallel_first_submission(database, client, 
     submit(client,path,second,manifest,expected=409,supersedes_review_id=saved)
     submit(client,path,second,again,expected=409,supersedes_review_id=saved)
     assert submit(client,path,second,again)['revision'] == 1
+
+
+@pytest.mark.parametrize('fault', ['missing', 'changed', 'outside', 'wrong_bundle'])
+def test_personal_review_checks_selected_stored_bytes(database, client, case, tmp_path, fault):
+    _, path, run, manifest = case
+    configure(database, ROSTER)
+    open_round(database, manifest)
+    reviewer = choose(client)
+    artifacts = {row['filename']: row['artifact_id'] for row in run['artifacts']}
+    selected = artifacts['timeseries.csv']
+    other = artifacts['summary.csv']
+    media = '/api/artifacts/' + selected
+    objects = database.state/'objects'
+    stored = objects/run['bundle_sha256']/'timeseries.csv'
+    contents = stored.read_bytes()
+    assert client.get(media).content == contents
+    frozen = client.get(path, headers=reviewer).json()['assignment']['runs']
+    with database.connect() as conn:
+        verify_frozen_artifacts(conn, objects, frozen)
+
+    if fault == 'missing':
+        stored.rename(tmp_path/'moved.csv')
+    elif fault == 'changed':
+        stored.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
+    elif fault == 'outside':
+        moved = tmp_path/'outside.csv'
+        stored.rename(moved)
+        stored.symlink_to(moved)
+    else:
+        wrong_bundle = objects/'other-bundle'/run['bundle_sha256']/'timeseries.csv'
+        wrong_bundle.parent.mkdir(parents=True)
+        wrong_bundle.write_bytes(contents)
+        with database.connect() as conn:
+            conn.execute('UPDATE run_artifacts SET storage_uri=%s WHERE artifact_id=%s',
+                         (str(wrong_bundle), selected))
+
+    assert client.get(media).status_code == 409
+    submit(client, path, reviewer, manifest, expected=409, evidence_ids=[selected])
+    assert client.get(path, headers=reviewer).json()['assignment']['history'] == []
+    with database.connect() as conn:
+        assert conn.execute('SELECT count(*) AS n FROM personal_asset_reviews WHERE round_id=%s',
+                            (manifest['round_id'],)).fetchone()['n'] == 0
+        with pytest.raises(ArtifactIntegrityError):
+            verify_frozen_artifacts(conn, objects, frozen)
+
+    # Only checked evidence is read during a save. The reusable round check
+    # can still find missing or changed files that the reviewer did not select.
+    first = submit(client, path, reviewer, manifest, evidence_ids=[other])
+    if stored.is_symlink():
+        stored.unlink()
+    stored.write_bytes(contents)
+    with database.connect() as conn:
+        conn.execute('UPDATE run_artifacts SET storage_uri=%s WHERE artifact_id=%s', (str(stored), selected))
+        verify_frozen_artifacts(conn, objects, frozen)
+    assert client.get(media).content == contents
+    second = submit(client, path, reviewer, manifest, evidence_ids=[selected],
+                    supersedes_review_id=first['review_id'])
+    assert second['revision'] == 2
