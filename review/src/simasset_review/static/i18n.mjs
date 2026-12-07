@@ -45,6 +45,7 @@ export const english = {
   '공개 요약 확인':'Check released summary',
   '공개 요약 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}':'Released summary · Pass {pass} · Fail {fail} · Inconclusive {inconclusive}',
   '공개 대기':'Awaiting release', '근거 확인 필요':'Evidence needs checking',
+  '공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.':'The runs have different common protocol records. Start a new round with evidence from the same protocol.',
   '내 평가 이력':'My assessment history', '마감된 평가 회차입니다.':'This review round is closed.',
   '내 평가':'My reviews', '내 평가 목록':'My review queue', '평가 회차':'Review round',
   '제출 상태':'Submission status', '미제출':'Pending', '제출 완료':'Submitted',

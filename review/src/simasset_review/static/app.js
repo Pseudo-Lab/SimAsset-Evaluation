@@ -386,6 +386,8 @@ async function showSharedReview(row,focus=false){
       ui('p',m('에셋 해시 {version}',{version:result.asset_hash}),'hint'));
     head.append(identity,badge(sharedLabels[result.status]));root.append(head);
     if(result.outcomes)renderSharedEvidence(root,row,result,writer);
+    else if(result.evidence_issue==='mixed_common_protocol')
+      root.append(ui('p','공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.','hint'));
     else root.append(ui('p',result.status==='evidence_required'
       ?'고정된 근거를 확인할 때까지 비교할 수 없습니다.'
       :'공개 조건이 충족되면 익명 결과와 근거를 확인할 수 있습니다.','hint'));

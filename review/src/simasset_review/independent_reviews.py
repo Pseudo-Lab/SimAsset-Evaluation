@@ -20,6 +20,10 @@ class ReviewUnavailable(Exception):
     """The requested assignment is unavailable to this reviewer."""
 
 
+class MixedCommonProtocol(ArtifactIntegrityError):
+    """The runs pinned to one asset disagree about the common protocol."""
+
+
 class Target(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -126,6 +130,15 @@ def frozen_runs(conn, variant_id, namespace, run_ids):
     return runs
 
 
+def check_common_protocol(runs):
+    # Equal missing fields preserve legacy batches. Compare recorded fields
+    # and their presence across every run pinned to the same file.
+    stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower())
+              for run in runs}
+    if len(stamps) > 1:
+        raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
+
+
 def apply_round(settings, manifest):
     with settings.connect() as conn:
         if not has_publication_schema(conn):
@@ -150,6 +163,10 @@ def apply_round(settings, manifest):
             runs = frozen_runs(conn, target.variant_id, manifest.source_namespace, target.run_ids)
             if len(runs) != len(target.run_ids):
                 raise ValueError(f'실행이 지정한 에셋 파일 또는 실행 묶음에 속하지 않습니다 ({target.variant_id}).')
+            try:
+                check_common_protocol(runs)
+            except MixedCommonProtocol as error:
+                raise ValueError(f'{target.variant_id}: {error}') from error
             roster = conn.execute('SELECT reviewer_id FROM reviewers WHERE active AND reviewer_id=ANY(%s)',
                                   (target.reviewers,)).fetchall()
             if len(roster) != len(target.reviewers):
@@ -278,7 +295,9 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
 
 
 def check_frozen_run_metadata(conn, variant_id, target):
+    """Require a single common-protocol stamp and unchanged frozen metadata."""
     runs = target['runs']
+    check_common_protocol(runs)
     variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
                            (variant_id,)).fetchone()
     current = frozen_runs(conn, variant_id, target['source_namespace'], [UUID(run['run_id']) for run in runs])
@@ -306,6 +325,8 @@ def shared_result(conn, settings, target, *, cached=False, include_evidence=Fals
             verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=True)
         else:
             verify_frozen_artifacts(conn, settings.state/'objects', target['runs'])
+    except MixedCommonProtocol:
+        return {'status': 'evidence_required', 'evidence_issue': 'mixed_common_protocol'}
     except ArtifactIntegrityError:
         return {'status': 'evidence_required'}
 

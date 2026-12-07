@@ -2,10 +2,11 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import shutil
 
 import pytest
 
-from conftest import disposable_database
+from conftest import disposable_database, edit_csv, edit_meta
 from simasset_review import artifacts, independent_reviews, reviewers
 from simasset_review.db import import_bundle, initialize
 from simasset_review.independent_reviews import close_round
@@ -214,3 +215,115 @@ def test_upgrade_keeps_preexisting_reviews_and_default_off(database, client, cas
     configure(database, None)
     assert detail(client, variant, manifest, alice).status_code == 403
     assert queue(client, alice).status_code == 403
+
+@pytest.fixture
+def run_manifest(database, client, bundle, namespace, tmp_path):
+    def make(stamps):
+        runs = []
+        for seed, (version, common_hash) in enumerate(stamps):
+            source = shutil.copytree(bundle, tmp_path / f'protocol-seed-{seed}')
+            condition = f'ramp{35 + seed * 10}deg'
+            source_id = f'incline-cube-file-{condition}-s{seed}'
+            stamp = {key: value for key, value in (
+                ('common_version', version), ('common_hash', common_hash)) if value is not None}
+            edit_meta(source/'meta.json', lambda data: data.update(
+                run_id=source_id, condition=condition, seed=seed, **stamp))
+            def set_identity(rows):
+                for row in rows:
+                    row.update(run_id=source_id, condition=condition, seed=str(seed))
+            edit_csv(source/'summary.csv', set_identity)
+            (source/'clip_visual.mp4').write_bytes(f'fixture clip for seed {seed}'.encode())
+            imported = import_bundle(database, source, namespace, 'fixture')
+            assert imported['status'] == 'imported', imported
+            runs.append(client.get('/api/runs/'+imported['run_id']).json())
+        first = runs[0]
+        assert {run['variant_id'] for run in runs} == {first['variant_id']}
+        manifest = {
+            'schema_version': 1, 'round_id': namespace, 'source_namespace': namespace, 'rubric_version': 'fixture',
+            'targets': [{'variant_id': first['variant_id'], 'asset_hash': first['asset_version'],
+                         'run_ids': [run['run_id'] for run in runs], 'reviewers': list(ROSTER)}],
+        }
+        return '/api/variants/'+first['variant_id'], manifest, runs
+    return make
+
+
+@pytest.mark.parametrize('submissions', [1, 2, 3])
+def test_existing_mixed_protocol_round_blocks_all_release_paths(
+        database, client, selected, run_manifest, monkeypatch, submissions):
+    # Reproduce a round and snapshots that existed before common-protocol validation.
+    variant, manifest, runs = run_manifest([('v4.4', 'aaaaaaaa'), ('v4.4', 'bbbbbbbb')])
+    if submissions == 3:
+        manifest['targets'][0]['reviewers'].append(C)
+    personal = variant+'/personal-review'
+    saved_ids = []
+    with monkeypatch.context() as previous:
+        previous.setattr(independent_reviews, 'check_common_protocol', lambda runs: None, raising=False)
+        open_round(database, manifest)
+        for i, key in enumerate(selected[:submissions]):
+            video = next(item for item in runs[i % 2]['artifacts'] if item['artifact_type'] == 'video')
+            point = {'artifact_id': video['artifact_id'], 'seconds': (i+1)*0.55}
+            saved = submit(client, personal, key, manifest, outcome='pass' if not i else 'fail',
+                           reasons=['motion'], evidence_ids=[video['artifact_id']], evidence_points=[point])
+            saved_ids.append(saved['review_id'])
+
+    alice = selected[0]
+    expected_keys = {'asset', 'asset_hash', 'round_id', 'rubric_version', 'status', 'evidence_issue'}
+    for key in selected[:submissions]:
+        page = queue(client, key).json()
+        assert page['files'][0]['status'] == 'evidence_required'
+        result = detail(client, variant, manifest, key).json()
+        assert result['status'] == 'evidence_required'
+        assert set(result) == expected_keys and result['evidence_issue'] == 'mixed_common_protocol'
+        assert detail(client, variant, manifest, key, 'review-publication').json() == {'state': 'evidence_required'}
+
+    blocked = submit(client, personal, alice, manifest, expected=409,
+                     supersedes_review_id=saved_ids[0], memo='공통규약 정정 시험')
+    assert '새 회차' in blocked['detail']
+    for key, review_id in zip(selected, saved_ids):
+        history = client.get(personal, headers=key).json()['assignment']['history']
+        assert [item['review_id'] for item in history] == [review_id]
+
+    close_round(database, manifest['round_id'], hold=True)
+    assert detail(client, variant, manifest, alice).json()['status'] == 'evidence_required'
+    with database.connect() as conn:
+        snapshot = conn.execute('SELECT review_ids FROM asset_review_publications WHERE round_id=%s',
+                                (manifest['round_id'],)).fetchone()
+        assert {str(item) for item in (snapshot['review_ids'] if snapshot else [])} == (
+            set(saved_ids) if submissions >= 2 else set())
+    target = manifest['targets'][0]
+    retry = {**manifest, 'round_id': manifest['round_id']+'-next',
+             'targets': [{**target, 'run_ids': target['run_ids'][:1]}]}
+    open_round(database, retry)
+    assert detail(client, variant, retry, alice).json()['status'] == 'evaluating'
+    assert detail(client, variant, manifest, alice).status_code == 404
+
+
+@pytest.mark.parametrize(('stamps', 'compatible'), [
+    ([('v4.4', 'AAAAAAAA'), ('v4.4', 'aaaaaaaa')], True),
+    ([(None, None), (None, None)], True),
+    ([('v4.4', None), ('v4.4', None)], True),
+    ([('v4.4', 'aaaaaaaa'), ('v4.4', 'bbbbbbbb')], False),
+    ([('v4.4', 'aaaaaaaa'), ('v4.5', 'aaaaaaaa')], False),
+    ([('v4.4', 'aaaaaaaa'), ('v4.4', None)], False),
+    ([('v4.4', 'aaaaaaaa'), (None, None)], False),
+    ([('v4.4', None), ('v4.5', None)], False),
+    ([(None, 'aaaaaaaa'), (None, 'bbbbbbbb')], False),
+    ([('v4.4', 'aaaaaaaa'), ('v4.4', 'aaaaaaaa'), ('v4.4', 'bbbbbbbb')], False),
+])
+def test_assignment_checks_protocol_stamp_by_file(database, client, selected, run_manifest, stamps, compatible):
+    variant, manifest, runs = run_manifest(stamps)
+    if not compatible:
+        with pytest.raises(ValueError, match='공통규약'):
+            open_round(database, manifest)
+        # The entire assignment rolls back, including its round ID.
+        with database.connect() as conn:
+            assert conn.execute('SELECT 1 FROM asset_review_rounds WHERE round_id=%s',
+                                (manifest['round_id'],)).fetchone() is None
+        return
+    open_round(database, manifest)
+    for run, key in zip(runs, selected):
+        video = next(item for item in run['artifacts'] if item['artifact_type'] == 'video')
+        submit(client, variant+'/personal-review', key, manifest, evidence_ids=[video['artifact_id']])
+    result = detail(client, variant, manifest, selected[0]).json()
+    assert result['status'] == 'agreement'
+    assert [(run['condition'], run['seed']) for run in result['runs']] == [('ramp35deg', 0), ('ramp45deg', 1)]
