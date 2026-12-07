@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
-from .independent_reviews import guard_representative, lock_asset
+from .independent_reviews import backfill_publications, guard_legacy_judgments, lock_asset, protected_variant_ids
 from .reviewers import Selection
 
 
@@ -43,6 +43,7 @@ class Settings:
 def initialize(settings: Settings):
     with settings.connect() as conn:
         conn.execute(Path(__file__).with_name('schema.sql').read_text())
+        backfill_publications(conn)
 
 
 def attempt(conn, source, namespace, sha, run, status, details):
@@ -118,7 +119,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
 
 def list_runs(settings, asset='', test='', version='', origin='', offset=0):
     with settings.connect() as conn:
-        return conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
+        rows = conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
          r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
          nullif(lower(c.config->>'common_hash'), '') AS common_hash,
@@ -131,13 +132,29 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
           AND (%s='' OR r.origin=%s)
          ORDER BY a.display_name,r.seed,r.imported_at,r.run_id LIMIT 1000 OFFSET %s''',
          (asset,asset,test,test,version,version,version,origin,origin,offset)).fetchall()
+        protected = protected_variant_ids(conn, {row['variant_id'] for row in rows})
+        for row in rows:
+            if row['variant_id'] in protected:
+                row.update(judgments=None, judgments_hidden=True)
+        return rows
 
 
 def list_assets(settings):
     """Each asset file that has runs, with its run counts and latest asset judgment."""
     with settings.connect() as conn:
-        return conn.execute('''SELECT * FROM v_asset_judgments WHERE runs>0
+        rows = conn.execute('''SELECT * FROM v_asset_judgments WHERE runs>0
           ORDER BY asset, asset_version''').fetchall()
+        protected = protected_variant_ids(conn, {row['variant_id'] for row in rows})
+        for row in rows:
+            if row['variant_id'] in protected:
+                mask_asset_summary(row)
+        return rows
+
+
+def mask_asset_summary(summary):
+    summary.update(judgment_id=None, outcome=None, reviewer=None, details=None, reviewed_at=None,
+                   reviewed_runs=None, pass_runs=None, fail_runs=None, inconclusive_runs=None,
+                   judgments_hidden=True)
 
 
 def get_asset_review(settings, variant_id):
@@ -158,10 +175,13 @@ def get_run(settings, run_id):
           JOIN metric_definitions d USING(metric_id) WHERE run_id=%s ORDER BY d.metric_name''',(run_id,)).fetchall()
         run['artifacts'] = conn.execute('''SELECT artifact_id,artifact_type,filename,sha256,size_bytes,mime_type
            FROM run_artifacts WHERE run_id=%s ORDER BY filename''',(run_id,)).fetchall()
-        run['judgments'] = conn.execute('''SELECT j.*, NOT EXISTS(SELECT 1 FROM run_judgments n
-          WHERE n.supersedes_judgment_id=j.judgment_id) AS current
-          FROM run_judgments j WHERE run_id=%s ORDER BY reviewed_at DESC''',(run_id,)).fetchall()
         run['asset_review'] = asset_review(conn, run['variant_id'])
+        if (run['asset_review']['summary'] or {}).get('judgments_hidden'):
+            run.update(judgments=[], judgments_hidden=True)
+        else:
+            run['judgments'] = conn.execute('''SELECT j.*, NOT EXISTS(SELECT 1 FROM run_judgments n
+              WHERE n.supersedes_judgment_id=j.judgment_id) AS current
+              FROM run_judgments j WHERE run_id=%s ORDER BY reviewed_at DESC''',(run_id,)).fetchall()
         return run
 
 
@@ -172,6 +192,10 @@ def asset_review(conn, variant_id):
     summary = conn.execute('''SELECT v.*, to_jsonb(j)->>'reviewer_id' AS reviewer_id
       FROM v_asset_judgments v LEFT JOIN asset_judgments j USING(judgment_id)
       WHERE v.variant_id=%s''',(variant_id,)).fetchone()
+    if summary and protected_variant_ids(conn, [variant_id]):
+        mask_asset_summary(summary)
+        summary['reviewer_id'] = None
+        return {'summary':summary,'history':[]}
     history = conn.execute('''SELECT * FROM asset_judgments WHERE variant_id=%s
       ORDER BY reviewed_at DESC, judgment_id''',(variant_id,)).fetchall()
     return {'summary':summary,'history':history}
@@ -191,8 +215,12 @@ def insert_judgment(conn, table, reviewer_id, **fields):
 def add_judgment(settings, run_id, data, selection=Selection()):
     with settings.connect() as conn:
         reviewer_id = selection.authorize(conn, data['reviewer'])
-        if not conn.execute('SELECT 1 FROM test_runs WHERE run_id=%s',(run_id,)).fetchone():
+        run = conn.execute('SELECT variant_id FROM test_runs JOIN test_cases USING(case_id) WHERE run_id=%s',
+                           (run_id,)).fetchone()
+        if not run:
             raise KeyError('실행이 없습니다.')
+        lock_asset(conn, run['variant_id'])
+        guard_legacy_judgments(conn, run['variant_id'])
         # One current chain for a reviewer/criterion/rubric. Concurrent stale writes conflict.
         identity = reviewer_id or data['reviewer']
         key = uid('judgment-lock',run_id,identity,data['criterion_key'],data['protocol_version'])
@@ -202,7 +230,8 @@ def add_judgment(settings, run_id, data, selection=Selection()):
         else:
             # The optional ID is NULL both for legacy rows and before init-db.
             owner = sql.SQL("j.reviewer=%s AND to_jsonb(j)->>'reviewer_id' IS NULL")
-        current = conn.execute(sql.SQL('''SELECT judgment_id FROM v_current_judgments j WHERE run_id=%s
+        current = conn.execute(sql.SQL('''SELECT judgment_id FROM run_judgments j WHERE run_id=%s
+          AND NOT EXISTS (SELECT 1 FROM run_judgments n WHERE n.supersedes_judgment_id=j.judgment_id)
           AND {} AND criterion_key=%s AND protocol_version=%s ORDER BY reviewed_at DESC LIMIT 1''').format(owner),
           (run_id,identity,data['criterion_key'],data['protocol_version'])).fetchone()
         previous = data.get('supersedes_judgment_id')
@@ -227,15 +256,17 @@ def add_asset_judgment(settings, variant_id, data, selection=Selection()):
         if not conn.execute('SELECT 1 FROM asset_variants WHERE variant_id=%s',(variant_id,)).fetchone():
             raise KeyError('에셋이 없습니다.')
         lock_asset(conn, variant_id)
-        guard_representative(conn, variant_id)
-        latest = conn.execute('SELECT judgment_id FROM v_asset_judgments WHERE variant_id=%s',
-                              (variant_id,)).fetchone()['judgment_id']
+        guard_legacy_judgments(conn, variant_id)
+        current = conn.execute('''SELECT judgment_id FROM asset_judgments WHERE variant_id=%s
+            ORDER BY reviewed_at DESC,judgment_id LIMIT 1''',(variant_id,)).fetchone()
+        latest = current['judgment_id'] if current else None
         seen = data.get('latest_judgment_id')
         if (str(latest) if latest else None) != (str(seen) if seen else None):
             raise ValueError('에셋 판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.')
         # Record which run judgments (latest per run) and protocol hashes the reviewer saw.
-        runs = conn.execute('''SELECT DISTINCT ON (j.run_id) j.judgment_id FROM v_current_judgments j
+        runs = conn.execute('''SELECT DISTINCT ON (j.run_id) j.judgment_id FROM run_judgments j
           JOIN test_runs r USING(run_id) JOIN test_cases c USING(case_id) WHERE c.variant_id=%s
+          AND NOT EXISTS (SELECT 1 FROM run_judgments n WHERE n.supersedes_judgment_id=j.judgment_id)
           ORDER BY j.run_id, j.reviewed_at DESC, j.judgment_id''',(variant_id,)).fetchall()
         hashes = conn.execute('''SELECT DISTINCT lower(config->>'common_hash') AS h FROM test_cases
           WHERE variant_id=%s AND nullif(config->>'common_hash','') IS NOT NULL ORDER BY 1''',

@@ -1,5 +1,13 @@
 // UI labels only. Authored judgments, names, filenames and source data are never translated.
 export const english = {
+  '독립 평가':'Independent review', '판정 가림':'Assessments hidden',
+  '독립 평가 대상입니다. 기존 판정은 저장할 수 없습니다.':'This file is part of independent review. Legacy assessments cannot be saved.',
+  '독립 평가 DB를 먼저 초기화해주세요.':'Initialize the independent review database first.',
+  '에셋 화면에서 내 평가와 공개 요약을 확인할 수 있습니다.':'Open the asset page for your assessment and the released summary.',
+  '공개 요약 확인':'Check released summary',
+  '공개 요약 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}':'Released summary · Pass {pass} · Fail {fail} · Inconclusive {inconclusive}',
+  '공개 대기':'Awaiting release', '근거 확인 필요':'Evidence needs checking',
+  '내 평가 이력':'My assessment history', '마감된 평가 회차입니다.':'This review round is closed.',
   '내 평가':'My reviews', '내 평가 목록':'My review queue', '평가 회차':'Review round',
   '제출 상태':'Submission status', '미제출':'Pending', '제출 완료':'Submitted',
   '제출 {submitted} / {total} · 미제출 {pending}':'Submitted {submitted} / {total} · Pending {pending}',

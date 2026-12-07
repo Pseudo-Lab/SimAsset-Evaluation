@@ -94,6 +94,11 @@ CREATE TABLE IF NOT EXISTS asset_review_rounds (
  round_id text PRIMARY KEY, source_namespace text NOT NULL, rubric_version text NOT NULL,
  opened_at timestamptz NOT NULL DEFAULT clock_timestamp(), closed_at timestamptz
 );
+-- Pre-publication rounds that were already closed have no approved snapshot.
+ALTER TABLE asset_review_rounds ADD COLUMN IF NOT EXISTS publication_held boolean;
+UPDATE asset_review_rounds SET publication_held=(closed_at IS NOT NULL) WHERE publication_held IS NULL;
+ALTER TABLE asset_review_rounds ALTER COLUMN publication_held SET DEFAULT false;
+ALTER TABLE asset_review_rounds ALTER COLUMN publication_held SET NOT NULL;
 CREATE TABLE IF NOT EXISTS asset_review_targets (
  round_id text NOT NULL REFERENCES asset_review_rounds,
  variant_id uuid NOT NULL REFERENCES asset_variants, asset_hash text NOT NULL,
@@ -118,6 +123,13 @@ CREATE TABLE IF NOT EXISTS personal_asset_reviews (
    REFERENCES personal_asset_reviews(round_id, variant_id, reviewer_id, review_id),
  UNIQUE(round_id, variant_id, reviewer_id, revision),
  CHECK((revision=1) = (supersedes_review_id IS NULL))
+);
+CREATE TABLE IF NOT EXISTS asset_review_publications (
+ round_id text NOT NULL, variant_id uuid NOT NULL,
+ review_ids uuid[] NOT NULL CHECK(cardinality(review_ids)>=2),
+ frozen_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(round_id, variant_id),
+ FOREIGN KEY(round_id, variant_id) REFERENCES asset_review_targets
 );
 CREATE TABLE IF NOT EXISTS import_attempts (
  attempt_id uuid PRIMARY KEY, source_path text NOT NULL, source_namespace text NOT NULL,
@@ -151,7 +163,10 @@ CREATE OR REPLACE VIEW v_run_metrics AS
  JOIN run_metrics m USING(run_id) JOIN metric_definitions d USING(metric_id);
 CREATE OR REPLACE VIEW v_current_judgments AS
  SELECT j.* FROM run_judgments j WHERE NOT EXISTS
- (SELECT 1 FROM run_judgments n WHERE n.supersedes_judgment_id=j.judgment_id);
+ (SELECT 1 FROM run_judgments n WHERE n.supersedes_judgment_id=j.judgment_id)
+ AND NOT EXISTS (
+  SELECT 1 FROM test_runs r JOIN test_cases c USING(case_id)
+  JOIN asset_review_targets t USING(variant_id) WHERE r.run_id=j.run_id);
 CREATE OR REPLACE VIEW v_test_coverage AS
  SELECT a.display_name AS asset, p.test_type, r.origin, r.execution_status, r.source_status,
  count(*) AS run_count, count(DISTINCT r.seed) AS distinct_seeds,
@@ -171,16 +186,21 @@ CREATE OR REPLACE VIEW v_asset_judgments AS
   count(*) FILTER (WHERE l.outcome='inconclusive') AS inconclusive_runs
   FROM test_runs r JOIN test_cases c USING(case_id) LEFT JOIN latest_run l USING(run_id)
   GROUP BY c.variant_id),
+ protected AS (SELECT DISTINCT variant_id FROM asset_review_targets),
  latest AS (
-  SELECT DISTINCT ON (variant_id) * FROM asset_judgments
-  ORDER BY variant_id, reviewed_at DESC, judgment_id)
+  SELECT DISTINCT ON (j.variant_id) j.* FROM asset_judgments j
+  WHERE NOT EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id)
+  ORDER BY j.variant_id, j.reviewed_at DESC, j.judgment_id)
  SELECT av.variant_id, a.display_name AS asset, av.content_hash AS asset_version,
- coalesce(runs.runs,0) AS runs, coalesce(runs.reviewed_runs,0) AS reviewed_runs,
- coalesce(runs.pass_runs,0) AS pass_runs, coalesce(runs.fail_runs,0) AS fail_runs,
- coalesce(runs.inconclusive_runs,0) AS inconclusive_runs,
+ coalesce(runs.runs,0) AS runs,
+ CASE WHEN hidden.variant_id IS NULL THEN coalesce(runs.reviewed_runs,0) END AS reviewed_runs,
+ CASE WHEN hidden.variant_id IS NULL THEN coalesce(runs.pass_runs,0) END AS pass_runs,
+ CASE WHEN hidden.variant_id IS NULL THEN coalesce(runs.fail_runs,0) END AS fail_runs,
+ CASE WHEN hidden.variant_id IS NULL THEN coalesce(runs.inconclusive_runs,0) END AS inconclusive_runs,
  latest.judgment_id, latest.outcome, latest.reviewer, latest.details, latest.reviewed_at
  FROM asset_variants av JOIN assets a USING(asset_id)
- LEFT JOIN runs USING(variant_id) LEFT JOIN latest USING(variant_id);
+ LEFT JOIN runs USING(variant_id) LEFT JOIN latest USING(variant_id)
+ LEFT JOIN protected hidden USING(variant_id);
 -- Servers set up before this view: let the existing Grafana reader see it without a new password.
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='simasset_grafana_reader') THEN

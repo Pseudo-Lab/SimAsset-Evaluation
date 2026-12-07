@@ -13,6 +13,17 @@ test('execution success never implies human approval and skipped is not an error
   assert.deepEqual(filterRuns(runs,{search:'볼록 분해',test:'probe'}).map(r=>r.run_id),['a']);
   assert.deepEqual(filterRuns(runs,{search:'missing'}),[]);
 });
+test('a protected file does not appear in either unreviewed filter or retain a stale verdict',()=>{
+  const hidden={run_id:'hidden',variant_id:'a',asset:'Masked',judgments_hidden:true,judgments:0};
+  const visible={run_id:'visible',variant_id:'b',asset:'Ordinary',judgments:0};
+  const rows=[hidden,visible];
+  const stale=new Map([['a',{outcome:'fail',reviewer:'previous reviewer'}]]);
+  assert.deepEqual(filterRuns(rows,{queue:'unreviewed'}),[visible]);
+  assert.deepEqual(assetRows(rows,stale,{queue:'unreviewed'}).map(r=>r.variant_id),['b']);
+  const masked=assetRows(rows,stale,{queue:'all'}).find(r=>r.variant_id==='a');
+  assert.equal(masked.judgments_hidden,true);
+  assert.equal(masked.judgment,null);
+});
 test('missing hash and real versions stay distinct across combined filters',()=>{
   const runs=[{asset:'cup',asset_version:null,origin:'fixture'},{asset:'cup',asset_version:'abc',origin:'local_reproduction'}];
   assert.equal(filterRuns(runs,{asset:'cup',version:'__missing__',origin:'fixture'}).length,1);

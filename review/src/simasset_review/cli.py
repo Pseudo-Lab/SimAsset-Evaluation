@@ -23,6 +23,7 @@ def main():
     operation=rounds.add_mutually_exclusive_group(required=True)
     operation.add_argument('--apply',type=Path,metavar='MANIFEST.json',help='새 회차를 열고 배정을 적용합니다.')
     operation.add_argument('--close',metavar='ROUND_ID',help='회차 제출을 마감하고 판정 이력을 보존합니다.')
+    operation.add_argument('--hold',metavar='ROUND_ID',help='회차 제출을 마감하고 공개를 보류합니다.')
     imp=sub.add_parser('import')
     imp.add_argument('paths',nargs='+',type=Path)
     imp.add_argument('--namespace',required=True)
@@ -61,8 +62,9 @@ def main():
                 apply_round(settings, manifest)
                 print(f'개인 평가 회차 시작 · {manifest.round_id} · 에셋 {len(manifest.targets)}개')
             else:
-                close_round(settings, args.close)
-                print(f'개인 평가 회차 종료 · {args.close}')
+                round_id = args.hold or args.close
+                close_round(settings, round_id, hold=args.hold is not None)
+                print(f'개인 평가 회차 {"공개 보류" if args.hold else "종료"} · {round_id}')
         except ValidationError as error:
             parser.error(error.json(include_input=False, include_context=False, include_url=False))
         except (ValueError,OSError) as error:

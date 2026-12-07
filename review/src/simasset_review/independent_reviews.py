@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .artifacts import verify_frozen_artifacts
+from .artifacts import ArtifactIntegrityError, verify_frozen_artifacts
 from .bundle import uid
 from .reviewers import InvalidSession, enabled
 
@@ -64,6 +64,10 @@ def has_round_schema(conn):
     return conn.execute("SELECT to_regclass('review.asset_review_rounds') IS NOT NULL AS ready").fetchone()['ready']
 
 
+def has_publication_schema(conn):
+    return conn.execute("SELECT to_regclass('review.asset_review_publications') IS NOT NULL AS ready").fetchone()['ready']
+
+
 def lock_asset(conn, variant_id):
     # The legacy endpoint and the round opener share this lock. Once a round
     # opens, a legacy save can no longer change the representative assessment.
@@ -80,9 +84,21 @@ def active_round(conn, variant_id, *, lock=False):
     return conn.execute(query, (variant_id,)).fetchone()
 
 
-def guard_representative(conn, variant_id):
-    if has_round_schema(conn) and active_round(conn, variant_id):
-        raise ValueError('개인 평가 회차가 진행 중인 에셋입니다. 화면을 다시 불러와 주세요.')
+def protected_variant_ids(conn, variant_ids=None):
+    """Any assigned file stays masked, including after the round closes."""
+    if not has_round_schema(conn) or (variant_ids is not None and not variant_ids):
+        return set()
+    query = 'SELECT DISTINCT variant_id FROM asset_review_targets'
+    if variant_ids is None:
+        rows = conn.execute(query)
+    else:
+        rows = conn.execute(query + ' WHERE variant_id=ANY(%s)', (list(variant_ids),))
+    return {row['variant_id'] for row in rows}
+
+
+def guard_legacy_judgments(conn, variant_id):
+    if protected_variant_ids(conn, [variant_id]):
+        raise ValueError('독립 평가 대상입니다. 기존 판정은 저장할 수 없습니다.')
 
 
 def frozen_runs(conn, variant_id, namespace, run_ids):
@@ -109,7 +125,7 @@ def frozen_runs(conn, variant_id, namespace, run_ids):
 
 def apply_round(settings, manifest):
     with settings.connect() as conn:
-        if not has_round_schema(conn):
+        if not has_publication_schema(conn):
             raise ValueError('먼저 simasset-review init-db를 실행해주세요.')
         if not enabled(conn):
             raise ValueError('먼저 평가자 선택 명단을 적용해주세요.')
@@ -142,14 +158,51 @@ def apply_round(settings, manifest):
                              (manifest.round_id, target.variant_id, reviewer_id))
 
 
-def close_round(settings, round_id):
+def freeze_publication(conn, round_id, variant_id, *, allow_partial=False):
+    """Fix one latest opinion per submitted reviewer under the caller's lock."""
+    conn.execute('''WITH latest AS (
+          SELECT DISTINCT ON (reviewer_id) review_id
+          FROM personal_asset_reviews WHERE round_id=%s AND variant_id=%s
+          ORDER BY reviewer_id, revision DESC
+        ), eligible AS (
+          SELECT array_agg(review_id ORDER BY review_id) AS ids FROM latest
+          HAVING count(*)>=2 AND (%s OR count(*)=(
+            SELECT count(*) FROM asset_review_assignments WHERE round_id=%s AND variant_id=%s))
+        )
+        INSERT INTO asset_review_publications(round_id,variant_id,review_ids)
+        SELECT %s,%s,ids FROM eligible
+        ON CONFLICT DO NOTHING''',
+        (round_id, variant_id, allow_partial, round_id, variant_id, round_id, variant_id))
+
+
+def backfill_publications(conn):
+    """Existing open rounds may already have every first submission."""
+    for target in conn.execute('''SELECT t.round_id,t.variant_id FROM asset_review_targets t
+        JOIN asset_review_rounds r USING(round_id) WHERE r.closed_at IS NULL AND NOT r.publication_held
+        AND NOT EXISTS (SELECT 1 FROM asset_review_publications p
+                        WHERE p.round_id=t.round_id AND p.variant_id=t.variant_id)''').fetchall():
+        freeze_publication(conn, target['round_id'], target['variant_id'])
+
+
+def close_round(settings, round_id, *, hold=False):
     with settings.connect() as conn:
-        if not has_round_schema(conn):
+        if not has_publication_schema(conn):
             raise ValueError('먼저 simasset-review init-db를 실행해주세요.')
-        row = conn.execute('''UPDATE asset_review_rounds SET closed_at=clock_timestamp()
-            WHERE round_id=%s AND closed_at IS NULL RETURNING round_id''', (round_id,)).fetchone()
+        if hold:
+            row = conn.execute('''UPDATE asset_review_rounds
+                SET closed_at=coalesce(closed_at,clock_timestamp()), publication_held=true
+                WHERE round_id=%s AND NOT publication_held RETURNING round_id''', (round_id,)).fetchone()
+        else:
+            # Submitters hold a shared round lock until their insert and any
+            # automatic snapshot commit. Closing takes that row exclusively.
+            row = conn.execute('''UPDATE asset_review_rounds SET closed_at=clock_timestamp()
+                WHERE round_id=%s AND closed_at IS NULL RETURNING round_id''', (round_id,)).fetchone()
         if not row:
-            raise ValueError('진행 중인 해당 회차를 찾을 수 없습니다.')
+            raise ValueError('종료하거나 보류할 해당 회차를 찾을 수 없습니다.')
+        if not hold:
+            for target in conn.execute('SELECT variant_id FROM asset_review_targets WHERE round_id=%s',
+                                       (round_id,)).fetchall():
+                freeze_publication(conn, round_id, target['variant_id'], allow_partial=True)
 
 
 def assigned(conn, variant_id, round_id, reviewer_id):
@@ -195,18 +248,19 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
     with settings.connect() as conn:
         schema_ready = has_round_schema(conn)
         active = active_round(conn, variant_id) if schema_ready else None
-        if not round_id and not active:
+        if not round_id and not active and not (schema_ready and selection.token):
             return {'active': False, 'assignment': None}
         assignment = None
         if selection.token and enabled(conn):
             reviewer = selection.check(conn)['reviewer_id']
-            if round_id and schema_ready:
+            if schema_ready and (round_id or not active):
                 info = conn.execute('''SELECT r.round_id, r.source_namespace, r.rubric_version, r.closed_at,
                        t.asset_hash, t.runs
                     FROM asset_review_rounds r JOIN asset_review_targets t USING(round_id)
                     JOIN asset_review_assignments a USING(round_id, variant_id)
-                    WHERE t.variant_id=%s AND r.round_id=%s AND a.reviewer_id=%s''',
-                    (variant_id, round_id, reviewer)).fetchone()
+                    WHERE t.variant_id=%s AND a.reviewer_id=%s AND (%s::text IS NULL OR r.round_id=%s)
+                    ORDER BY r.opened_at DESC, r.round_id LIMIT 1''',
+                    (variant_id, reviewer, round_id, round_id)).fetchone()
             else:
                 info = active if active and assigned(conn, variant_id, active['round_id'], reviewer) else None
             if info:
@@ -218,6 +272,51 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
         if round_id and not assignment:
             raise ReviewUnavailable
         return {'active': bool(active), 'assignment': assignment}
+
+
+def check_frozen_run_metadata(conn, variant_id, target):
+    runs = target['runs']
+    variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
+                           (variant_id,)).fetchone()
+    current = frozen_runs(conn, variant_id, target['source_namespace'], [UUID(run['run_id']) for run in runs])
+    if not variant or variant['content_hash'] != target['asset_hash'] or current != runs:
+        raise ArtifactIntegrityError('고정된 근거가 변경되었거나 누락되었습니다. 회차를 확인해주세요.')
+
+
+def read_publication(settings, variant_id, round_id, selection):
+    with settings.connect() as conn:
+        if not enabled(conn):
+            raise InvalidSession
+        reviewer = selection.check(conn)['reviewer_id']
+        if not has_publication_schema(conn):
+            return {'state': 'waiting'}
+        lock_asset(conn, variant_id)
+        target = conn.execute('''SELECT r.source_namespace,r.publication_held,t.asset_hash,t.runs,p.review_ids
+            FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
+            JOIN asset_review_assignments a USING(round_id,variant_id)
+            LEFT JOIN asset_review_publications p USING(round_id,variant_id)
+            WHERE t.variant_id=%s AND t.round_id=%s AND a.reviewer_id=%s
+              AND NOT EXISTS (
+                SELECT 1 FROM asset_review_targets newer JOIN asset_review_rounds open_round USING(round_id)
+                WHERE newer.variant_id=t.variant_id AND newer.round_id<>t.round_id AND open_round.closed_at IS NULL)
+            FOR SHARE OF r''',
+            (variant_id, round_id, reviewer)).fetchone()
+        if not target or target['publication_held'] or not target['review_ids']:
+            return {'state': 'waiting'}
+        try:
+            check_frozen_run_metadata(conn, variant_id, target)
+            verify_frozen_artifacts(conn, settings.state/'objects', target['runs'])
+        except ArtifactIntegrityError:
+            return {'state': 'evidence_required'}
+        rows = conn.execute('''SELECT outcome,count(*) AS n FROM personal_asset_reviews
+            WHERE round_id=%s AND variant_id=%s AND review_id=ANY(%s) GROUP BY outcome''',
+            (round_id, variant_id, target['review_ids'])).fetchall()
+        distribution = dict.fromkeys(('pass','fail','inconclusive'), 0)
+        distribution.update({row['outcome']: row['n'] for row in rows})
+        if sum(distribution.values()) != len(target['review_ids']):
+            return {'state': 'evidence_required'}
+        selection.check(conn)
+        return {'state': 'published', 'outcomes': distribution}
 
 
 def save_personal_review(settings, variant_id, selection, data):
@@ -235,15 +334,12 @@ def save_personal_review(settings, variant_id, selection, data):
             raise ValueError('평가 회차가 변경되었거나 종료되었습니다. 화면을 다시 불러와 주세요.')
         if not assigned(conn, variant_id, target['round_id'], reviewer):
             raise ReviewUnavailable
+        if not has_publication_schema(conn):
+            raise ValueError('독립 평가 DB를 먼저 초기화해주세요.')
 
         runs = target['runs']
         evidence = sorted({str(item) for item in data.evidence_ids})
-        variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
-                               (variant_id,)).fetchone()
-        current_runs = frozen_runs(conn, variant_id, target['source_namespace'],
-                                  [UUID(run['run_id']) for run in runs])
-        if variant['content_hash'] != target['asset_hash'] or current_runs != runs:
-            raise ValueError('고정된 근거가 변경되었거나 누락되었습니다. 회차를 확인해주세요.')
+        check_frozen_run_metadata(conn, variant_id, target)
 
         scope = (target['round_id'], variant_id, reviewer)
         latest = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids FROM personal_asset_reviews
@@ -266,4 +362,5 @@ def save_personal_review(settings, variant_id, selection, data):
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
             (review_id, *scope, revision, data.outcome, Jsonb(data.reasons), data.memo,
              Jsonb(evidence), data.supersedes_review_id))
+        freeze_publication(conn, target['round_id'], variant_id)
         return {'review_id': review_id, 'revision': revision}

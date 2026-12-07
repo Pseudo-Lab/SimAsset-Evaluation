@@ -54,6 +54,8 @@ def assignments(database, client, bundle, case, namespace):
     first.update(targets=[shared,add_target('only-a',[A]),add_target('only-b',[B])])
     second = {**first,'round_id':'second-'+namespace,
               'targets':[add_target('second-round',[A])]}
+    assert client.post('/api/runs/'+run['run_id']+'/judgments',
+        json={'reviewer':ROSTER[B],'outcome':'fail','reasons':['motion'],'rationale':'legacy private marker'}).status_code == 201
     configure(database, {**ROSTER,C:'시범 C'})
     open_round(database, first)
     open_round(database, second)
@@ -81,10 +83,8 @@ def test_my_queue_reads_only_current_sessions_assignments_and_own_progress(datab
         for row in record['files']:
             assert set(row) == {'variant_id','asset','asset_hash','submitted'}
 
-    # Round protection does not prevent legacy run judgments. They cannot
-    # contribute to submission status or expose their author and outcome here.
     assert client.post('/api/runs/'+run['run_id']+'/judgments',headers=bob,
-        json={'reviewer':ROSTER[B],'outcome':'fail','reasons':['motion'],'rationale':'legacy private marker'}).status_code == 201
+        json={'reviewer':ROSTER[B],'outcome':'pass'}).status_code == 409
     path = '/api/variants/'+ids[0]+'/personal-review'
     submit(client,path,bob,first,memo='bob private marker')
     assert load_queue(client,alice) == initial
