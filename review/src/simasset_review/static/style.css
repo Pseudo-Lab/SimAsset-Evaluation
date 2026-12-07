@@ -451,6 +451,20 @@ main {
   color:var(--text);
   border-color:var(--border);
 }
+.filters.single {
+  grid-template-columns:1fr;
+  margin-bottom:9px;
+}
+.filters.run-filters {
+  grid-template-columns:minmax(0,1fr) 72px;
+}
+.filters.run-filters label:first-child {
+  grid-column:1 / -1;
+}
+.asset-row .run-bottom small {
+  margin-top:0;
+  font-family:ui-monospace,SFMono-Regular,monospace;
+}
 #run-list {
   max-height:760px;
   overflow:auto;
@@ -1658,4 +1672,185 @@ pre {
   .header-actions { gap:5px; }
   .theme-select,.language-select { width:70px; }
   .brand-mark { display:none; }
+}
+/* Asset page: asset › test · condition › seed. */
+.crumb-bar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:10px;
+  flex-shrink:0;
+}
+.crumbs ol {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  margin:0;
+  padding:0;
+  list-style:none;
+  font-size:11px;
+  color:var(--muted);
+}
+.crumbs li+li:before {
+  content:'›';
+  margin-right:6px;
+  color:var(--separator);
+}
+.crumbs [aria-current=page] {
+  color:var(--text);
+  font-weight:600;
+}
+.crumb-link {
+  padding:0;
+  border:0;
+  background:none;
+  color:var(--accent);
+  font-size:inherit;
+  text-decoration:underline;
+  text-underline-offset:2px;
+}
+.crumbs+.detail-head,.crumb-bar+.detail-head {
+  margin-top:0;
+}
+.seed-step {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:11px;
+  color:var(--muted);
+  flex-shrink:0;
+}
+.step-button {
+  font-size:11px;
+  padding:4px 9px;
+}
+.asset-verdict {
+  border:1px solid var(--border);
+  border-left:3px solid var(--separator);
+  border-radius:7px;
+  background:var(--verdict-bg);
+  padding:10px 14px;
+  margin-bottom:12px;
+  flex-shrink:0;
+}
+.asset-verdict.pass { border-left-color:var(--accent); }
+.asset-verdict.fail { border-left-color:var(--red); }
+.asset-verdict.inconclusive { border-left-color:var(--amber); }
+.asset-verdict-top {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+.asset-verdict-top .badge {
+  font-size:13px;
+  padding:3px 10px;
+}
+.asset-verdict-top small {
+  color:var(--muted);
+  font-size:11px;
+}
+.asset-verdict p {
+  margin:6px 0 0;
+  font-size:12px;
+}
+.asset-verdict .hint {
+  display:inline;
+  margin-left:8px;
+}
+.condition-panel {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  min-width:0;
+}
+.condition-panel .table-wrap {
+  flex:1;
+  overflow:auto;
+  min-height:0;
+  max-height:none;
+}
+.seed-table {
+  border-collapse:collapse;
+  width:100%;
+  font-size:11px;
+}
+.seed-table th,.seed-table td {
+  padding:3px 4px;
+  border-bottom:1px solid var(--subtle);
+  text-align:center;
+}
+.seed-table thead th {
+  color:var(--faint);
+  font-weight:500;
+  position:sticky;
+  top:0;
+  background:var(--panel-bg);
+}
+.seed-table tbody th {
+  text-align:left;
+  font-weight:500;
+  white-space:nowrap;
+  padding-left:12px;
+}
+.seed-test {
+  display:block;
+  color:var(--text);
+}
+.seed-condition {
+  display:block;
+  color:var(--muted);
+  font-size:10px;
+}
+.seed-cell {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:30px;
+  height:24px;
+  padding:0;
+  border-radius:4px;
+  border:1px solid transparent;
+  font-size:10px;
+  font-style:normal;
+  position:relative;
+  color:var(--text);
+  background:var(--pass-bg);
+}
+.seed-cell.unsettled { background:var(--pending-bg); color:var(--amber); }
+.seed-cell.skipped { background:var(--skipped-bg); color:var(--muted); }
+.seed-cell.error { background:var(--error-bg); color:var(--red); }
+.seed-cell.judged:after {
+  content:'';
+  position:absolute;
+  top:3px;
+  right:3px;
+  width:5px;
+  height:5px;
+  border-radius:50%;
+  background:var(--text);
+}
+button.seed-cell:hover { border-color:var(--hover-border); }
+.seed-legend {
+  display:flex;
+  flex-wrap:wrap;
+  gap:12px;
+  padding:9px 12px;
+  border-top:1px solid var(--border);
+  font-size:10px;
+  color:var(--muted);
+  flex-shrink:0;
+}
+.seed-legend>span {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+}
+.seed-legend .seed-cell {
+  width:14px;
+  height:12px;
+}
+.asset-link .primary {
+  margin-top:8px;
 }

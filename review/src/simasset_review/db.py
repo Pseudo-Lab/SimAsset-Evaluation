@@ -115,7 +115,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
 
 def list_runs(settings, asset='', test='', version='', origin='', offset=0):
     with settings.connect() as conn:
-        return conn.execute('''SELECT r.run_id,r.source_run_id,r.origin,r.seed,r.source_status,
+        return conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
          r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
          nullif(lower(c.config->>'common_hash'), '') AS common_hash,
@@ -128,6 +128,19 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
           AND (%s='' OR r.origin=%s)
          ORDER BY a.display_name,r.seed,r.imported_at,r.run_id LIMIT 1000 OFFSET %s''',
          (asset,asset,test,test,version,version,version,origin,origin,offset)).fetchall()
+
+
+def list_assets(settings):
+    """Each asset file that has runs, with its run counts and latest asset judgment."""
+    with settings.connect() as conn:
+        return conn.execute('''SELECT * FROM v_asset_judgments WHERE runs>0
+          ORDER BY asset, asset_version''').fetchall()
+
+
+def get_asset_review(settings, variant_id):
+    with settings.connect() as conn:
+        review = asset_review(conn, variant_id)
+    return review if review['summary'] else None
 
 
 def get_run(settings, run_id):

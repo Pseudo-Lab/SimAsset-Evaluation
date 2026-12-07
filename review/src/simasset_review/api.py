@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .db import Settings, list_runs, get_run, add_judgment, add_asset_judgment, import_bundle
+from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle
 
 # One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
 UPLOAD_FILES = 100
@@ -157,6 +157,10 @@ def create_app(settings: Settings | None = None):
     def runs(asset:str='',test:str='',version:str='',origin:str='',offset:int=Query(default=0,ge=0)):
         return list_runs(settings,asset,test,version,origin,offset)
 
+    @app.get('/api/assets')
+    def assets():
+        return list_assets(settings)
+
     @app.get('/api/runs/{run_id}')
     def detail(run_id:UUID):
         row=get_run(settings,run_id)
@@ -198,6 +202,12 @@ def create_app(settings: Settings | None = None):
         try: return add_judgment(settings,run_id,data.model_dump())
         except KeyError as e: raise HTTPException(404,str(e)) from e
         except ValueError as e: raise HTTPException(409,str(e)) from e
+
+    @app.get('/api/variants/{variant_id}')
+    def variant(variant_id:UUID):
+        review=get_asset_review(settings,variant_id)
+        if not review: raise HTTPException(404,'에셋 파일을 찾을 수 없습니다.')
+        return review
 
     @app.post('/api/variants/{variant_id}/judgments',status_code=201)
     def judge_asset(variant_id:UUID,data:AssetJudgment):
