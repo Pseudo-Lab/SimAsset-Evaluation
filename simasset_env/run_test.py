@@ -1,9 +1,10 @@
-"""검사 실행기 (settle, drop, spin, incline, pick 공통)
+"""검사 실행기 (settle, drop, spin, incline, pick, probe 공통)
 
 예)
   python run_test.py settle assets/samples/*.xml                  # 모든 샘플, seed 0~9
   python run_test.py drop my_mug.xml --seeds 3 --no-video          # 빠르게 확인
   python run_test.py spin my_mug.xml --material glass              # materials.yaml 값으로 friction 덮어쓰기
+  python run_test.py probe assets/*/model.xml --seeds 1             # 홈 검사 (decomposed, single_hull)
 
 끝나면 results/{검사}/ 아래에 실행별 폴더와 results/{검사}/index.html 이 생깁니다.
 """
@@ -27,12 +28,13 @@ if platform.system() == "Linux" and "MUJOCO_GL" not in os.environ and "DISPLAY" 
 
 from common.config import load_config, load_materials  # noqa: E402
 
-TESTS = ("settle", "drop", "spin", "incline", "pick")
+TESTS = ("settle", "drop", "spin", "incline", "pick", "probe")
 SHOW = {"settle": ["settle_class", "jitter", "drift", "settle_time_s"],
         "drop": ["peak_pen", "slide_mm", "settle_time_s", "tilt_final_deg"],
         "spin": ["axis_dev_max_deg", "axis_dev_final_deg", "energy_increase_pct"],
         "incline": ["motion_mode", "mu_k_eff", "runout_mm"],
-        "pick": ["precheck", "fail_code", "grasp_width_mm", "grasp_height_mm", "palm_limited"]}
+        "pick": ["precheck", "fail_code", "grasp_width_mm", "grasp_height_mm", "palm_limited"],
+        "probe": ["probe_pass", "probe_depth", "probe_floor_gap", "ball_radius"]}
 
 
 def main():

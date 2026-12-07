@@ -1,6 +1,8 @@
 # SimAsset 검사 실행 환경 (검사환경 공통규약 v4 기준)
 
-검사환경 공통규약의 코드 구조(9장)를 따른 MuJoCo 검사 모음입니다. 지금 들어 있는 검사는 빗면(incline), 가만히 두기(settle), 떨어뜨리기(drop), 스핀(spin), 집어서 옮기기(pick) 5개입니다. 홈 검사(probe)도 `common/` 을 그대로 쓰고 `tests/probe.py` 만 추가하면 됩니다.
+검사환경 공통규약의 코드 구조(9장)를 따른 MuJoCo 검사 모음입니다. 지금 들어 있는 검사는 빗면(incline), 가만히 두기(settle), 떨어뜨리기(drop), 스핀(spin), 집어서 옮기기(pick), 홈 검사(probe) 6개입니다.
+
+2026-12-07: 강민경 홈 검사 키트(probe_kit, 규약 v3)를 v4 공통 코드로 옮겼습니다 (`tests/probe.py`). 원본 MJCF 를 그대로 넣고, condition 은 `decomposed`(파일의 충돌 형상 그대로), `single_hull`(충돌 꼭짓점 전체의 볼록 껍질 하나, 실행할 때 만듦) 두 개입니다. 구멍은 visual geom 에 위에서 광선을 쏴서 찾고, 위로 열린 구멍이 없으면 `not_applicable` 입니다. 키트 샘플(머그·그릇·꽉 찬 원통, seed 10)에서 부록 D 와 같은 결과(분해본 10/10 통과, 단일 껍질 0/10, 원통 not_applicable, 머그 peak_pen 4.74 mm)를 확인했습니다.
 
 2026-12-01 (v4.4): 채병기님 집어 옮기기 검사를 v4 공통 코드로 옮겼습니다. 그리퍼는 ROBOTIS RH-P12-RN(벌림 106 mm), OnRobot RG6(160 mm) 두 개이고 condition 이 `rhp12_106`, `rg6_160` 입니다. 손바닥과 손가락 몸통을 충돌 형상으로 바꾸고, 그리퍼가 처지지 않게 중력 보상을 넣었습니다.
 
@@ -76,6 +78,7 @@ python run_test.py settle assets/samples/*.xml                # 가만히 두기
 python run_test.py drop   assets/samples/*.xml                # 떨어뜨리기
 python run_test.py spin   assets/samples/*.xml                # 스핀 (축 3개 x seed 10 이라 10분 안팎)
 python run_test.py pick   assets/samples/*.xml                # 집어 옮기기 (그리퍼 2종 x seed 10)
+python run_test.py probe  assets/*/model.xml                  # 홈 검사 (decomposed, single_hull x seed 10)
 python run_test.py drop my_asset.xml --seeds 3 --no-video     # 내 에셋 빠르게 확인
 ```
 
