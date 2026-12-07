@@ -158,6 +158,39 @@ def assigned(conn, variant_id, round_id, reviewer_id):
         (round_id, variant_id, reviewer_id)).fetchone() is not None
 
 
+def read_my_review_queue(settings, selection):
+    """Return all open rounds assigned to this reviewer in one read."""
+    with settings.connect() as conn:
+        if not enabled(conn):
+            raise InvalidSession
+        reviewer = selection.check(conn)['reviewer_id']
+        if not has_round_schema(conn):
+            return {'rounds': []}
+        rows = conn.execute('''SELECT a.round_id, r.source_namespace, r.rubric_version,
+                   a.variant_id, asset.display_name AS asset, t.asset_hash,
+                   EXISTS (SELECT 1 FROM personal_asset_reviews p
+                           WHERE p.round_id=a.round_id AND p.variant_id=a.variant_id
+                             AND p.reviewer_id=a.reviewer_id) AS submitted
+            FROM asset_review_assignments a
+            JOIN asset_review_rounds r USING(round_id)
+            JOIN asset_review_targets t USING(round_id, variant_id)
+            JOIN asset_variants v USING(variant_id)
+            JOIN assets asset USING(asset_id)
+            WHERE a.reviewer_id=%s AND r.closed_at IS NULL
+            ORDER BY r.opened_at DESC, a.round_id, asset.display_name, t.asset_hash, a.variant_id''',
+            (reviewer,)).fetchall()
+        rounds = {}
+        for row in rows:
+            round_id = row.pop('round_id')
+            namespace = row.pop('source_namespace')
+            rubric = row.pop('rubric_version')
+            round_info = rounds.setdefault(round_id, {
+                'round_id': round_id, 'source_namespace': namespace, 'rubric_version': rubric, 'files': [],
+            })
+            round_info['files'].append(row)
+        return {'rounds': list(rounds.values())}
+
+
 def read_personal_review(settings, variant_id, selection, round_id=None):
     with settings.connect() as conn:
         schema_ready = has_round_schema(conn)

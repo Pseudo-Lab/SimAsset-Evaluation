@@ -21,13 +21,19 @@
 <div class="workspace">
 <aside class="run-sidebar" aria-label="검사 실행 찾기">
 <div class="section-heading"><h2 id="list-title">에셋 목록</h2><span id="run-count" class="count">—</span></div>
-<div id="view-switch" class="queue-filter view-switch" role="group" aria-label="목록 보기"><button data-view="assets" aria-pressed="true">에셋별</button><button data-view="runs" aria-pressed="false">실행별</button></div>
-<label class="search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="search" placeholder="에셋·조건 검색" aria-label="실행 검색" autocomplete="off"></label>
+<div id="view-switch" class="queue-filter view-switch" role="group" aria-label="목록 보기"><button data-view="assets" aria-pressed="true">에셋별</button><button data-view="runs" aria-pressed="false">실행별</button><button data-view="mine" aria-pressed="false" hidden>내 평가</button></div>
+<label id="global-search" class="search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="search" placeholder="에셋·조건 검색" aria-label="실행 검색" autocomplete="off"></label>
 <div id="asset-controls"><div class="filters single"><label>실행 묶음<select id="namespace"><option value="">모든 실행 묶음</option></select></label></div>
 <div id="asset-queue" class="queue-filter" role="group" aria-label="에셋 목록 범위"><button data-asset-queue="target" aria-pressed="true" title="json 질량 변형본(_sim_json)이 있는 밀도 1000 변형본(_sim)은 뺍니다 (#33)">판정 대상</button><button data-asset-queue="unreviewed" aria-pressed="false">판정 없음</button><button data-asset-queue="all" aria-pressed="false">전체</button></div></div>
 <div id="run-controls" hidden><div class="filters run-filters"><label>에셋<select id="asset"><option value="">전체 에셋</option></select></label><label>검사<select id="test"><option value="">전체 검사</option></select></label><label>seed<select id="seed"><option value="">전체</option></select></label></div>
 <details class="extra-filters"><summary>추가 필터 <span id="filter-count"></span></summary><div class="filters"><label>에셋 버전<select id="version"><option value="">전체 버전</option></select></label><label>자료 구분<select id="origin"><option value="">모든 자료</option><option value="team_shared">팀 공유 결과</option><option value="local_reproduction">로컬 재현 결과</option><option value="fixture">기능 시험 데이터</option></select></label></div></details>
 <div id="run-queue" class="queue-filter" role="group" aria-label="실행 목록 범위"><button data-queue="all" aria-pressed="true">전체</button><button data-queue="unreviewed" aria-pressed="false">판정 없음</button><button data-queue="error" aria-pressed="false">오류</button></div></div>
+<div id="my-review-controls" hidden>
+  <label>평가 회차<select id="my-review-round"></select></label>
+  <label>제출 상태<select id="my-review-state"><option value="all">전체</option><option value="pending">미제출</option><option value="submitted">제출 완료</option></select></label>
+  <p id="my-review-progress" role="status"></p>
+  <button type="button" id="my-review-next" disabled>다음 미제출로 이동</button>
+</div>
 <div id="run-list" aria-live="polite"><p class="list-empty">실행을 불러오는 중입니다.</p></div>
 <div class="sidebar-footer"><button id="clear-filters" class="text-button">필터 초기화</button></div>
 </aside>

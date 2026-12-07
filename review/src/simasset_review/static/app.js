@@ -3,6 +3,7 @@ import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs
 import {codePointLength,invalidUnicode} from './unicode.mjs';
 import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime} from './comparison.mjs';
 import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
+import {MyReviewQueue,filterMyReviews,nextPendingReview,roundProgress,takeMyReviewPreference} from './my-review-queue.mjs';
 initializeLanguage();
 const $=selector=>document.querySelector(selector);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)setText(e,text);if(cls)e.className=cls;return e;};
@@ -15,7 +16,10 @@ const judgmentDrafts=new Map(), assetDrafts=new Map(), personalDrafts=new Map(),
 let allRuns=[],active=/^#[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice(1):null;
 let activeAsset=/^#asset-[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice(7):null;
 let loading=0,refreshTicket=0,queue='all',assetQueue='target',detailSection='metrics',noticeTimer,assetJudgments=new Map(),activeVariant=null;
-let view=(()=>{try{return localStorage.getItem('simasset-list-view')==='runs'?'runs':'assets';}catch{return 'assets';}})();
+let generalView=(()=>{try{return localStorage.getItem('simasset-list-view')==='runs'?'runs':'assets';}catch{return 'assets';}})();
+let view=generalView,myRoundId='',myFilter='all';
+const myQueue=new MyReviewQueue();
+const queueViewKey='simasset-my-review-view';
 let activeDialog=null;
 const chartRenderers=new Map();
 const chartObserver=new ResizeObserver(entries=>entries.forEach(({target})=>chartRenderers.get(target)?.()));
@@ -68,12 +72,20 @@ function notice(text,error=false){
 $('#notice button').onclick=()=>$('#notice').classList.remove('show');
 const session=new ReviewerSession(request,{
   changed(){
+    const wasMine=view==='mine';
+    resetMyReviewView();
+    if(wasMine){
+      activeAsset=active=activeVariant=null;
+      history.replaceState(null,'','#detail');
+    }
+    loading++;
     judgmentDrafts.clear();assetDrafts.clear();personalDrafts.clear();dirtyRuns.clear();detailSection='metrics';
     activeDialog?.close();$('#detail').replaceChildren();pruneCharts();
     renderReviewer(false);
     if(activeAsset)showAsset(activeAsset);
     else if(active)showRun(active);
     else refresh();
+    refreshMyReviews();
   },
   warn(show){
     const warning=$('#reviewer-warning'),message=m('5분 안에 평가 세션이 만료됩니다. 작성한 판정을 저장해주세요.');
@@ -108,14 +120,14 @@ function renderReviewer(picking){
 }
 function pickReviewer(){renderReviewer(true);$('#reviewer-controls select')?.focus();}
 async function changeReviewer(id){
-  const bar=$('#reviewer-bar'),detail=$('#detail');
-  bar.inert=detail.inert=true;
+  const bar=$('#reviewer-bar'),detail=$('#detail'),sidebar=$('.run-sidebar');
+  bar.inert=detail.inert=sidebar.inert=true;
   try{
     const changed=await session.change(id,()=>!dirtyRuns.size||window.confirm(t('저장하지 않은 실행·에셋 판정이 모두 사라집니다. 계속할까요?')));
     if(changed && !id)notice('평가를 종료했습니다. 공용 로그인은 유지됩니다.');
     if(!changed && session.writer)renderReviewer(false);
   }finally{
-    bar.inert=detail.inert=false;
+    bar.inert=detail.inert=sidebar.inert=false;
     $('#reviewer-controls button:not(:disabled)')?.focus();
   }
 }
@@ -164,6 +176,7 @@ async function refresh(){
     renderList();
     if(activeAsset)await showAsset(activeAsset);
     else if(active)await showRun(active);
+    else if(view==='mine')await openFirstMyReview();
     else if(runs.length){const asset=view==='assets'&&assetRows(runs,assetJudgments,{namespace:$('#namespace').value,queue:assetQueue})[0];if(asset)await showAsset(asset.variant_id);else await showRun((runs.find(r=>r.videos>0)||runs[0]).run_id);}
     else showEmpty('아직 가져온 실행이 없습니다.','결과 폴더를 가져오면 영상과 측정값이 여기에 표시됩니다.');
     await renderImports();
@@ -172,11 +185,94 @@ async function refresh(){
 }
 function showEmpty(title,text,retry=false){const e=node('div',undefined,'empty');e.append(node('div','◇','empty-symbol'),ui('h2',title),ui('p',text));if(retry)e.append(button('다시 불러오기',refresh));$('#detail').replaceChildren(e);}
 function setView(value){
-  view=value;try{localStorage.setItem('simasset-list-view',value);}catch{/* Optional preference. */}
+  if(value==='mine'&&!myQueue.rounds.length)return;
+  view=value;
+  if(value!=='mine'){
+    generalView=value;
+    try{localStorage.setItem('simasset-list-view',value);}catch{/* Optional preference. */}
+  }
+  const mine=value==='mine';
   document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===value)));
-  $('#asset-controls').hidden=value!=='assets';$('#run-controls').hidden=value!=='runs';setText($('#list-title'),m(value==='assets'?'에셋 목록':'실행 목록'));renderList();
+  $('#asset-controls').hidden=value!=='assets';
+  $('#run-controls').hidden=value!=='runs';
+  $('#my-review-controls').hidden=!mine;
+  $('#global-search').hidden=$('.sidebar-footer').hidden=$('#stats').hidden=mine;
+  setText($('#list-title'),m(mine?'내 평가 목록':value==='assets'?'에셋 목록':'실행 목록'));
+  renderList();
 }
-function openAsset(row){detailSection='metrics';showAsset(row.variant_id);}
+function selectedReviewRound(){return myQueue.rounds.find(round=>round.round_id===myRoundId);}
+function resetMyReviewView(){
+  myQueue.reset();myRoundId='';myFilter='all';
+  $('[data-view=mine]').hidden=true;
+  $('#my-review-round').replaceChildren();
+  setText($('#my-review-progress'),'');
+  try{sessionStorage.removeItem(queueViewKey);}catch{/* Optional preference. */}
+  if(view==='mine')setView(generalView);
+}
+async function refreshMyReviews(preference){
+  try{
+    if(!await myQueue.refresh(session,request))return;
+    const rounds=myQueue.rounds;
+    $('[data-view=mine]').hidden=!rounds.length;
+    if(!rounds.length){resetMyReviewView();return true;}
+    myRoundId=preference?.round??myRoundId;
+    if(!selectedReviewRound())myRoundId=rounds[0].round_id;
+    if(preference && ['all','pending','submitted'].includes(preference.filter))myFilter=preference.filter;
+    const select=$('#my-review-round');
+    select.replaceChildren(...rounds.map(round=>option(round.round_id,round.round_id)));
+    if(preference)setView('mine');
+    else if(view==='mine')renderMyReviews();
+    return true;
+  }catch(error){notice(error.message,true);}
+}
+async function refreshCurrentView(){
+  if(view!=='mine')return Promise.all([refreshMyReviews(),refresh()]);
+  const writer=session.writer,button=$('#refresh');
+  button.disabled=true;button.setAttribute('aria-busy','true');
+  try{
+    if(!await refreshMyReviews()||writer!==session.writer)return;
+    if(view==='mine'&&!selectedReviewRound()?.files.some(file=>file.variant_id===activeVariant))
+      await openFirstMyReview();
+    else if(activeAsset)await showAsset(activeAsset);
+    else if(active)await showRun(active);
+  }finally{
+    button.disabled=false;button.setAttribute('aria-busy','false');
+  }
+}
+function renderMyReviews(){
+  const round=selectedReviewRound(),rows=filterMyReviews(round,myFilter);
+  const {total,submitted,pending}=roundProgress(round);
+  $('#my-review-round').value=myRoundId;
+  $('#my-review-state').value=myFilter;
+  $('#my-review-next').disabled=!nextPendingReview(round,activeVariant);
+  setText($('#my-review-progress'),m('제출 {submitted} / {total} · 미제출 {pending}',{submitted,total,pending}));
+  $('#run-count').textContent=`${rows.length} / ${total}`;
+  const list=$('#run-list');
+  list.replaceChildren();
+  for(const row of rows){
+    const current=row.variant_id===activeVariant;
+    const item=button('',()=>openAsset(row),'run asset-row'+(current?' active':''));
+    item.setAttribute('aria-current',String(current));
+    attribute(item,'title',m('{asset}\n에셋 해시 {version}',{asset:row.asset,version:row.asset_hash}));
+    const name=node('div',undefined,'run-top');
+    name.append(userText('strong',row.asset),badge(row.submitted?'제출 완료':'미제출'));
+    item.append(name,node('small',versionText(row.asset_hash),'my-review-hash'));
+    list.append(item);
+  }
+  if(!rows.length)list.append(ui('p','선택한 상태에 해당하는 내 평가가 없습니다.','list-empty'));
+  scrollToCurrent();
+}
+function openFirstMyReview(){
+  const round=selectedReviewRound();
+  if(!round || round.files.some(file=>file.variant_id===activeVariant))return;
+  const [first]=filterMyReviews(round,myFilter);
+  if(first)return openAsset(first);
+  loading++;activeAsset=active=activeVariant=null;
+  history.replaceState(null,'','#detail');
+  $('#detail').setAttribute('aria-busy','false');
+  showEmpty('선택한 상태에 해당하는 내 평가가 없습니다.','제출 상태 필터를 바꿔주세요.');
+}
+function openAsset(row){detailSection='metrics';return showAsset(row.variant_id);}
 function renderAssets(){
   const rows=assetRows(allRuns,assetJudgments,{namespace:$('#namespace').value,queue:assetQueue,search:$('#search').value});
   const total=assetRows(allRuns,assetJudgments,{namespace:$('#namespace').value,queue:'all'}).length;
@@ -196,6 +292,7 @@ function scrollToCurrent(){
   if(selected){const list=$('#run-list'),item=selected.getBoundingClientRect(),bounds=list.getBoundingClientRect();if(item.bottom>bounds.bottom)list.scrollTop+=item.bottom-bounds.bottom;else if(item.top<bounds.top)list.scrollTop-=bounds.top-item.top;}
 }
 function renderList(){
+  if(view==='mine')return renderMyReviews();
   if(view==='assets')return renderAssets();
   const rows=filterRuns(allRuns,{asset:$('#asset').value,test:$('#test').value,version:$('#version').value,origin:$('#origin').value,seed:$('#seed').value,search:$('#search').value,queue});
   $('#run-count').textContent=`${rows.length} / ${allRuns.length}`;
@@ -436,7 +533,7 @@ async function showAsset(id){
   try{
     const [review,personal]=await Promise.all([request(path),
       request(path+'/personal-review',{headers:writer?.reviewer_id?session.headers(writer):{}})]);
-    if(ticket!==loading||writer!==session.writer)return;
+    if(ticket!==loading||writer!==session.writer||(writer?.reviewer_id&&!session.checkWriter(writer)))return;
     const s=review.summary,assignment=personal.assignment;
     let runs=allRuns.filter(r=>r.variant_id===id);
     if(personal.active)runs=assignment
@@ -678,7 +775,7 @@ function personalReviewForm(variantId,assignment){
       if(!saved||!session.checkWriter(writer))return;
       personalDrafts.delete(key);dirtyRuns.delete(key);
       notice('내 평가를 저장했습니다.');
-      if(form.isConnected)await showAsset(variantId);
+      await Promise.all([refreshMyReviews(),form.isConnected?showAsset(variantId):null]);
     }catch(error){
       saveFailure(error,form,()=>{personalDrafts.delete(key);dirtyRuns.delete(key);showAsset(variantId);});
     }finally{submit.disabled=false;setText(submit,text);}
@@ -743,12 +840,58 @@ async function renderImports(){
   rows.forEach(r=>{const article=node('article'),body=node('div');body.append(node('strong',r.source_namespace),ui('p',r.diagnostics.message||r.diagnostics.code||'파일 검증 완료'));article.append(badge(labels[r.status]||r.status,['conflict','invalid'].includes(r.status)?'error':''),body,node('small',date(r.created_at)));$('#imports').append(article);});
 }
 ['#asset','#test','#version','#origin','#seed','#namespace'].forEach(id=>$(id).onchange=renderList);
-$('#search').oninput=renderList;$('#clear-filters').onclick=clearFilters;$('#refresh').onclick=refresh;
+$('#search').oninput=renderList;$('#clear-filters').onclick=clearFilters;
+$('#refresh').onclick=refreshCurrentView;
 $('#run-queue').addEventListener('click',e=>{const b=e.target.closest('[data-queue]');if(b)setQueue(b.dataset.queue);});
 $('#asset-queue').addEventListener('click',e=>{const b=e.target.closest('[data-asset-queue]');if(b)setAssetQueue(b.dataset.assetQueue);});
-$('#view-switch').addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b)setView(b.dataset.view);});
+$('#view-switch').addEventListener('click',event=>{
+  const button=event.target.closest('[data-view]');
+  if(!button)return;
+  setView(button.dataset.view);
+  if(view==='mine')openFirstMyReview();
+});
+$('#my-review-round').onchange=event=>{
+  myRoundId=event.target.value;renderMyReviews();openFirstMyReview();
+};
+$('#my-review-state').onchange=event=>{myFilter=event.target.value;renderMyReviews();};
+$('#my-review-next').onclick=()=>{
+  const next=nextPendingReview(selectedReviewRound(),activeVariant);
+  if(!next)return;
+  myFilter='pending';renderMyReviews();openAsset(next);
+  $('#detail').focus();
+};
 setView(view);
 window.addEventListener('beforeunload',e=>{if(dirtyRuns.size){e.preventDefault();e.returnValue='';}});
+window.addEventListener('pagehide',()=>{
+  try{
+    const writer=session.writer;
+    if(view==='mine' && writer?.reviewer_id && Date.now()<session.deadline)
+      sessionStorage.setItem(queueViewKey,JSON.stringify({owner:writer.reviewer_id,round:myRoundId,filter:myFilter}));
+    else sessionStorage.removeItem(queueViewKey);
+  }catch{/* Optional preference. */}
+  if(view==='mine'){
+    // A page restored from the browser's back/forward cache needs a fresh
+    // session check before any private DOM is reconstructed.
+    myQueue.reset();loading++;
+    activeDialog?.close();
+    for(const selector of ['#my-review-round','#my-review-progress','#run-list','#detail'])$(selector).replaceChildren();
+    $('#run-count').textContent='—';
+    $('#my-review-next').disabled=true;
+  }
+});
+window.addEventListener('pageshow',async event=>{
+  if(!event.persisted||view!=='mine')return;
+  const writer=session.writer;
+  await refreshMyReviews();
+  if(writer!==session.writer)return;
+  if(activeAsset)showAsset(activeAsset);
+  else if(active)showRun(active);
+  else if(view==='mine')openFirstMyReview();
+  else refresh();
+});
 try{await session.open();}catch(error){notice(error.message,true);}
 renderReviewer(!session.writer);
+let queuePreference;
+try{queuePreference=takeMyReviewPreference(sessionStorage,queueViewKey,session.writer);}catch{/* Optional preference. */}
+await refreshMyReviews(queuePreference);
 refresh();

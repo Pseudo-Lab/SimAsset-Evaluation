@@ -195,3 +195,15 @@
 .personal-evidence-run small { color:var(--muted); }
 .personal-evidence-run label { display:flex; gap:6px; align-items:baseline; }
 .personal-evidence-run input[type=checkbox] { width:auto; margin:0; }
+
+#global-search[hidden],#stats[hidden],.sidebar-footer[hidden] { display:none; }
+#my-review-controls:not([hidden]) { display:grid; gap:6px; margin-bottom:10px; min-width:0; }
+#my-review-controls select { width:100%; text-overflow:ellipsis; }
+#my-review-progress { margin:2px 0; color:var(--muted); font-size:11px; }
+#my-review-next { white-space:normal; width:100%; padding:6px 8px; font-size:11px; }
+.my-review-hash { font-variant-numeric:tabular-nums; }
+@media(max-width:680px) {
+  #my-review-controls:not([hidden]) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #my-review-progress,#my-review-next { grid-column:1/-1; }
+  #my-review-next,#my-review-controls select { min-height:38px; }
+}
