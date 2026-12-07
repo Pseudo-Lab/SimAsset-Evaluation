@@ -13,17 +13,19 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle
+from .reviewers import InvalidSession, Selection, enabled
 
 # One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
 UPLOAD_FILES = 100
 UPLOAD_BYTES = 256 * 1024 * 1024
 UPLOAD_TAR_BYTES = UPLOAD_BYTES + 1024 * 1024
+STATIC_DIR = Path(__file__).with_name('static')
 
 
 def unpack_run(tar_path: Path, target: Path):
@@ -118,6 +120,14 @@ class AssetJudgment(Verdict):
     def reason_or_memo(self): return self.require_reason(self.memo)
 
 
+class ReviewerChoice(BaseModel):
+    reviewer_id: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,63}$')
+
+
+def selection(request: Request):
+    return Selection(request.headers.get('X-Reviewer-Browser', ''), request.headers.get('X-Reviewer-Session', ''))
+
+
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.load()
     app = FastAPI(title='SimAsset Review',version='0.1.0')
@@ -138,9 +148,46 @@ def create_app(settings: Settings | None = None):
             if urlsplit(origin).netloc != request.headers.get('host'):
                 return JSONResponse({'detail':'같은 화면에서 요청해주세요.'},status_code=403)
         result=await call_next(request)
+        if request.url.path.startswith('/api/reviewer-session'):
+            result.headers['Cache-Control']='no-store'
         result.headers['X-Content-Type-Options']='nosniff'
         result.headers['Referrer-Policy']='same-origin'
         return result
+
+    @app.exception_handler(InvalidSession)
+    async def invalid_session(request, error):
+        return JSONResponse({'detail':'평가자를 다시 선택해주세요.'}, status_code=403)
+
+    @app.get('/api/reviewer-session')
+    def reviewer_session(request: Request):
+        with settings.connect() as conn:
+            if not enabled(conn):
+                return {'enabled': False}
+            roster = conn.execute('SELECT reviewer_id,name FROM reviewers WHERE active ORDER BY reviewer_id').fetchall()
+            key = selection(request)
+            try:
+                session = key.check(conn) if key.token else None
+            except InvalidSession:
+                session = None
+            return {'enabled': True, 'reviewers': roster, 'session': session}
+
+    @app.post('/api/reviewer-session')
+    def choose_reviewer(request: Request, data: ReviewerChoice):
+        with settings.connect() as conn:
+            return selection(request).start(conn, data.reviewer_id)
+
+    @app.post('/api/reviewer-session/activity')
+    def reviewer_activity(request: Request):
+        with settings.connect() as conn:
+            if not enabled(conn):
+                raise InvalidSession
+            return selection(request).check(conn, touch=True)
+
+    @app.delete('/api/reviewer-session')
+    def end_review(request: Request):
+        with settings.connect() as conn:
+            selection(request).end(conn)
+        return {'session': None}
 
     def artifact(artifact_id):
         with settings.connect() as conn:
@@ -198,8 +245,8 @@ def create_app(settings: Settings | None = None):
         return {'points':rows,'units':units}
 
     @app.post('/api/runs/{run_id}/judgments',status_code=201)
-    def judge(run_id:UUID,data:Judgment):
-        try: return add_judgment(settings,run_id,data.model_dump())
+    def judge(run_id:UUID,data:Judgment,request:Request):
+        try: return add_judgment(settings,run_id,data.model_dump(),selection(request))
         except KeyError as e: raise HTTPException(404,str(e)) from e
         except ValueError as e: raise HTTPException(409,str(e)) from e
 
@@ -210,8 +257,8 @@ def create_app(settings: Settings | None = None):
         return review
 
     @app.post('/api/variants/{variant_id}/judgments',status_code=201)
-    def judge_asset(variant_id:UUID,data:AssetJudgment):
-        try: return add_asset_judgment(settings,variant_id,data.model_dump())
+    def judge_asset(variant_id:UUID,data:AssetJudgment,request:Request):
+        try: return add_asset_judgment(settings,variant_id,data.model_dump(),selection(request))
         except KeyError as e: raise HTTPException(404,str(e)) from e
         except ValueError as e: raise HTTPException(409,str(e)) from e
 
@@ -247,9 +294,21 @@ def create_app(settings: Settings | None = None):
         with settings.connect() as conn: conn.execute('SELECT 1')
         return {'status':'ok','scope':'local-prototype'}
 
-    static=Path(__file__).with_name('static')
-    app.mount('/static',StaticFiles(directory=static),name='static')
+    # Give the whole UI a new path when any file changes. Relative module
+    # imports and CSS URLs then inherit the same version as the entry point.
+    fingerprint = hashlib.sha256()
+    for path in sorted(p for p in STATIC_DIR.rglob('*') if p.is_file()):
+        fingerprint.update(path.relative_to(STATIC_DIR).as_posix().encode() + b'\0')
+        fingerprint.update(hashlib.sha256(path.read_bytes()).digest())
+    static_path = f'/static/v-{fingerprint.hexdigest()[:16]}'
+    html = (STATIC_DIR/'index.html').read_text(encoding='utf-8')
+    html = html.replace('"/static/', f'"{static_path}/')
 
     @app.get('/')
-    def index(): return FileResponse(static/'index.html')
+    @app.api_route('/static/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
+    def index():
+        return HTMLResponse(html, headers={'Cache-Control': 'no-store'})
+
+    app.mount(static_path, StaticFiles(directory=STATIC_DIR), name='versioned_static')
+    app.mount('/static', StaticFiles(directory=STATIC_DIR), name='static')
     return app

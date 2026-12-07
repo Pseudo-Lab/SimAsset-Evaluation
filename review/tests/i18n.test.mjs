@@ -19,7 +19,7 @@ test('English and Korean labels preserve interpolation values',()=>{
   assert.equal(t('source_{original}',{},'en'),'source_{original}');
 });
 test('all literal Korean UI messages have an English entry',async()=>{
-  for(const file of ['app.js','view-model.mjs']){
+  for(const file of ['app.js','view-model.mjs','reviewer-session.mjs']){
     const source=await readFile(new URL('../src/simasset_review/static/'+file,import.meta.url),'utf8');
     const keys=[...source.matchAll(/'([^'\n]*[가-힣][^'\n]*)'/g)].map(m=>m[1].replace(/\\n/g,'\n'));
     assert.deepEqual([...new Set(keys)].filter(key=>!(key in english)),[],file);

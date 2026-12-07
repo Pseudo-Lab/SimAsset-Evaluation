@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import csv
 import json
 from pathlib import Path
@@ -12,20 +13,25 @@ from simasset_review.bundle import FIELDS, TS_FIELDS, TS_UNITS
 from simasset_review.db import Settings, initialize
 
 
-@pytest.fixture(scope='session')
-def database(tmp_path_factory):
+@contextmanager
+def disposable_database(state):
     main = Settings.load()
     name = 'simasset_review_test_' + uuid4().hex[:12]
     # A fresh database owned by this test only; no DELETE/TRUNCATE on the prototype.
     with psycopg.connect(main.dsn, autocommit=True) as admin:
         admin.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(name)))
-    settings = Settings(tmp_path_factory.mktemp('review-state'), make_conninfo(main.dsn, dbname=name))
-    initialize(settings)
     try:
-        yield settings
+        yield Settings(state, make_conninfo(main.dsn, dbname=name))
     finally:
         with psycopg.connect(main.dsn, autocommit=True) as admin:
             admin.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(sql.Identifier(name)))
+
+
+@pytest.fixture(scope='session')
+def database(tmp_path_factory):
+    with disposable_database(tmp_path_factory.mktemp('review-state')) as settings:
+        initialize(settings)
+        yield settings
 
 
 @pytest.fixture

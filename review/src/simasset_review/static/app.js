@@ -2,6 +2,7 @@ import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabe
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
 import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime} from './comparison.mjs';
+import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 initializeLanguage();
 const $=selector=>document.querySelector(selector);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)setText(e,text);if(cls)e.className=cls;return e;};
@@ -53,7 +54,10 @@ function savedReviewer(){try{return localStorage.getItem('simasset-reviewer')||'
 async function request(path,options={}){
   const response=await fetch(path,options);
   const data=await response.json().catch(()=>null);
-  if(!response.ok)throw Error(typeof data?.detail==='string'?data.detail:response.status===422?'입력 내용을 확인해주세요. 길이 제한이나 지원하지 않는 제어 문자가 있는지 확인해주세요.':'요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.');
+  if(!response.ok){
+    const message=typeof data?.detail==='string'?data.detail:response.status===422?'입력 내용을 확인해주세요. 길이 제한이나 지원하지 않는 제어 문자가 있는지 확인해주세요.':'요청을 처리하지 못했습니다. 잠시 후 다시 시도해주세요.';
+    throw Object.assign(Error(message),{status:response.status});
+  }
   return data;
 }
 function notice(text,error=false){
@@ -62,6 +66,79 @@ function notice(text,error=false){
   noticeTimer=setTimeout(()=>$('#notice').classList.remove('show'),8000);
 }
 $('#notice button').onclick=()=>$('#notice').classList.remove('show');
+const session=new ReviewerSession(request,{
+  changed(){
+    judgmentDrafts.clear();assetDrafts.clear();dirtyRuns.clear();detailSection='metrics';
+    activeDialog?.close();$('#detail').replaceChildren();pruneCharts();
+    renderReviewer(false);
+    if(activeAsset)showAsset(activeAsset);
+    else if(active)showRun(active);
+    else refresh();
+  },
+  warn(show){
+    const warning=$('#reviewer-warning'),message=m('5분 안에 평가 세션이 만료됩니다. 작성한 판정을 저장해주세요.');
+    if(show&&!warning.textContent)notice(message);
+    setText(warning,show?message:'');
+  },
+  failed:message=>notice(message,true),
+});
+function renderReviewer(picking){
+  const bar=$('#reviewer-bar'),controls=$('#reviewer-controls'),writer=session.writer;
+  bar.hidden=!session.enabled;
+  if(bar.hidden)return;
+  controls.replaceChildren();
+  if(!session.browser || !session.reviewers.length){
+    controls.append(ui('span','평가자 선택을 사용할 수 없어 조회만 가능합니다.'),button('다시 불러오기',()=>location.reload()));
+    return;
+  }
+  if(writer)controls.append(ui('span','평가자'),userText('strong',writer.name));
+  else controls.append(ui('strong','조회 전용'));
+  if(picking){
+    const select=node('select');attribute(select,'aria-label',m('평가자 선택'));select.autocomplete='off';
+    select.add(option(m('본인을 선택해주세요.'),''));
+    for(const r of session.reviewers)if(r.reviewer_id!==writer?.reviewer_id)select.add(option(r.name,r.reviewer_id));
+    const start=button(writer?'평가자 전환':'평가 시작',()=>changeReviewer(select.value),'primary');
+    start.disabled=true;select.onchange=()=>{start.disabled=!select.value;};
+    controls.append(select,start,button(writer?'취소':'조회만 하기',()=>{renderReviewer(false);controls.querySelector('button')?.focus();}),
+      ui('small','다른 이름으로 전환하면 이 브라우저의 다른 탭에서도 미저장 입력이 사라집니다.'));
+  }else{
+    if(!writer || session.reviewers.length>1)controls.append(button(writer?'평가자 바꾸기':'평가자 선택',pickReviewer));
+    if(writer)controls.append(button('평가 종료',()=>changeReviewer(null)),ui('small','종료하면 다른 탭의 평가도 끝납니다. 공용 로그인은 유지됩니다.'));
+  }
+}
+function pickReviewer(){renderReviewer(true);$('#reviewer-controls select')?.focus();}
+async function changeReviewer(id){
+  const bar=$('#reviewer-bar'),detail=$('#detail');
+  bar.inert=detail.inert=true;
+  try{
+    const changed=await session.change(id,()=>!dirtyRuns.size||window.confirm(t('저장하지 않은 실행·에셋 판정이 모두 사라집니다. 계속할까요?')));
+    if(changed && !id)notice('평가를 종료했습니다. 공용 로그인은 유지됩니다.');
+    if(!changed && session.writer)renderReviewer(false);
+  }finally{
+    bar.inert=detail.inert=false;
+    $('#reviewer-controls button:not(:disabled)')?.focus();
+  }
+}
+function browsing(card){
+  if(session.browser && session.reviewers.length)card.append(ui('p','조회 전용입니다. 판정을 저장하려면 본인을 선택해주세요.','hint'),button('평가자 선택',pickReviewer));
+  else card.append(ui('p','평가자 선택을 사용할 수 없어 조회만 가능합니다.','hint'));
+  return card;
+}
+function reviewerField(writer,draft){
+  const label=ui('label','평가자'),input=node('input');
+  input.name='reviewer';input.required=true;multilingual(input,100);
+  input.readOnly=Boolean(writer.reviewer_id);
+  input.value=writer.name??draft.reviewer??savedReviewer();
+  attribute(input,'placeholder',m('이름'));label.append(input);
+  return {label,input};
+}
+function saveFailure(error,form,discard){
+  notice(error.message,true);
+  if(error.status!==409 || !session.enabled || form.querySelector('.reload-judgment'))return;
+  form.append(button('이 입력을 버리고 최신 판정 불러오기',()=>{
+    if(form.isConnected)discard();
+  },'reload-judgment'));
+}
 function optionFilter(id,values,label,display=v=>v){
   const select=$(id),old=select.value;select.replaceChildren(option(m(label),''));
   [...new Set(values)].sort().forEach(v=>select.add(option(display(v),v)));
@@ -424,8 +501,9 @@ function judgmentHistory(d){
     const h=node('article',undefined,'history'),top=node('div',undefined,'history-top');top.append(badge(outcomes[j.outcome],j.outcome),userText('strong',j.reviewer));if(!j.current)top.append(ui('small','이전 판정'));
     const context=node('small');if(j.criterion_key!=='overall')context.append(userText('bdi',j.criterion_key),document.createTextNode(' · '));context.append(userText('bdi',j.protocol_version),document.createTextNode(' · '),node('span',date(j.reviewed_at)));
     h.append(top);if(j.reasons?.length)h.append(node('p',reasonText(j.reasons),'history-reasons'));if(j.rationale)h.append(userText('p',j.rationale));h.append(context);
-    if(j.current&&j.criterion_key==='overall')h.append(button('이 판정 수정',async()=>{
-      judgmentDrafts.set(d.run_id,{reviewer:j.reviewer,outcome:j.outcome,reasons:j.reasons||[],rationale:j.rationale,protocol_version:j.protocol_version,evidence_ids:j.evidence_ids||[]});dirtyRuns.delete(d.run_id);
+    if(j.current&&j.criterion_key==='overall'&&canReviseRun(session.writer,j))h.append(button('이 판정 수정',async()=>{
+      if(!canReviseRun(session.writer,j))return;
+      judgmentDrafts.set(d.run_id,{reviewer:j.reviewer,outcome:j.outcome,reasons:j.reasons||[],rationale:j.rationale,protocol_version:j.protocol_version,evidence_ids:j.evidence_ids||[],supersedes_judgment_id:j.judgment_id});dirtyRuns.delete(d.run_id);
       activeDialog?.close();await showRun(d.run_id);$('#detail [name=rationale]')?.focus();
     },'edit-judgment'));section.append(h);
   });return section;
@@ -466,18 +544,27 @@ function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick}){
   return {nodes:[radios,box,memoLabel,counter],sync};
 }
 function judgmentForm(d){
+  const writer=session.writer;
   const draft=judgmentDrafts.get(d.run_id)||{},form=node('form',undefined,'verdict-card');
   const heading=node('div',undefined,'form-heading'),state=ui('span',dirtyRuns.has(d.run_id)?'미저장':'','draft-state'+(dirtyRuns.has(d.run_id)?' dirty':''));heading.append(ui('h3','실행 판정 · 선택'),state);
   form.append(heading);
-  const reviewerLabel=ui('label','평가자'),reviewer=node('input');reviewer.name='reviewer';reviewer.required=true;multilingual(reviewer,100);reviewer.value=draft.reviewer??savedReviewer();attribute(reviewer,'placeholder',m('이름'));reviewerLabel.append(reviewer);
+  if(!writer)return browsing(form);
+  if(writer.reviewer_id)form.autocomplete='off';
+  const {label:reviewerLabel,input:reviewer}=reviewerField(writer,draft);
   const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.rationale||'',memoName:'rationale',includePick:d.test_type==='pick'});
   const criterion=ui('label','판정 기준 버전'),version=node('input');version.name='protocol_version';version.value=draft.protocol_version??'review-draft-1';version.required=true;multilingual(version,100);criterion.append(version);
   const evidence=node('details',undefined,'evidence'),evidenceTitle=ui('summary','기준·근거');evidence.append(evidenceTitle,criterion);
   d.artifacts.filter(a=>['video','screenshot','trajectory'].includes(a.artifact_type)).forEach(a=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='evidence';check.value=a.artifact_id;check.checked=(draft.evidence_ids||[]).includes(a.artifact_id);label.append(check,node('span',a.filename));evidence.append(label);});
-  const submit=ui('button','판정 저장','primary'),context=node('p',undefined,'save-context');submit.type='submit';
-  const current=()=>d.judgments.find(j=>j.current&&j.reviewer===reviewer.value.trim()&&j.protocol_version===version.value.trim()&&j.criterion_key==='overall');
+  const saveLabel=writer.name?m('{reviewer} · 실행 판정 저장',{reviewer:writer.name}):m('판정 저장');
+  const submit=ui('button',saveLabel,'primary'),context=node('p',undefined,'save-context');submit.type='submit';
+  const current=()=>d.judgments.find(j=>j.current && canReviseRun(writer,j)
+    && (writer.reviewer_id || j.reviewer===reviewer.value.trim())
+    && j.protocol_version===version.value.trim() && j.criterion_key==='overall');
   const remember=(dirty=false)=>{
+    if(writer!==session.writer)return;
     const f=fields.sync(),value={reviewer:reviewer.value,outcome:f.outcome,reasons:f.reasons,rationale:f.memo,criterion_key:'overall',protocol_version:version.value,evidence_ids:[...form.querySelectorAll('[name=evidence]:checked')].map(x=>x.value)};
+    const base=draft.protocol_version===value.protocol_version?draft:{};
+    value.supersedes_judgment_id=revisionBase(writer,base,'supersedes_judgment_id',current()?.judgment_id);
     judgmentDrafts.set(d.run_id,value);if(dirty){dirtyRuns.add(d.run_id);setText(state,m('미저장'));state.classList.add('dirty');}
     setText(context,m(current()?'현재 판정을 수정하며, 이전 기록은 보존합니다.':'새 판정으로 기록합니다.'));
     setText(evidenceTitle,m('기준·근거 · {count}개 선택',{count:value.evidence_ids.length}));return value;
@@ -485,14 +572,18 @@ function judgmentForm(d){
   form.append(reviewerLabel,...fields.nodes,evidence,submit,context);
   form.addEventListener('input',()=>remember(true));form.addEventListener('change',()=>remember(true));remember();
   form.onsubmit=async e=>{
-    e.preventDefault();remember();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
-    const value=remember(),name=value.reviewer.trim(),protocol=value.protocol_version.trim(),previous=current();
+    e.preventDefault();if(writer!==session.writer||submit.disabled)return;
+    const value=remember();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
+    value.protocol_version=value.protocol_version.trim();
     try{
-      await request('/api/runs/'+d.run_id+'/judgments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...value,reviewer:name,protocol_version:protocol,supersedes_judgment_id:previous?.judgment_id||null})});
-      judgmentDrafts.set(d.run_id,{...value,reviewer:name,protocol_version:protocol});dirtyRuns.delete(d.run_id);
-      try{localStorage.setItem('simasset-reviewer',name);}catch{/* The judgment is already saved; browser preferences are optional. */}
+      const saved=await session.save(writer,'/api/runs/'+d.run_id+'/judgments',value);
+      if(!saved || !session.checkWriter(writer))return;
+      judgmentDrafts.set(d.run_id,{...value,reviewer:value.reviewer.trim(),supersedes_judgment_id:saved.judgment_id});dirtyRuns.delete(d.run_id);
       notice('판정과 근거를 저장했습니다.');await refresh();
-    }catch(error){notice(error.message,true);submit.disabled=false;setText(submit,m('판정 저장'));}
+    }catch(error){saveFailure(error,form,()=>{
+      judgmentDrafts.delete(d.run_id);dirtyRuns.delete(d.run_id);showRun(d.run_id);
+    });}
+    finally{submit.disabled=false;setText(submit,saveLabel);}
   };
   return form;
 }
@@ -505,29 +596,46 @@ function assetJudgmentItem(j,label){
 }
 // One judgment per asset file: the latest saved row is the asset's judgment.
 function assetForm(d){
-  const {summary:s,history}=d.asset_review,key='asset:'+d.variant_id,form=node('form',undefined,'verdict-card asset-card');
-  // A revision starts from the current asset judgment rather than a blank form.
-  const draft=assetDrafts.get(d.variant_id)||(s.judgment_id?{outcome:s.outcome,reasons:s.details?.reasons||[],memo:s.details?.memo||''}:{});
+  const writer=session.writer,{summary:s,history}=d.asset_review,key='asset:'+d.variant_id,form=node('form',undefined,'verdict-card asset-card');
+  // Asset assessments share one latest row, including when the pilot is off.
+  const prefill=writer && s.judgment_id && (!writer.reviewer_id || writer.reviewer_id===s.reviewer_id);
+  const draft=assetDrafts.get(d.variant_id)||(prefill?{outcome:s.outcome,reasons:s.details?.reasons||[],memo:s.details?.memo||''}:{});
   const heading=node('div',undefined,'form-heading'),state=ui('span',dirtyRuns.has(key)?'미저장':'','draft-state'+(dirtyRuns.has(key)?' dirty':''));heading.append(ui('h3',s.judgment_id?'에셋 판정 수정':'에셋 판정'),state);
   const scope=node('p',undefined,'hint');scope.append(userText('bdi',s.asset),document.createTextNode(' · '),node('span',m(versionText(s.asset_version))));
   form.append(heading,scope,ui('p',m('실행 판정 · 통과 {pass} · 불통과 {fail} · 보류 {hold} · 미판정 {none}',{pass:s.pass_runs,fail:s.fail_runs,hold:s.inconclusive_runs,none:s.runs-s.reviewed_runs}),'hint asset-counts'));
   if(s.fail_runs)form.append(ui('p','불통과 실행이 있습니다. 확인한 뒤 판정해주세요.','asset-warning'));
-  const reviewerLabel=ui('label','평가자'),reviewer=node('input');reviewer.name='reviewer';reviewer.required=true;multilingual(reviewer,100);reviewer.value=draft.reviewer??savedReviewer();attribute(reviewer,'placeholder',m('이름'));reviewerLabel.append(reviewer);
+  function appendHistory(){
+    if(history.length>1){const older=node('details',undefined,'evidence');older.append(ui('summary',m('이전 에셋 판정 {count}',{count:history.length-1})));history.slice(1).forEach(j=>older.append(assetJudgmentItem(j)));form.append(older);}
+  }
+  if(!writer){browsing(form);appendHistory();return form;}
+  if(writer.reviewer_id)form.autocomplete='off';
+  const {label:reviewerLabel,input:reviewer}=reviewerField(writer,draft);
   const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.memo||'',memoName:'memo',includePick:true});
-  const submit=ui('button','에셋 판정 저장','primary');submit.type='submit';
+  const saveLabel=writer.name?m('{reviewer} · 에셋 판정 저장',{reviewer:writer.name}):m('에셋 판정 저장');
+  const submit=ui('button',saveLabel,'primary');submit.type='submit';
   form.append(reviewerLabel,...fields.nodes,submit,ui('p','최신 판정이 에셋 판정이 되고, 이전 판정은 이력으로 남습니다.','save-context'));
-  if(history.length>1){const older=node('details',undefined,'evidence');older.append(ui('summary',m('이전 에셋 판정 {count}',{count:history.length-1})));history.slice(1).forEach(j=>older.append(assetJudgmentItem(j)));form.append(older);}
-  const remember=(dirty=false)=>{const value={reviewer:reviewer.value,...fields.sync()};assetDrafts.set(d.variant_id,value);if(dirty){dirtyRuns.add(key);setText(state,m('미저장'));state.classList.add('dirty');}return value;};
+  appendHistory();
+  const latest=revisionBase(writer,draft,'latest_judgment_id',s.judgment_id);
+  const remember=(dirty=false)=>{
+    if(writer!==session.writer)return;
+    const value={reviewer:reviewer.value,...fields.sync(),latest_judgment_id:latest};
+    if(dirty || !writer.reviewer_id)assetDrafts.set(d.variant_id,value);
+    if(dirty){dirtyRuns.add(key);setText(state,m('미저장'));state.classList.add('dirty');}
+    return value;
+  };
   form.addEventListener('input',()=>remember(true));form.addEventListener('change',()=>remember(true));remember();
   form.onsubmit=async e=>{
-    e.preventDefault();remember();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
-    const value=remember(),name=value.reviewer.trim();
+    e.preventDefault();if(writer!==session.writer||submit.disabled)return;
+    const value=remember();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
     try{
-      await request('/api/variants/'+d.variant_id+'/judgments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...value,reviewer:name,latest_judgment_id:s.judgment_id||null})});
+      const saved=await session.save(writer,'/api/variants/'+d.variant_id+'/judgments',value);
+      if(!saved || !session.checkWriter(writer))return;
       assetDrafts.delete(d.variant_id);dirtyRuns.delete(key);
-      try{localStorage.setItem('simasset-reviewer',name);}catch{/* The judgment is already saved; browser preferences are optional. */}
       notice('에셋 판정을 저장했습니다.');await refresh();
-    }catch(error){notice(error.message,true);submit.disabled=false;setText(submit,m('에셋 판정 저장'));}
+    }catch(error){saveFailure(error,form,()=>{
+      assetDrafts.delete(d.variant_id);dirtyRuns.delete(key);showAsset(d.variant_id);
+    });}
+    finally{submit.disabled=false;setText(submit,saveLabel);}
   };
   return form;
 }
@@ -543,4 +651,6 @@ $('#asset-queue').addEventListener('click',e=>{const b=e.target.closest('[data-a
 $('#view-switch').addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b)setView(b.dataset.view);});
 setView(view);
 window.addEventListener('beforeunload',e=>{if(dirtyRuns.size){e.preventDefault();e.returnValue='';}});
+try{await session.open();}catch(error){notice(error.message,true);}
+renderReviewer(!session.writer);
 refresh();

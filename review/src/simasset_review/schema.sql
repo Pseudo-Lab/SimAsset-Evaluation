@@ -70,6 +70,25 @@ CREATE TABLE IF NOT EXISTS asset_judgments (
  reviewer text NOT NULL, details jsonb NOT NULL,
  reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- The optional picker is enabled only by the local roster command. Never infer
+-- ownership of a free-text judgment from a matching display name.
+CREATE TABLE IF NOT EXISTS reviewer_settings (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ enabled boolean NOT NULL DEFAULT false
+);
+INSERT INTO reviewer_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS reviewers (
+ reviewer_id text PRIMARY KEY, name text NOT NULL UNIQUE, active boolean NOT NULL
+);
+ALTER TABLE run_judgments ADD COLUMN IF NOT EXISTS reviewer_id text REFERENCES reviewers;
+ALTER TABLE asset_judgments ADD COLUMN IF NOT EXISTS reviewer_id text REFERENCES reviewers;
+CREATE TABLE IF NOT EXISTS reviewer_sessions (
+ token_hash text PRIMARY KEY, browser_id text NOT NULL,
+ reviewer_id text NOT NULL REFERENCES reviewers,
+ started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ last_active_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS reviewer_sessions_browser ON reviewer_sessions(browser_id);
 CREATE TABLE IF NOT EXISTS import_attempts (
  attempt_id uuid PRIMARY KEY, source_path text NOT NULL, source_namespace text NOT NULL,
  bundle_sha256 text, run_id uuid REFERENCES test_runs,

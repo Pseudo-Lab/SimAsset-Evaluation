@@ -5,12 +5,17 @@ from pathlib import Path
 from .db import Settings, initialize, import_bundle
 from .batch import audit, discover
 from .bundle import InvalidBundle
+from .reviewers import configure, read_roster
 
 
 def main():
     parser=argparse.ArgumentParser(description='SimAsset 결과 가져오기·조회·판정')
     sub=parser.add_subparsers(dest='command',required=True)
     sub.add_parser('init-db')
+    picker=sub.add_parser('reviewers',help='평가자 선택 시범 설정과 기존 선택 초기화')
+    mode=picker.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--enable',type=Path,metavar='ROSTER.json',help='활성 평가자 전체 명단을 적용합니다.')
+    mode.add_argument('--disable',action='store_true',help='기존 자유 입력 방식으로 돌아갑니다.')
     imp=sub.add_parser('import')
     imp.add_argument('paths',nargs='+',type=Path)
     imp.add_argument('--namespace',required=True)
@@ -35,6 +40,13 @@ def main():
     settings=Settings.load()
     if args.command=='init-db':
         initialize(settings); print('로컬 review 스키마 준비 완료')
+    elif args.command=='reviewers':
+        try:
+            roster=None if args.disable else read_roster(args.enable)
+            configure(settings,roster)
+        except (ValueError,OSError) as error:
+            parser.error(str(error))
+        print('평가자 선택 시범 꺼짐' if roster is None else f'평가자 선택 시범 켜짐 · {len(roster)}명')
     elif args.command=='import':
         paths=discover(args.paths,args.recursive)
         results=[]
