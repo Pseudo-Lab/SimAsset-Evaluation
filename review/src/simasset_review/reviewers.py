@@ -17,7 +17,11 @@ class InvalidSession(Exception):
 
 def read_roster(path):
     """Validate a complete active roster before changing anything in the DB."""
-    rows = json.loads(path.read_text(encoding='utf-8'))
+    return parse_roster(json.loads(path.read_text(encoding='utf-8')))
+
+
+def parse_roster(rows):
+    """The same checks for a roster file and for the operator page."""
     if not isinstance(rows, list) or not rows:
         raise ValueError('활성 평가자 명단이 비어 있습니다.')
     roster = {}
