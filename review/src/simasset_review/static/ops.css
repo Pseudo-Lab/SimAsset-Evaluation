@@ -1,0 +1,41 @@
+/* Operator page: three stacked panels on the review page's tokens. */
+.ops { max-width:1200px; margin:0 auto; padding:16px 20px 40px; }
+.ops .overview { height:auto; margin-bottom:14px; }
+.ops-section { margin-bottom:16px; }
+.ops-section .panel-heading { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.ops-section .panel-heading h2 { font-size:15px; }
+.ops-section .panel-heading small { color:var(--muted); font-size:11px; }
+.ops-body { padding:12px 14px 14px; }
+#ops-notice { margin:0 0 12px; padding:8px 12px; border-radius:6px; white-space:pre-line; font-size:12px; }
+#ops-notice.ops-ok, .ops-preview .ops-ok { color:var(--accent); }
+#ops-notice.ops-ok { background:var(--selected); border:1px solid var(--accent-border); }
+.ops-table { width:100%; border-collapse:collapse; font-size:12px; }
+.ops-table th, .ops-table td { padding:6px 8px; border-bottom:1px solid var(--subtle); text-align:left; vertical-align:middle; }
+.ops-table th { color:var(--faint); font-weight:500; font-size:11px; }
+.ops-table input:not([type=checkbox]) { width:100%; margin:0; padding:5px 8px; font-size:12px; }
+.ops-table .ops-actions { margin:0; justify-content:flex-end; }
+.mono { font-family:ui-monospace,SFMono-Regular,monospace; font-size:11px; }
+.ops-people { color:var(--muted); font-size:11px; }
+.ops-row { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:10px; }
+.ops-row>label { display:flex; flex-direction:column; gap:4px; font-size:11px; color:var(--muted); min-width:200px; }
+.ops-row input, .ops-row select { margin:0; padding:6px 8px; font-size:12px; }
+.ops-row input[type=search] { flex:1; min-width:200px; }
+.ops-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.ops-actions button, .ops-row button { padding:6px 12px; font-size:12px; }
+.ops-fieldset { border:1px solid var(--border); border-radius:7px; padding:10px 12px 12px; margin:0 0 12px; }
+.ops-fieldset legend { padding:0 6px; font-size:12px; font-weight:600; }
+.ops-fieldset .ops-row:first-of-type { margin-top:2px; }
+.ops-list { max-height:260px; overflow:auto; margin-top:8px; display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:2px 12px; scrollbar-width:thin; }
+.ops-checks { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin-top:6px; }
+.ops-label { min-width:40px; color:var(--muted); font-size:11px; }
+.ops-check { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:2px 0; cursor:pointer; overflow-wrap:anywhere; }
+.ops-check input { width:auto; margin:0; }
+.ops-fieldset>label { display:inline-flex; align-items:center; gap:8px; margin-top:8px; font-size:12px; }
+.ops-fieldset>label input[type=number] { width:70px; margin:0; padding:5px 8px; }
+.ops-fieldset .hint { margin:8px 0 0; font-size:11px; }
+.ops-preview { border-top:1px solid var(--border); padding-top:10px; font-size:12px; }
+.ops-preview p { margin:4px 0; }
+@media(max-width:700px) { .ops { padding:12px; } .ops-table { display:block; overflow-x:auto; } }
+.ops-row>input { flex:1; width:auto; min-width:160px; }
+.ops-row>input:first-child { flex:0 1 240px; }
+.ops-builder { margin-top:14px; }

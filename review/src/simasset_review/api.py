@@ -23,10 +23,11 @@ from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
 from .decisions import DecisionForbidden, decision_state, record_team_review
 from .independent_reviews import (
-    ROUND_ID_PATTERN, ReviewUnavailable, read_my_review_queue,
+    ROUND_ID_PATTERN, ReviewUnavailable, RoundManifest, apply_round, close_round, read_my_review_queue, round_candidates,
     read_personal_review, read_publication, read_shared_detail, read_shared_queue, save_personal_review,
 )
-from .reviewers import InvalidSession, Selection, enabled
+from .ops import read_operations
+from .reviewers import InvalidSession, Selection, configure, enabled, parse_roster
 
 # One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
 UPLOAD_FILES = 100
@@ -134,6 +135,13 @@ class ReviewerChoice(BaseModel):
     reviewer_id: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,63}$')
 
 
+class RosterChange(BaseModel):
+    """enabled=false turns the pilot off; otherwise the whole active roster, as in a roster file."""
+    model_config = ConfigDict(extra='forbid')
+    enabled: bool
+    reviewers: list[dict] = Field(default_factory=list, max_length=200)
+
+
 class EvidencePoint(BaseModel):
     model_config = ConfigDict(extra='forbid')
     artifact_id: UUID
@@ -228,7 +236,7 @@ def create_app(settings: Settings | None = None):
                                     headers={'Cache-Control':'no-store'})
         result=await call_next(request)
         path = request.url.path
-        if (path.startswith(('/api/reviewer-session','/api/variants/'))
+        if (path.startswith(('/api/reviewer-session','/api/variants/','/api/ops'))
                 or path in ('/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue','/api/shared-review-queue')
                 or (path.startswith('/api/runs/') and path.count('/')==3)):
             result.headers['Cache-Control']='no-store'
@@ -430,6 +438,39 @@ def create_app(settings: Settings | None = None):
                 raise HTTPException(422,f'결과 묶음을 열 수 없습니다: {e}') from e
             return await run_in_threadpool(import_bundle,settings,run,namespace,origin,'upload:'+source)
 
+    # Operator page. The same functions as `simasset-review reviewers` / `review-rounds`.
+    @app.get('/api/ops')
+    def operations():
+        return read_operations(settings)
+
+    @app.put('/api/ops/reviewers')
+    def operations_reviewers(data: RosterChange):
+        try:
+            configure(settings, parse_roster(data.reviewers) if data.enabled else None)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        return read_operations(settings)
+
+    @app.get('/api/ops/candidates')
+    def operations_candidates(namespace: str = Query(min_length=1, max_length=128)):
+        return round_candidates(settings, namespace)
+
+    @app.post('/api/ops/rounds')
+    def operations_round(manifest: RoundManifest, check: bool = False):
+        try:
+            apply_round(settings, manifest, check_only=check)
+        except (ValueError, OSError) as error:
+            raise HTTPException(409, str(error)) from error
+        return {'round_id': manifest.round_id, 'targets': len(manifest.targets), 'checked': check}
+
+    @app.post('/api/ops/rounds/{round_id}/{action}')
+    def operations_close(round_id: str, action: Literal['close', 'hold']):
+        try:
+            close_round(settings, round_id, hold=action == 'hold')
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        return read_operations(settings)
+
     @app.get('/api/health')
     def health():
         with settings.connect() as conn: conn.execute('SELECT 1')
@@ -449,6 +490,12 @@ def create_app(settings: Settings | None = None):
     @app.api_route('/static/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
     def index():
         return HTMLResponse(html, headers={'Cache-Control': 'no-store'})
+
+    ops_html = (STATIC_DIR/'ops.html').read_text(encoding='utf-8').replace('"/static/', f'"{static_path}/')
+
+    @app.get('/ops', include_in_schema=False)
+    def ops_page():
+        return HTMLResponse(ops_html, headers={'Cache-Control': 'no-store'})
 
     app.mount(static_path, StaticFiles(directory=STATIC_DIR), name='versioned_static')
     app.mount('/static', StaticFiles(directory=STATIC_DIR), name='static')
