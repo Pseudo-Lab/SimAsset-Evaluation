@@ -67,6 +67,7 @@ SETTLE_PROFILE = 'settle-env-v4-adapter-1'
 DROP_PROFILE = 'drop-env-v4-adapter-1'
 SPIN_PROFILE = 'spin-env-v4-adapter-1'
 PICK_PROFILE = 'pick-env-v4-adapter-1'
+PROBE_V4_PROFILE = 'probe-env-v4-adapter-1'
 _V4_COMMON = {'mass_kg': 'kg', 'bbox_diag_mm': 'mm', 'energy_increase_pct': '%',
               'note': '', 'none': ''}
 INCLINE_V4_METRICS = {
@@ -112,7 +113,10 @@ V4_PROFILES = {'incline': (INCLINE_V4_PROFILE, INCLINE_V4_METRICS),
                'settle': (SETTLE_PROFILE, SETTLE_METRICS),
                'drop': (DROP_PROFILE, DROP_METRICS),
                'spin': (SPIN_PROFILE, SPIN_METRICS),
-               'pick': (PICK_PROFILE, PICK_METRICS)}
+               'pick': (PICK_PROFILE, PICK_METRICS),
+               # simasset_env/tests/probe.py (#35) keeps the probe kit's metric names and
+               # timeseries_probe.csv columns, so the v3 probe metric set applies unchanged.
+               'probe': (PROBE_V4_PROFILE, PROBE_METRICS)}
 # v4 spin writes expected_stable=undefined when two principal moments are equal.
 V4_UNDEFINED = {'undefined'}
 UNITS = {'mm': ('m', .001), 'mm/s': ('m/s', .001), 'deg': ('rad', math.pi/180),

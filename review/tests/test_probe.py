@@ -6,7 +6,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 from simasset_review.api import create_app
-from simasset_review.bundle import FIELDS, PROBE_FIELDS, PROBE_PROFILE
+from simasset_review.batch import audit
+from simasset_review.bundle import (FIELDS, PROBE_FIELDS, PROBE_PROFILE, PROBE_V4_PROFILE,
+                                    STAMPED_SUMMARY_FIELDS)
 from simasset_review.db import import_bundle, get_run, list_runs
 from conftest import edit_csv, edit_meta
 
@@ -101,3 +103,31 @@ def test_skipped_probe_rejects_stale_trajectory(database, probe, namespace, remo
     edit_csv(probe/'summary.csv', lambda rows: [r.update(status='not_applicable') for r in rows])
     result = import_bundle(database, probe, namespace, 'fixture')
     assert result['status'] == 'invalid' and result['code'] == 'unexpected_trajectory'
+
+
+def to_v4(path, status='ok'):
+    """simasset_env v4 probe output: 13-column summary, git_dirty in meta.json."""
+    with (path/'summary.csv').open(newline='') as f:
+        rows = list(csv.DictReader(f))
+    with (path/'summary.csv').open('w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=STAMPED_SUMMARY_FIELDS); writer.writeheader()
+        for r in rows:
+            writer.writerow({**r, 'common_version': '4.0', 'common_hash': 'b0037f09', 'status': status})
+    edit_meta(path/'meta.json', lambda m: m.update(git_commit='e3da750', git_dirty=False,
+                                                   common_version='4.0', common_hash='b0037f09'))
+    return path
+
+
+def test_v4_probe_uses_its_own_profile_without_a_database(probe):
+    report = audit(to_v4(probe))
+    assert report['ready_for_import'] is True
+    assert report['records'][0]['profile'] == PROBE_V4_PROFILE
+
+
+def test_v4_probe_not_applicable_must_not_carry_a_trajectory(probe):
+    to_v4(probe, 'not_applicable')
+    report = audit(probe)
+    assert report['records'][0]['code'] == 'unexpected_trajectory'
+    for name in ('timeseries.csv', 'timeseries_probe.csv'):
+        (probe/name).unlink()
+    assert audit(probe)['ready_for_import'] is True
