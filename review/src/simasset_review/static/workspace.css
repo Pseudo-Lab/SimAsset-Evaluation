@@ -106,6 +106,8 @@
   .run-bottom { margin-top:5px; }
   .sidebar-footer { flex-shrink:0; margin-top:7px; padding-top:7px; }
   #detail { padding:14px; display:flex; flex-direction:column; min-height:0; }
+  #detail.shared-detail { overflow-y:auto; scrollbar-width:thin; }
+  #detail.shared-detail > * { flex-shrink:0; }
   .detail-head { margin-bottom:12px; gap:10px; flex-shrink:0; align-items:center; }
   .identity h2 { font-size:20px; }
   .identity-title { margin-bottom:4px; }

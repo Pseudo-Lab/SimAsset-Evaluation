@@ -245,6 +245,7 @@ function setView(value){
     try{localStorage.setItem('simasset-list-view',value);}catch{/* Optional preference. */}
   }
   const mine=value==='mine',shared=value==='shared';
+  $('#detail').classList.toggle('shared-detail',shared);
   document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===value)));
   $('#asset-controls').hidden=value!=='assets';
   $('#run-controls').hidden=value!=='runs';
@@ -450,7 +451,8 @@ async function openSharedScene(row,run,scene,writer,opener){
     const {d,series,auxiliary}=await runBundle(run.run_id);
     if(!stillOpen())return;
     opener.disabled=false;
-    const {body}=openDialog('실행 근거','shared-scene');
+    const {body,cleanups}=openDialog('실행 근거','shared-scene');
+    cleanups.push(()=>{if(stillOpen())opener.focus();});
     body.append(ui('p',join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed)));
     if(scene?.channel==='video'||!scene)body.append(mediaPanel(d,scene));
     body.append(metricStrip(d),chartPanel(series,auxiliary,scene?.channel==='video'?null:scene));

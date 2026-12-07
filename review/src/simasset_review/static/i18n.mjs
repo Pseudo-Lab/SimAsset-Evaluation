@@ -16,7 +16,7 @@ export const english = {
   '보류된 건은 자료가 부족했는지, 기준이 모호했는지, 재실험이 필요한지 확인하세요.':'For inconclusive results, check for missing evidence, ambiguous criteria, or the need for another run.',
   '선택형 사유가 없는 의견이 있습니다. 실행의 조건, 영상 또는 측정값을 확인하세요.':'Some submissions have no selected reason. Check the run conditions, video, or measurements.',
   '사유별 확인 항목':'What to check by reason',
-  '{reason} · {count}건':'{reason} · {count} reviews',
+  '{reason} · {count}건':'{reason} · Reviews: {count}',
   '공개 결과':'Released outcomes',
   '공동 검토를 불러오지 못했습니다.':'Could not load the shared review.',
   '공개 조건이 충족되면 익명 결과와 근거를 확인할 수 있습니다.':'Anonymous outcomes and evidence will appear once release conditions are met.',
