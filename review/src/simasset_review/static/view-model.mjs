@@ -44,7 +44,8 @@ export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',
   const names=new Set([...rows.values()].map(r=>r.asset)),query=searchText(search.trim());
   return [...rows.values()].map(r=>{
     const verdict=judgments.get(r.variant_id);
-    const hidden=Boolean(verdict?.judgments_hidden || r.run.judgments_hidden);
+    const team=verdict?.details?.kind==='team_decision';
+    const hidden=Boolean(verdict?.judgments_hidden || (!team && r.run.judgments_hidden));
     return {...r,superseded:supersededAsset(r.asset,names),judgments_hidden:hidden,
       judgment:!hidden && verdict?.outcome?verdict:null};
   })

@@ -586,7 +586,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT asset,left(asset_version,8) AS asset_version,outcome,reviewer,array_to_string(ARRAY(SELECT jsonb_array_elements_text(details->'reasons')),', ') AS reasons,pass_runs,fail_runs,inconclusive_runs,runs-reviewed_runs AS unreviewed_runs FROM review.v_asset_judgments ORDER BY outcome IS NULL,reviewed_at DESC,asset LIMIT 200",
+          "rawSql": "SELECT asset,left(asset_version,8) AS asset_version,outcome,details->>'round_id' AS decision_round,reviewer,CASE WHEN details->>'kind'='team_decision' THEN details->>'memo' ELSE array_to_string(ARRAY(SELECT jsonb_array_elements_text(details->'reasons')),', ') END AS reasons,pass_runs,fail_runs,inconclusive_runs,runs-reviewed_runs AS unreviewed_runs FROM review.v_asset_judgments ORDER BY outcome IS NULL,reviewed_at DESC,asset LIMIT 200",
           "format": "table",
           "rawQuery": true
         }
@@ -676,6 +676,18 @@
                 "value": {
                   "type": "color-text"
                 }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "decision_round"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Team decision round"
               }
             ]
           },
@@ -777,7 +789,7 @@
           }
         ]
       },
-      "description": "Latest asset assessment and run assessment counts per asset file (hash). Assets without an assessment are listed too."
+      "description": "Latest assessment per asset file. Confirmed team decisions show the round and rationale. Run assessment counts are hidden for independent review targets."
     },
     {
       "id": 3,

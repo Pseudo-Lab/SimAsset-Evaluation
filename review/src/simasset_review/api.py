@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+from datetime import date, datetime
 import hashlib
 from pathlib import Path, PurePosixPath
 import shutil
@@ -19,9 +20,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
-from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle
+from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
+from .decisions import DecisionForbidden, decision_state, record_team_review
 from .independent_reviews import (
-    ROUND_ID_PATTERN, ReviewUnavailable, protected_variant_ids, read_my_review_queue,
+    ROUND_ID_PATTERN, ReviewUnavailable, read_my_review_queue,
     read_personal_review, read_publication, read_shared_detail, read_shared_queue, save_personal_review,
 )
 from .reviewers import InvalidSession, Selection, enabled
@@ -159,6 +161,45 @@ class PersonalReview(VerdictFields):
         return self.require_reason(self.memo)
 
 
+class TeamReview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    round_id: str = Field(pattern=ROUND_ID_PATTERN)
+    action: Literal['continue', 'confirm']
+    reason: str = Field(min_length=1, max_length=5000)
+    outcome: Literal['pass', 'fail', 'inconclusive'] | None = None
+    confirmed: bool = Field(default=False, strict=True)
+    latest_judgment_id: UUID | None
+    latest_discussion_id: UUID | None
+    publication_at: datetime
+    evidence_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    evidence_points: list[EvidencePoint] = Field(default_factory=list, max_length=20)
+    followup_check: str = Field(default='', max_length=1000)
+    followup_reviewer_id: str | None = Field(default=None, pattern=ROUND_ID_PATTERN)
+    followup_date: date | None = None
+
+    @field_validator('reason', 'followup_check')
+    @classmethod
+    def normalize_text(cls, value):
+        return clean_text(value)
+
+    @model_validator(mode='after')
+    def validate_action(self):
+        followup = (self.followup_check, self.followup_reviewer_id, self.followup_date)
+        if len({point.artifact_id for point in self.evidence_points}) != len(self.evidence_points):
+            raise ValueError('근거 파일 하나에는 시점을 하나만 기록할 수 있습니다.')
+        if self.action == 'continue':
+            if self.confirmed or self.outcome or self.evidence_ids or self.evidence_points or any(followup):
+                raise ValueError('논의 계속에는 팀 판정이나 후속 확인을 저장할 수 없습니다.')
+        elif not self.confirmed or not self.outcome or not self.evidence_ids:
+            raise ValueError('팀 결론과 핵심 근거를 선택하고 확정에 동의해주세요.')
+        elif self.outcome == 'inconclusive' and not all(followup):
+            raise ValueError('팀 보류에는 다음 확인, 담당, 재확인일이 필요합니다.')
+        elif self.outcome != 'inconclusive' and any(followup):
+            raise ValueError('후속 확인은 팀 보류에만 기록할 수 있습니다.')
+        return self
+
+
 def selection(request: Request):
     return Selection(request.headers.get('X-Reviewer-Browser', ''), request.headers.get('X-Reviewer-Session', ''))
 
@@ -248,7 +289,9 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/review-visibility')
     def review_visibility():
         with settings.connect() as conn:
-            return {'protected_variants': sorted(protected_variant_ids(conn))}
+            visible = asset_visibility(conn)
+            return {'protected_variants': sorted(visible),
+                    'visible_team_decisions': {str(file_id): decision for file_id, decision in visible.items() if decision}}
 
     @app.get('/api/runs/{run_id}')
     def detail(run_id:UUID):
@@ -323,6 +366,24 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/variants/{variant_id}/review-publication')
     def review_publication(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
         return read_publication(settings, variant_id, round_id, selection(request))
+
+    @app.get('/api/variants/{variant_id}/team-decision')
+    def team_decision(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
+        try:
+            return decision_state(settings, variant_id, round_id, selection(request))
+        except ReviewUnavailable as error:
+            raise HTTPException(404, '조회할 수 있는 공동 검토 사례가 없습니다.') from error
+
+    @app.post('/api/variants/{variant_id}/team-decision', status_code=201)
+    def save_team_decision(variant_id: UUID, data: TeamReview, request: Request):
+        try:
+            return record_team_review(settings, variant_id, selection(request), data)
+        except ReviewUnavailable as error:
+            raise HTTPException(404, '조회할 수 있는 공동 검토 사례가 없습니다.') from error
+        except DecisionForbidden as error:
+            raise HTTPException(403, '이 파일의 기록 담당만 팀 결론을 저장할 수 있습니다.') from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
 
     @app.get('/api/variants/{variant_id}/personal-review')
     def personal_review(variant_id: UUID, request: Request, round_id: str | None = Query(default=None, pattern=ROUND_ID_PATTERN)):

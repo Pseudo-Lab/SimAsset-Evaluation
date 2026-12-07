@@ -97,3 +97,13 @@ test('asset page table orders tests, keeps seeds as columns and shows each cell 
   assert.deepEqual(runs.map(cellState),['skipped','unsettled','ok','ok','ok','error','ok']);
   assert.deepEqual(seedSiblings([...runs,run('other','drop','tilt30',3,{variant_id:'w'})],runs[1]).map(r=>r.run_id),['d0','d0again','d1']);
 });
+
+test('a published team decision is visible on the asset while its run assessments remain hidden',()=>{
+  const run={run_id:'r',variant_id:'asset',asset:'Fixture',judgments_hidden:true};
+  const team={outcome:'fail',details:{kind:'team_decision'}};
+  assert.equal(assetRows([run],new Map([['asset',team]]))[0].judgment,team);
+  assert.deepEqual(filterRuns([run],{queue:'unreviewed'}),[]);
+  const [reopened]=assetRows([run],new Map([['asset',{judgments_hidden:true}]]));
+  assert.equal(reopened.judgment,null);
+  assert.equal(reopened.judgments_hidden,true);
+});

@@ -31,11 +31,14 @@ class Target(BaseModel):
     asset_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
     run_ids: list[UUID] = Field(min_length=1)
     reviewers: list[str] = Field(min_length=1)
+    recorder_id: str | None = None
 
     @model_validator(mode='after')
     def check_duplicates(self):
         if len(set(self.run_ids)) != len(self.run_ids) or len(set(self.reviewers)) != len(self.reviewers):
             raise ValueError('실행 또는 평가자 배정이 중복됐습니다.')
+        if self.recorder_id is not None and self.recorder_id not in self.reviewers:
+            raise ValueError('기록 담당은 해당 파일의 배정자 중에서 지정해주세요.')
         return self
 
 
@@ -73,6 +76,10 @@ def has_round_schema(conn):
 
 def has_publication_schema(conn):
     return conn.execute("SELECT to_regclass('review.asset_review_publications') IS NOT NULL AS ready").fetchone()['ready']
+
+
+def has_decision_schema(conn):
+    return conn.execute("SELECT to_regclass('review.asset_review_decisions') IS NOT NULL AS ready").fetchone()['ready']
 
 
 def lock_asset(conn, variant_id):
@@ -139,43 +146,72 @@ def check_common_protocol(runs):
         raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
 
 
-def apply_round(settings, manifest):
+def apply_round(settings, manifest, *, check_only=False):
     with settings.connect() as conn:
-        if not has_publication_schema(conn):
+        if check_only:
+            conn.autocommit = True
+        if not has_decision_schema(conn):
             raise ValueError('먼저 simasset-review init-db를 실행해주세요.')
         if not enabled(conn):
             raise ValueError('먼저 평가자 선택 명단을 적용해주세요.')
-        # A fixed lock order also serializes two operators with overlapping manifests.
-        for target in sorted(manifest.targets, key=lambda target: target.variant_id):
-            lock_asset(conn, target.variant_id)
-        created = conn.execute('''INSERT INTO asset_review_rounds(round_id,source_namespace,rubric_version)
-            VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING round_id''',
-            (manifest.round_id, manifest.source_namespace, manifest.rubric_version)).fetchone()
-        if not created:
+        if not check_only:
+            # A fixed lock order serializes operators with overlapping manifests.
+            for target in sorted(manifest.targets, key=lambda target: target.variant_id):
+                lock_asset(conn, target.variant_id)
+        if conn.execute('SELECT 1 FROM asset_review_rounds WHERE round_id=%s', (manifest.round_id,)).fetchone():
             raise ValueError('이미 사용한 회차 ID입니다. 새 회차 ID를 지정해주세요.')
+        if not check_only:
+            created = conn.execute("""INSERT INTO asset_review_rounds(round_id,source_namespace,rubric_version)
+                VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING round_id""",
+                (manifest.round_id, manifest.source_namespace, manifest.rubric_version)).fetchone()
+            if not created:
+                raise ValueError('이미 사용한 회차 ID입니다. 새 회차 ID를 지정해주세요.')
         for target in manifest.targets:
-            if active_round(conn, target.variant_id):
-                raise ValueError(f'이미 진행 중인 에셋 파일입니다 ({target.variant_id}).')
-            variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
-                                   (target.variant_id,)).fetchone()
-            if not variant or variant['content_hash'] != target.asset_hash:
-                raise ValueError(f'에셋 파일 ID 또는 해시를 확인해주세요 ({target.variant_id}).')
-            runs = frozen_runs(conn, target.variant_id, manifest.source_namespace, target.run_ids)
-            if len(runs) != len(target.run_ids):
-                raise ValueError(f'실행이 지정한 에셋 파일 또는 실행 묶음에 속하지 않습니다 ({target.variant_id}).')
-            try:
-                check_common_protocol(runs)
-            except MixedCommonProtocol as error:
-                raise ValueError(f'{target.variant_id}: {error}') from error
-            roster = conn.execute('SELECT reviewer_id FROM reviewers WHERE active AND reviewer_id=ANY(%s)',
-                                  (target.reviewers,)).fetchall()
-            if len(roster) != len(target.reviewers):
-                raise ValueError(f'활성 명단에 없는 평가자가 배정됐습니다 ({target.variant_id}).')
-            conn.execute('INSERT INTO asset_review_targets VALUES (%s,%s,%s,%s)',
-                         (manifest.round_id, target.variant_id, target.asset_hash, Jsonb(runs)))
+            runs = validate_round_target(conn, settings, manifest.source_namespace, target, check_only=check_only)
+            if check_only:
+                continue
+            conn.execute("""INSERT INTO asset_review_targets(round_id,variant_id,asset_hash,runs,recorder_id)
+                VALUES (%s,%s,%s,%s,%s)""",
+                (manifest.round_id, target.variant_id, target.asset_hash, Jsonb(runs), target.recorder_id))
             for reviewer_id in target.reviewers:
                 conn.execute('INSERT INTO asset_review_assignments VALUES (%s,%s,%s)',
                              (manifest.round_id, target.variant_id, reviewer_id))
+
+
+def validate_round_target(conn, settings, namespace, target, *, check_only):
+    if active_round(conn, target.variant_id):
+        raise ValueError(f'이미 진행 중인 에셋 파일입니다 ({target.variant_id}).')
+    variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
+                           (target.variant_id,)).fetchone()
+    if not variant or variant['content_hash'] != target.asset_hash:
+        raise ValueError(f'에셋 파일 ID 또는 해시를 확인해주세요 ({target.variant_id}).')
+    runs = frozen_runs(conn, target.variant_id, namespace, target.run_ids)
+    if len(runs) != len(target.run_ids):
+        raise ValueError(f'실행이 지정한 에셋 파일 또는 실행 묶음에 속하지 않습니다 ({target.variant_id}).')
+    try:
+        check_common_protocol(runs)
+        if check_only:
+            verify_frozen_artifacts(conn, settings.state/'objects', runs)
+    except ArtifactIntegrityError as error:
+        raise ValueError(f'{target.variant_id}: {error}') from error
+    roster = conn.execute('SELECT reviewer_id FROM reviewers WHERE active AND reviewer_id=ANY(%s)',
+                          (target.reviewers,)).fetchall()
+    if len(roster) != len(target.reviewers):
+        raise ValueError(f'활성 명단에 없는 평가자가 배정됐습니다 ({target.variant_id}).')
+    return runs
+
+
+def round_candidates(settings, namespace):
+    """List imported files and run IDs to copy into an operator-reviewed manifest."""
+    with settings.connect() as conn:
+        return conn.execute("""SELECT v.variant_id::text, v.content_hash AS asset_hash, a.display_name AS asset,
+               jsonb_agg(jsonb_build_object('run_id',r.run_id,'test',p.test_type,'seed',r.seed,
+                   'condition',c.config->>'condition','common_version',c.config->>'common_version',
+                   'common_hash',c.config->>'common_hash') ORDER BY p.test_type,r.seed,r.run_id) AS runs
+            FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
+            JOIN asset_variants v USING(variant_id) JOIN assets a USING(asset_id)
+            WHERE r.source_namespace=%s AND v.content_hash IS NOT NULL
+            GROUP BY v.variant_id,a.display_name ORDER BY a.display_name,v.variant_id""", (namespace,)).fetchall()
 
 
 def freeze_publication(conn, round_id, variant_id, *, allow_partial=False):

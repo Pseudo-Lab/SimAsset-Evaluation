@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS asset_review_assignments (
  PRIMARY KEY(round_id, variant_id, reviewer_id),
  FOREIGN KEY(round_id, variant_id) REFERENCES asset_review_targets
 );
+ALTER TABLE asset_review_targets ADD COLUMN IF NOT EXISTS recorder_id text REFERENCES reviewers;
 CREATE TABLE IF NOT EXISTS personal_asset_reviews (
  review_id uuid PRIMARY KEY, round_id text NOT NULL, variant_id uuid NOT NULL, reviewer_id text NOT NULL,
  revision integer NOT NULL CHECK(revision>0),
@@ -132,6 +133,24 @@ CREATE TABLE IF NOT EXISTS asset_review_publications (
  PRIMARY KEY(round_id, variant_id),
  FOREIGN KEY(round_id, variant_id) REFERENCES asset_review_targets
 );
+-- A discussion entry does not become an asset judgment. A final decision links one
+-- existing representative row to an approved comparison snapshot.
+CREATE TABLE IF NOT EXISTS asset_review_discussions (
+ discussion_id uuid PRIMARY KEY, round_id text NOT NULL, variant_id uuid NOT NULL,
+ recorder_id text NOT NULL REFERENCES reviewers, recorder_name text NOT NULL,
+ note text NOT NULL, recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ FOREIGN KEY(round_id, variant_id) REFERENCES asset_review_publications
+);
+CREATE INDEX IF NOT EXISTS asset_review_discussions_target
+ ON asset_review_discussions(round_id, variant_id, recorded_at DESC, discussion_id DESC);
+CREATE TABLE IF NOT EXISTS asset_review_decisions (
+ round_id text NOT NULL, variant_id uuid NOT NULL,
+ judgment_id uuid NOT NULL UNIQUE REFERENCES asset_judgments,
+ previous_judgment_id uuid REFERENCES asset_judgments,
+ PRIMARY KEY(round_id, variant_id),
+ FOREIGN KEY(round_id, variant_id) REFERENCES asset_review_publications
+);
+ALTER TABLE asset_review_decisions ADD COLUMN IF NOT EXISTS followup_reviewer_id text REFERENCES reviewers;
 CREATE TABLE IF NOT EXISTS import_attempts (
  attempt_id uuid PRIMARY KEY, source_path text NOT NULL, source_namespace text NOT NULL,
  bundle_sha256 text, run_id uuid REFERENCES test_runs,
@@ -190,7 +209,11 @@ CREATE OR REPLACE VIEW v_asset_judgments AS
  protected AS (SELECT DISTINCT variant_id FROM asset_review_targets),
  latest AS (
   SELECT DISTINCT ON (j.variant_id) j.* FROM asset_judgments j
-  WHERE NOT EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id)
+  WHERE NOT EXISTS (SELECT 1 FROM protected z WHERE z.variant_id=j.variant_id)
+     OR (EXISTS (SELECT 1 FROM asset_review_decisions d WHERE d.judgment_id=j.judgment_id)
+         AND NOT EXISTS (
+          SELECT 1 FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
+          WHERE t.variant_id=j.variant_id AND r.closed_at IS NULL))
   ORDER BY j.variant_id, j.reviewed_at DESC, j.judgment_id)
  SELECT av.variant_id, a.display_name AS asset, av.content_hash AS asset_version,
  coalesce(runs.runs,0) AS runs,
