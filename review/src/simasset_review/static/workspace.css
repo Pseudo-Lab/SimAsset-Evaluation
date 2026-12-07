@@ -249,3 +249,16 @@
 .frame-step .step-button { min-width:34px; padding:3px 8px; font-size:11px; }
 .frame-readout { min-width:150px; text-align:center; color:var(--muted); font-size:10px; font-variant-numeric:tabular-nums; }
 .compare-transport .frame-step { padding:0; flex-shrink:0; }
+/* Our own player row under the clip; nothing overlays the frame. */
+.media-panel video { cursor:pointer; }
+.player-bar { display:flex; align-items:center; gap:6px; padding:6px 10px; border-top:1px solid var(--border); flex-shrink:0; }
+.player-bar[hidden] { display:none; }
+.player-bar button { padding:3px 8px; font-size:11px; min-width:30px; flex-shrink:0; }
+.player-bar .player-play { min-width:36px; color:var(--accent); border-color:var(--accent-border); background:var(--selected); }
+.player-bar input[type=range] { flex:1; min-width:60px; height:20px; margin:0 4px; padding:0; border:0; border-radius:0; background:none; box-shadow:none; accent-color:var(--accent); }
+.player-bar input[type=range]:focus-visible { outline:2px solid var(--accent-border); outline-offset:2px; }
+.player-bar .frame-readout { min-width:0; flex-shrink:0; white-space:nowrap; }
+@media(max-width:700px) {
+  .player-bar { flex-wrap:wrap; }
+  .player-bar input[type=range] { order:9; flex-basis:100%; }
+}

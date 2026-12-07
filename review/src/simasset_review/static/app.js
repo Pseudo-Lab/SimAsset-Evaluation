@@ -731,8 +731,8 @@ function metricStrip(d){
   });
   return strip;
 }
-function mediaPanel(d,scene,{frameSteps=true}={}){
-  const panel=node('section',undefined,'panel'),head=node('div',undefined,'panel-heading');
+function mediaPanel(d,scene,{playerControls=true}={}){
+  const panel=node('section',undefined,'panel media-panel'),head=node('div',undefined,'panel-heading');
   const duration=ui('small','저장된 실행');
   head.append(ui('h3','시뮬레이션 영상'),duration);panel.append(head);
   const videos=d.artifacts.filter(a=>a.artifact_type==='video').sort((a,b)=>Number(b.filename==='clip_visual.mp4')-Number(a.filename==='clip_visual.mp4'));
@@ -742,21 +742,11 @@ function mediaPanel(d,scene,{frameSteps=true}={}){
   }
   const tabs=node('div',undefined,'media-switch'),video=node('video'),caption=node('div',undefined,'media-caption'),filename=node('span'),link=ui('a','영상 열기 ↗');
   tabs.setAttribute('role','group');attribute(tabs,'aria-label',m('영상 표현'));
-  video.controls=true;video.preload='metadata';attribute(video,'aria-label',m('검사 영상'));
+  // The browser's own controls cover the frame while paused; ours sit below the clip.
+  video.controls=false;video.preload='metadata';video.playsInline=true;attribute(video,'aria-label',m('검사 영상'));
   link.target='_blank';link.rel='noopener';
-  const slow=button('1×',()=>{video.playbackRate=video.playbackRate===1?.25:1;slow.textContent=video.playbackRate===1?'1×':'0.25×';slow.setAttribute('aria-pressed',String(video.playbackRate!==1));},'text-button');
-  attribute(slow,'aria-label',m('느리게 재생'));slow.setAttribute('aria-pressed','false');attribute(slow,'title',m('1배속 / 0.25배속'));
-  const play=button('▷ 재생',()=>{if(video.paused)video.play().catch(()=>notice('영상을 재생하지 못했습니다. 원본 영상을 확인해주세요.',true));else video.pause();},'text-button');
-  function syncPlayButton(){
-    setText(play,m(video.paused?'▷ 재생':'Ⅱ 일시정지'));
-    attribute(play,'aria-label',m(video.paused?'영상 재생':'영상 일시정지'));
-  }
-  for(const event of ['play','pause','ended','emptied'])video.addEventListener(event,syncPlayButton);
-  const controls=node('div',undefined,'media-tools');controls.append(duration,slow,play);head.append(controls);
-  const steps=frameStepper(delta=>{video.pause();const at=frameTime(frameAt(video.currentTime,video.duration)+delta,video.duration);if(at!==null)video.currentTime=at;},
-    ()=>({time:video.currentTime,duration:video.duration}));
-  for(const event of ['loadedmetadata','timeupdate','seeked','emptied'])video.addEventListener(event,steps.update);
-  if(frameSteps)panel.addEventListener('keydown',steps.onKey);else steps.hidden=true;
+  const bar=playerBar(video);
+  if(playerControls){panel.addEventListener('keydown',bar.onKey);video.addEventListener('click',bar.toggle);}else bar.hidden=true;
   caption.append(filename,link);
   const mediaError=ui('p','영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.','warning');mediaError.hidden=true;
   video.addEventListener('error',()=>{mediaError.hidden=false;});
@@ -764,16 +754,58 @@ function mediaPanel(d,scene,{frameSteps=true}={}){
   function select(v,b,initial=video.currentTime){
     const at=Number.isFinite(initial)?initial:0;
     // Loading another source can discard the queued pause event.
-    video.pause();syncPlayButton();mediaError.hidden=true;
+    video.pause();bar.update();mediaError.hidden=true;
     video.defaultPlaybackRate=video.playbackRate;
     video.src='/api/artifacts/'+v.artifact_id;
-    video.onloadedmetadata=()=>{setText(duration,Number.isFinite(video.duration)?m('영상 {seconds}초',{seconds:format(video.duration,3)}):m('저장된 실행'));if(at>0)seekClip(video,at);};
+    video.onloadedmetadata=()=>{setText(duration,Number.isFinite(video.duration)?m('영상 {seconds}초',{seconds:format(video.duration,3)}):m('저장된 실행'));if(at>0)seekClip(video,at);bar.update();};
     tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
     filename.textContent=v.filename;link.href=video.src;
   }
   const chosen=videos.find(v=>v.artifact_id===scene?.artifact_id)??videos[0];
   videos.forEach(v=>{const b=button(labels[v.filename]||v.filename,()=>select(v,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(v===chosen)select(v,b,scene?.seconds);});
-  panel.append(tabs,video,steps,caption,mediaError);return panel;
+  panel.append(tabs,video,bar,caption,mediaError);return panel;
+}
+// One row under the clip: play, previous/next frame, a frame slider, the frame readout, speed and full screen.
+function playerBar(video){
+  const bar=node('div',undefined,'player-bar'),slider=node('input'),readout=node('output','','frame-readout');
+  slider.type='range';slider.min=0;slider.max=0;slider.step=1;slider.value=0;attribute(slider,'aria-label',m('영상 프레임'));
+  const play=button('▷',()=>toggle(),'player-play'),prev=button('◀',()=>step(-1),'step-button'),next=button('▶',()=>step(1),'step-button');
+  attribute(prev,'aria-label',m('이전 프레임'));attribute(next,'aria-label',m('다음 프레임'));
+  attribute(prev,'title',m('이전 프레임 (,)'));attribute(next,'title',m('다음 프레임 (.)'));
+  const slow=button('1×',()=>{video.playbackRate=video.playbackRate===1?.25:1;update();},'text-button');
+  attribute(slow,'aria-label',m('느리게 재생'));attribute(slow,'title',m('1배속 / 0.25배속'));
+  const full=button('⛶',()=>video.requestFullscreen?.().catch(()=>{}),'text-button');
+  attribute(full,'aria-label',m('전체 화면'));attribute(full,'title',m('전체 화면'));full.hidden=!video.requestFullscreen;
+  bar.append(play,prev,next,slider,readout,slow,full);
+  let raf=0;
+  function toggle(){
+    if(!video.paused){video.pause();return;}
+    const total=frameCount(video.duration);
+    if(video.ended||(total&&frameAt(video.currentTime,video.duration)>=total-1))video.currentTime=0;
+    video.play().catch(()=>notice('영상을 재생하지 못했습니다. 원본 영상을 확인해주세요.',true));
+  }
+  function step(delta){video.pause();const at=frameTime(frameAt(video.currentTime,video.duration)+delta,video.duration);if(at!==null)video.currentTime=at;}
+  function update(){
+    const total=frameCount(video.duration),frame=frameAt(video.currentTime,video.duration);
+    [play,prev,next,slider,slow].forEach(x=>{x.disabled=!total;});
+    setText(play,video.paused?'▷':'Ⅱ');attribute(play,'aria-label',m(video.paused?'영상 재생':'영상 일시정지'));attribute(play,'title',m(video.paused?'영상 재생':'영상 일시정지'));
+    slow.textContent=video.playbackRate===1?'1×':'0.25×';slow.setAttribute('aria-pressed',String(video.playbackRate!==1));
+    if(!total){setText(readout,'');slider.max=0;slider.value=0;return;}
+    prev.disabled=frame<=0;next.disabled=frame>=total-1;slider.max=total-1;slider.value=frame;
+    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:(frame/CLIP_FPS).toFixed(3)}));
+  }
+  function tick(){update();raf=video.paused?0:requestAnimationFrame(tick);}
+  slider.addEventListener('input',()=>{video.pause();const at=frameTime(Number(slider.value),video.duration);if(at!==null)video.currentTime=at;});
+  video.addEventListener('play',()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);});
+  for(const event of ['pause','ended','seeked','loadedmetadata','emptied','ratechange'])video.addEventListener(event,update);
+  // Full screen has no bar of ours, so the browser's controls come back there.
+  video.addEventListener('fullscreenchange',()=>{video.controls=document.fullscreenElement===video;});
+  bar.toggle=toggle;bar.update=update;
+  bar.onKey=e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey||e.target.closest('input:not([type=range]),textarea,select'))return;
+    if(e.key===','||e.key==='.'){e.preventDefault();step(e.key===','?-1:1);}
+  };
+  update();return bar;
 }
 // Previous/next frame buttons with the current frame number; ',' and '.' keys do the same.
 function frameStepper(step,position){
@@ -781,13 +813,14 @@ function frameStepper(step,position){
   const prev=button('◀',()=>step(-1),'step-button'),next=button('▶',()=>step(1),'step-button');
   attribute(prev,'aria-label',m('이전 프레임'));attribute(next,'aria-label',m('다음 프레임'));
   attribute(prev,'title',m('이전 프레임 (,)'));attribute(next,'title',m('다음 프레임 (.)'));
-  bar.append(prev,readout,next);
+  // The caller places the readout, so both players read: play · ◀ ▶ · slider · frame · speed.
+  bar.append(prev,next);bar.readout=readout;
   bar.update=()=>{
     const {time,duration}=position(),total=frameCount(duration),frame=frameAt(time,duration);
     prev.disabled=next.disabled=!total;
     if(!total){setText(readout,'');return;}
     prev.disabled=frame<=0;next.disabled=frame>=total-1;
-    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:format(frame/CLIP_FPS,3)}));
+    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:(frame/CLIP_FPS).toFixed(3)}));
   };
   bar.onKey=e=>{
     if(e.altKey||e.ctrlKey||e.metaKey||e.target.closest('input,textarea,select'))return;
@@ -884,7 +917,7 @@ function videoTransport(videos){
     const target=Number(slider.value)>=Number(slider.max)-.01?0:Number(slider.value);
     videos.forEach(v=>{v.currentTime=clipTime(target,v.duration);});
     const results=await Promise.allSettled(videos.filter(v=>v.currentTime<v.duration).map(v=>v.play()));
-    if(results.some(r=>r.status==='rejected')){videos.forEach(v=>v.pause());setText(readout,m('영상을 재생하지 못했습니다.'));}
+    if(results.some(r=>r.status==='rejected')){videos.forEach(v=>v.pause());notice('영상을 재생하지 못했습니다.',true);}
   },'primary');
   const reset=button('처음으로',()=>{videos.forEach(v=>{v.pause();const at=clipTime(0,v.duration);if(at!==null)v.currentTime=at;});slider.value=0;update();});
   slider.addEventListener('input',()=>{const time=Number(slider.value);videos.forEach(v=>{v.pause();const at=clipTime(time,v.duration);if(at!==null)v.currentTime=at;});setText(readout,`${format(time,3)} s`);});
@@ -905,7 +938,7 @@ function videoTransport(videos){
   },()=>({time:Number(slider.value),duration:longest()}));
   videos.forEach(v=>['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.addEventListener(event,steps.update)));
   controls.steps=steps;
-  controls.append(play,reset,slow,steps,timeLabel,readout);update();
+  controls.append(play,steps,timeLabel,steps.readout,slow,reset);update();
   controls.dispose=()=>videos.forEach(v=>{events.forEach(event=>v.removeEventListener(event,update));['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.removeEventListener(event,steps.update));v.pause();});return controls;
 }
 function openRunComparison(base){
@@ -924,7 +957,7 @@ function openRunComparison(base){
       const bundles=[base,other],grid=node('div',undefined,'run-compare-grid'),plots=node('div',undefined,'comparison-plots'),chartToolbar=node('div',undefined,'comparison-chart-toolbar'),metricLabel=ui('label','그래프 항목'),metric=node('select');
       const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.auxiliary)).map(c=>[c.key,c])).values()];
       options.forEach(c=>metric.add(option(m(c.short),c.key)));metricLabel.append(metric);chartToolbar.append(metricLabel);
-      bundles.forEach((b,i)=>{const card=node('section',undefined,'compare-run');attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));const h=node('div',undefined,'compare-run-heading');h.append(node('b',i?'B':'A'),node('strong',b.d.asset),badge(executionLabel[b.d.execution_status]||b.d.source_status,b.d.execution_status));card.append(h,node('small',join(m(conditionLabel(b.d.config.condition)),' · seed ',b.d.seed,' · ',versionText(b.d.asset_version))),mediaPanel(b.d,undefined,{frameSteps:false}),metricStrip(b.d));grid.append(card);});
+      bundles.forEach((b,i)=>{const card=node('section',undefined,'compare-run');attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));const h=node('div',undefined,'compare-run-heading');h.append(node('b',i?'B':'A'),node('strong',b.d.asset),badge(executionLabel[b.d.execution_status]||b.d.source_status,b.d.execution_status));card.append(h,node('small',join(m(conditionLabel(b.d.config.condition)),' · seed ',b.d.seed,' · ',versionText(b.d.asset_version))),mediaPanel(b.d,undefined,{playerControls:false}),metricStrip(b.d));grid.append(card);});
       const transport=videoTransport([...grid.querySelectorAll('video')]);dialog.addEventListener('keydown',transport.steps.onKey);
       dispose=()=>{dialog.removeEventListener('keydown',transport.steps.onKey);transport.dispose();};
       content.replaceChildren(transport,grid,chartToolbar,plots);
