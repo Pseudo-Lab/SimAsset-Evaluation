@@ -239,6 +239,7 @@ export const english = {
   '에셋 판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.':'The asset assessment has changed. Reload it before revising.',
   '이전 프레임':'Previous frame', '다음 프레임':'Next frame', '이전 프레임 (,)':'Previous frame (,)', '다음 프레임 (.)':'Next frame (.)',
   '프레임 {frame} / {total} · {seconds} s':'Frame {frame} / {total} · {seconds} s',
+  '영상 프레임':'Video frame', '전체 화면':'Full screen',
 };
 
 let language = 'ko';
