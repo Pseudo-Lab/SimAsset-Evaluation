@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import json
 import os
 from pathlib import Path
 import shutil
+from threading import Event
 
 import pytest
 
@@ -327,3 +329,84 @@ def test_assignment_checks_protocol_stamp_by_file(database, client, selected, ru
     result = detail(client, variant, manifest, selected[0]).json()
     assert result['status'] == 'agreement'
     assert [(run['condition'], run['seed']) for run in result['runs']] == [('ramp35deg', 0), ('ramp45deg', 1)]
+
+@pytest.mark.parametrize('endpoint', ['queue', 'shared-review', 'review-publication'])
+@pytest.mark.parametrize('change', ['hold', 'next', 'next-unassigned', 'end', 'disable', 'publish'])
+def test_delayed_shared_reads_use_committed_scope_and_publication(
+        database, client, selected, case, monkeypatch, endpoint, change):
+    variant, personal, _, manifest = case
+    alice, bob, _ = selected
+    open_round(database, manifest)
+    submit(client, personal, alice, manifest)
+    if change != 'publish':
+        submit(client, personal, bob, manifest, outcome='fail', reasons=['motion'])
+
+    next_round = {**manifest, 'round_id': manifest['round_id']+'-next'}
+    if change == 'next-unassigned':
+        next_round['targets'] = [{**manifest['targets'][0], 'reviewers': [B, C]}]
+    entered, proceed = Event(), Event()
+    original = independent_reviews.verify_frozen_artifacts
+
+    def pause_verification(*args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            assert proceed.wait(10)
+        return original(*args, **kwargs)
+
+    def read():
+        if endpoint == 'queue':
+            return queue(client, alice)
+        return detail(client, variant, manifest, alice, endpoint)
+
+    def commit_change():
+        if change == 'hold':
+            close_round(database, manifest['round_id'], hold=True)
+        elif change in ('next', 'next-unassigned'):
+            close_round(database, manifest['round_id'])
+            open_round(database, next_round)
+        elif change == 'end':
+            assert client.delete('/api/reviewer-session', headers=alice).status_code == 200
+        elif change == 'disable':
+            configure(database, None)
+        else:
+            submit(client, personal, bob, manifest, outcome='fail', reasons=['motion'])
+
+    monkeypatch.setattr(independent_reviews, 'verify_frozen_artifacts', pause_verification)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        delayed = pool.submit(read)
+        try:
+            assert entered.wait(6)
+            # The change must commit before evidence verification is released.
+            pool.submit(commit_change).result(timeout=4)
+        finally:
+            proceed.set()
+        response = delayed.result(timeout=6)
+
+    result = response.json()
+    if change in ('end', 'disable'):
+        assert response.status_code == 403
+        assert set(result) == {'detail'}
+    elif endpoint == 'queue':
+        assert response.status_code == 200
+        if change == 'next-unassigned':
+            assert result == {'available': False, 'files': [], 'has_more': False}
+        else:
+            expected_round = next_round if change == 'next' else manifest
+            status = {'hold': 'awaiting_more', 'next': 'evaluating', 'publish': 'mixed'}[change]
+            assert [(row['round_id'], row['status']) for row in result['files']] == [
+                (expected_round['round_id'], status)]
+    elif endpoint == 'review-publication':
+        assert response.status_code == 200
+        expected = {'state': 'waiting'} if change != 'publish' else {
+            'state': 'published', 'outcomes': {'pass': 1, 'fail': 1, 'inconclusive': 0}}
+        assert result == expected
+    elif change in ('next', 'next-unassigned'):
+        assert response.status_code == 404
+        assert set(result) == {'detail'}
+    elif change == 'hold':
+        assert response.status_code == 200 and result['status'] == 'awaiting_more'
+        assert not {'outcomes', 'reasons', 'runs'} & result.keys()
+    else:
+        assert response.status_code == 200 and result['status'] == 'mixed'
+        assert result['outcomes'] == {'pass': 1, 'fail': 1, 'inconclusive': 0}
+        assert result['runs']

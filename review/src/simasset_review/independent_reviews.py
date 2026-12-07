@@ -317,27 +317,23 @@ SHARED_FIELDS = """t.variant_id,t.round_id,r.source_namespace,r.rubric_version,r
     r.publication_held,t.asset_hash,t.runs,p.review_ids,asset.display_name AS asset"""
 
 
-def shared_result(conn, settings, target, *, cached=False, include_evidence=False):
-    variant_id, round_id = target['variant_id'], target['round_id']
+def check_shared_evidence(conn, settings, target, *, cached):
     try:
-        check_frozen_run_metadata(conn, variant_id, target)
-        if cached:
-            verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=True)
-        else:
-            verify_frozen_artifacts(conn, settings.state/'objects', target['runs'])
+        check_frozen_run_metadata(conn, target['variant_id'], target)
+        verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=cached)
     except MixedCommonProtocol:
         return {'status': 'evidence_required', 'evidence_issue': 'mixed_common_protocol'}
     except ArtifactIntegrityError:
         return {'status': 'evidence_required'}
+    return None
 
+
+def shared_result(target, evidence_issue, *, include_evidence):
+    if evidence_issue:
+        return evidence_issue
     if target['publication_held'] or not target['review_ids']:
         return {'status': 'awaiting_more' if target['closed_at'] else 'evaluating'}
-    fields = "outcome,reasons"
-    if include_evidence:
-        fields += ",evidence_ids,coalesce(to_jsonb(p)->'evidence_points', '[]') AS evidence_points"
-    reviews = conn.execute('SELECT ' + fields + '''
-        FROM personal_asset_reviews p WHERE round_id=%s AND variant_id=%s AND review_id=ANY(%s)''',
-        (round_id, variant_id, target['review_ids'])).fetchall()
+    reviews = target['reviews'] or []
     if len(reviews) != len(target['review_ids']) or len(reviews) < 2:
         return {'status': 'evidence_required'}
     counts = Counter(review['outcome'] for review in reviews)
@@ -394,45 +390,93 @@ def shared_evidence(runs, reviews):
     }
 
 
-def read_shared_queue(settings, selection, offset, limit):
+def shared_reviewer(conn, selection):
+    if not enabled(conn):
+        raise InvalidSession
+    return selection.check(conn)['reviewer_id']
+
+
+def frozen_evidence(target):
+    return target['source_namespace'], target['asset_hash'], target['runs']
+
+
+def read_shared_cases(settings, selection, scope, params, *, limit, cached=False, include_evidence=False):
+    # Read publication state and its immutable opinions in the same final SQL snapshot.
+    opinion_fields = "'outcome',opinion.outcome,'reasons',opinion.reasons"
+    if include_evidence:
+        opinion_fields += """,'evidence_ids',opinion.evidence_ids,
+            'evidence_points',coalesce(to_jsonb(opinion)->'evidence_points','[]')"""
+    publication = """, CASE WHEN NOT r.publication_held AND p.review_ids IS NOT NULL THEN (
+        SELECT jsonb_agg(jsonb_build_object(""" + opinion_fields + """))
+        FROM personal_asset_reviews opinion
+        WHERE opinion.round_id=t.round_id AND opinion.variant_id=t.variant_id
+          AND opinion.review_id=ANY(p.review_ids)) END AS reviews """
+    query = SHARED_TARGETS + scope
+
     with settings.connect() as conn:
-        if not enabled(conn):
-            raise InvalidSession
-        reviewer = selection.check(conn)['reviewer_id']
-        if not has_publication_schema(conn):
-            return {'available': False, 'files': [], 'has_more': False}
-        if not limit:
-            available = conn.execute('SELECT 1 ' + SHARED_TARGETS + ' LIMIT 1', (reviewer,)).fetchone()
-            return {'available': bool(available), 'files': [], 'has_more': False}
-        rows = conn.execute('SELECT ' + SHARED_FIELDS + ' ' + SHARED_TARGETS + """
-            ORDER BY r.opened_at DESC,t.round_id,asset.display_name,t.variant_id OFFSET %s LIMIT %s""",
-            (reviewer, offset, limit+1)).fetchall()
-        files = []
-        for target in rows[:limit]:
-            status = shared_result(conn, settings, target, cached=True)['status']
-            files.append({key: target[key] for key in ('round_id', 'variant_id', 'asset', 'asset_hash')} |
-                         {'status': status})
-        selection.check(conn)
-        return {'available': bool(rows), 'files': files, 'has_more': len(rows) > limit}
+        # File checks run between short authorization transactions; their SELECTs
+        # do not leave session, asset, or round locks open while reading bytes.
+        conn.autocommit = True
+        with conn.transaction():
+            reviewer = shared_reviewer(conn, selection)
+            if not has_publication_schema(conn):
+                return [], False, False
+            rows = conn.execute('SELECT ' + SHARED_FIELDS + ' ' + query, (reviewer, *params)).fetchall()
+        if not rows:
+            return [], False, False
+
+        checked = {}
+
+        def verified(target):
+            key = target['round_id'], target['variant_id']
+            return key in checked and checked[key][0] == frozen_evidence(target)
+
+        # A new round or a shifted page can introduce new evidence during a check.
+        # Retry once on the current page and omit any still-unverified cases.
+        for _ in range(2):
+            for target in rows[:limit]:
+                if not verified(target):
+                    issue = check_shared_evidence(conn, settings, target, cached=cached)
+                    checked[target['round_id'], target['variant_id']] = frozen_evidence(target), issue
+            with conn.transaction():
+                if shared_reviewer(conn, selection) != reviewer:
+                    raise InvalidSession
+                rows = conn.execute('SELECT ' + SHARED_FIELDS + publication + query,
+                                    (reviewer, *params)).fetchall()
+            if all(verified(target) for target in rows[:limit]):
+                break
+
+    cases = [(target, shared_result(target, checked[target['round_id'], target['variant_id']][1],
+                                   include_evidence=include_evidence))
+             for target in rows[:limit] if verified(target)]
+    return cases, bool(rows), len(rows) > limit
+
+
+def read_shared_queue(settings, selection, offset, limit):
+    if not limit:
+        with settings.connect() as conn:
+            reviewer = shared_reviewer(conn, selection)
+            available = has_publication_schema(conn) and conn.execute(
+                'SELECT 1 ' + SHARED_TARGETS + ' LIMIT 1', (reviewer,)).fetchone()
+        return {'available': bool(available), 'files': [], 'has_more': False}
+    scope = ' ORDER BY r.opened_at DESC,t.round_id,asset.display_name,t.variant_id OFFSET %s LIMIT %s'
+    cases, available, has_more = read_shared_cases(
+        settings, selection, scope, (offset, limit+1), limit=limit, cached=True)
+    files = [{key: target[key] for key in ('round_id', 'variant_id', 'asset', 'asset_hash')} |
+             {'status': result['status']} for target, result in cases]
+    return {'available': available, 'files': files, 'has_more': has_more}
 
 
 def read_shared_detail(settings, variant_id, round_id, selection, *, summary=False):
-    with settings.connect() as conn:
-        if not enabled(conn):
-            raise InvalidSession
-        reviewer = selection.check(conn)['reviewer_id']
-        if has_publication_schema(conn):
-            lock_asset(conn, variant_id)
-            target = conn.execute('SELECT ' + SHARED_FIELDS + ' ' + SHARED_TARGETS +
-                ' AND t.variant_id=%s AND t.round_id=%s FOR SHARE OF r',
-                (reviewer, variant_id, round_id)).fetchone()
-            if target:
-                result = shared_result(conn, settings, target, include_evidence=not summary)
-                selection.check(conn)
-                return {key: target[key] for key in ('round_id', 'asset', 'asset_hash', 'rubric_version')} | result
-        if summary:
-            return {'status': 'evaluating'}
-        raise ReviewUnavailable
+    cases, _, _ = read_shared_cases(
+        settings, selection, ' AND t.variant_id=%s AND t.round_id=%s', (variant_id, round_id),
+        limit=1, include_evidence=not summary)
+    if cases:
+        target, result = cases[0]
+        return {key: target[key] for key in ('round_id', 'asset', 'asset_hash', 'rubric_version')} | result
+    if summary:
+        return {'status': 'evaluating'}
+    raise ReviewUnavailable
 
 
 def read_publication(settings, variant_id, round_id, selection):
