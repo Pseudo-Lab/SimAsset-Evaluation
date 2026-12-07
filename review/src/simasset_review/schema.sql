@@ -60,6 +60,16 @@ CREATE TABLE IF NOT EXISTS run_judgments (
  supersedes_judgment_id uuid UNIQUE REFERENCES run_judgments,
  reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- Failure/hold reasons chosen with one overall judgment, e.g. ["penetration","stability"].
+ALTER TABLE run_judgments ADD COLUMN IF NOT EXISTS reasons jsonb NOT NULL DEFAULT '[]';
+-- One judgment per asset file (variant). Rows are only added; the latest row is the asset's
+-- judgment and older rows are its history. details: reasons, memo, run_judgment_ids, common_hashes.
+CREATE TABLE IF NOT EXISTS asset_judgments (
+ judgment_id uuid PRIMARY KEY, variant_id uuid NOT NULL REFERENCES asset_variants,
+ outcome text NOT NULL CHECK(outcome IN ('pass','fail','inconclusive')),
+ reviewer text NOT NULL, details jsonb NOT NULL,
+ reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
 CREATE TABLE IF NOT EXISTS import_attempts (
  attempt_id uuid PRIMARY KEY, source_path text NOT NULL, source_namespace text NOT NULL,
  bundle_sha256 text, run_id uuid REFERENCES test_runs,
@@ -69,6 +79,7 @@ CREATE TABLE IF NOT EXISTS import_attempts (
 
 CREATE INDEX IF NOT EXISTS runs_case ON test_runs(case_id);
 CREATE INDEX IF NOT EXISTS judgments_run ON run_judgments(run_id, reviewed_at);
+CREATE INDEX IF NOT EXISTS asset_judgments_variant ON asset_judgments(variant_id, reviewed_at);
 CREATE INDEX IF NOT EXISTS attempts_time ON import_attempts(created_at DESC);
 
 -- Records can be corrected or deleted in the DB. Remove the append-only guard that earlier
@@ -99,3 +110,31 @@ CREATE OR REPLACE VIEW v_test_coverage AS
  FROM test_runs r JOIN test_cases c USING(case_id) JOIN asset_variants av USING(variant_id)
  JOIN assets a USING(asset_id) JOIN test_protocols p USING(protocol_id)
  GROUP BY a.display_name,p.test_type,r.origin,r.execution_status,r.source_status,av.content_hash,a.source_namespace;
+-- Per asset file: run counts by the latest judgment of each run, and the latest asset judgment.
+CREATE OR REPLACE VIEW v_asset_judgments AS
+ WITH latest_run AS (
+  SELECT DISTINCT ON (run_id) run_id, outcome FROM v_current_judgments
+  ORDER BY run_id, reviewed_at DESC, judgment_id),
+ runs AS (
+  SELECT c.variant_id, count(*) AS runs, count(l.run_id) AS reviewed_runs,
+  count(*) FILTER (WHERE l.outcome='pass') AS pass_runs,
+  count(*) FILTER (WHERE l.outcome='fail') AS fail_runs,
+  count(*) FILTER (WHERE l.outcome='inconclusive') AS inconclusive_runs
+  FROM test_runs r JOIN test_cases c USING(case_id) LEFT JOIN latest_run l USING(run_id)
+  GROUP BY c.variant_id),
+ latest AS (
+  SELECT DISTINCT ON (variant_id) * FROM asset_judgments
+  ORDER BY variant_id, reviewed_at DESC, judgment_id)
+ SELECT av.variant_id, a.display_name AS asset, av.content_hash AS asset_version,
+ coalesce(runs.runs,0) AS runs, coalesce(runs.reviewed_runs,0) AS reviewed_runs,
+ coalesce(runs.pass_runs,0) AS pass_runs, coalesce(runs.fail_runs,0) AS fail_runs,
+ coalesce(runs.inconclusive_runs,0) AS inconclusive_runs,
+ latest.judgment_id, latest.outcome, latest.reviewer, latest.details, latest.reviewed_at
+ FROM asset_variants av JOIN assets a USING(asset_id)
+ LEFT JOIN runs USING(variant_id) LEFT JOIN latest USING(variant_id);
+-- Servers set up before this view: let the existing Grafana reader see it without a new password.
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='simasset_grafana_reader') THEN
+  GRANT SELECT ON review.v_asset_judgments TO simasset_grafana_reader;
+ END IF;
+END $$;

@@ -2,6 +2,8 @@
 import {searchText} from './unicode.mjs';
 export const originLabel = {team_shared:'팀 공유 결과',local_reproduction:'로컬 재현 결과',fixture:'기능 시험 데이터'};
 export const outcomes = {pass:'통과',fail:'불통과',inconclusive:'보류'};
+// Fail/hold reasons, in the order the API stores them.
+export const reasonLabels = {penetration:'관통',stability:'안정성',motion:'운동 모드',cavity:'홈·구멍 보존',pick:'파지·이송'};
 export const executionLabel = {completed:'실행 완료',error:'실행 오류',skipped:'대상 아님'};
 export const testLabel = value => ({probe:'홈 검사',incline:'빗면 검사',settle:'가만히 두기',drop:'떨어뜨리기',spin:'스핀 검사',pick:'집어 옮기기'}[value] || value);
 export const conditionLabel = value => ({decomposed:'볼록 분해',single_hull:'단일 볼록체',ramp45deg:'45° 빗면',

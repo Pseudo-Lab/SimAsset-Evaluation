@@ -187,3 +187,52 @@ def test_run_list_paginates_without_losing_or_repeating_results(database,bundle,
         assert len({row['run_id'] for row in one+two})==1005
         assert client.get('/api/runs',params={'asset':asset,'offset':2000}).json()==[]
         assert client.get('/api/runs?offset=-1').status_code==422
+
+
+def test_overall_judgment_reasons_and_optional_memo(database,bundle,namespace):
+    edit_csv(bundle/'summary.csv',lambda rows:[r.update(asset_id='overall-judgment-'+namespace) for r in rows])
+    rid=import_bundle(database,bundle,namespace,'fixture')['run_id']
+    with TestClient(create_app(database)) as client:
+        post=lambda payload:client.post(f'/api/runs/{rid}/judgments',json={'reviewer':'검토자',**payload})
+        # Pass needs no memo; fail or hold needs a reason or a memo.
+        first=post({'outcome':'pass'})
+        assert first.status_code==201
+        assert post({'outcome':'fail','supersedes_judgment_id':first.json()['judgment_id']}).status_code==422
+        assert post({'outcome':'fail','reasons':['flying'],'supersedes_judgment_id':first.json()['judgment_id']}).status_code==422
+        second=post({'outcome':'fail','reasons':['stability','penetration','stability'],
+                     'supersedes_judgment_id':first.json()['judgment_id']})
+        assert second.status_code==201
+        assert post({'outcome':'inconclusive','rationale':'그리퍼를 관통하는 것처럼 보입니다.',
+                     'supersedes_judgment_id':second.json()['judgment_id']}).status_code==201
+        history=client.get('/api/runs/'+rid).json()['judgments']
+    assert [(j['outcome'],j['reasons'],j['criterion_key']) for j in history]==[
+        ('inconclusive',[],'overall'),('fail',['penetration','stability'],'overall'),('pass',[],'overall')]
+
+
+def test_asset_judgment_latest_history_and_run_links(database,bundle,namespace):
+    edit_csv(bundle/'summary.csv',lambda rows:[r.update(asset_id='asset-judgment-'+namespace) for r in rows])
+    rid=import_bundle(database,bundle,namespace,'fixture')['run_id']
+    with TestClient(create_app(database)) as client:
+        run=client.post(f'/api/runs/{rid}/judgments',json={'reviewer':'A','outcome':'fail','reasons':['penetration']}).json()
+        detail=client.get('/api/runs/'+rid).json()
+        variant,summary=detail['variant_id'],detail['asset_review']['summary']
+        assert (summary['runs'],summary['reviewed_runs'],summary['fail_runs'],summary['judgment_id'])==(1,1,1,None)
+        url=f'/api/variants/{variant}/judgments'
+        assert client.post(url,json={'reviewer':'A','outcome':'inconclusive'}).status_code==422
+        assert client.post(f'/api/variants/{uuid4()}/judgments',json={'reviewer':'A','outcome':'pass'}).status_code==404
+        first=client.post(url,json={'reviewer':'A','outcome':'pass'})
+        assert first.status_code==201
+        # A writer who has not seen the latest asset judgment must reload first.
+        assert client.post(url,json={'reviewer':'B','outcome':'fail','memo':'다시 확인'}).status_code==409
+        second=client.post(url,json={'reviewer':'B','outcome':'fail','reasons':['stability'],'memo':'다시 확인',
+                                     'latest_judgment_id':first.json()['judgment_id']})
+        assert second.status_code==201
+        review=client.get('/api/runs/'+rid).json()['asset_review']
+    latest=review['summary']
+    assert (latest['judgment_id'],latest['outcome'],latest['reviewer'])==(second.json()['judgment_id'],'fail','B')
+    assert latest['details']['reasons']==['stability'] and latest['details']['memo']=='다시 확인'
+    assert latest['details']['run_judgment_ids']==[run['judgment_id']]
+    assert [j['judgment_id'] for j in review['history']]==[second.json()['judgment_id'],first.json()['judgment_id']]
+    with database.connect() as conn:
+        row=conn.execute('SELECT * FROM v_asset_judgments WHERE variant_id=%s',(variant,)).fetchone()
+    assert row['outcome']=='fail' and row['fail_runs']==1

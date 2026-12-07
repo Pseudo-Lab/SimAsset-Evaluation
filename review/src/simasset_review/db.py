@@ -133,7 +133,7 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
 def get_run(settings, run_id):
     with settings.connect() as conn:
         run = conn.execute('''SELECT r.*,a.display_name AS asset,av.content_hash AS asset_version,
-          c.config,p.test_type,p.protocol_version FROM test_runs r JOIN test_cases c USING(case_id)
+          c.variant_id,c.config,p.test_type,p.protocol_version FROM test_runs r JOIN test_cases c USING(case_id)
           JOIN asset_variants av USING(variant_id) JOIN assets a USING(asset_id)
           JOIN test_protocols p USING(protocol_id) WHERE run_id=%s''',(run_id,)).fetchone()
         if not run: return None
@@ -145,7 +145,16 @@ def get_run(settings, run_id):
         run['judgments'] = conn.execute('''SELECT j.*, NOT EXISTS(SELECT 1 FROM run_judgments n
           WHERE n.supersedes_judgment_id=j.judgment_id) AS current
           FROM run_judgments j WHERE run_id=%s ORDER BY reviewed_at DESC''',(run_id,)).fetchall()
+        run['asset_review'] = asset_review(conn, run['variant_id'])
         return run
+
+
+def asset_review(conn, variant_id):
+    """Latest asset judgment with run counts, plus every earlier asset judgment."""
+    summary = conn.execute('SELECT * FROM v_asset_judgments WHERE variant_id=%s',(variant_id,)).fetchone()
+    history = conn.execute('''SELECT * FROM asset_judgments WHERE variant_id=%s
+      ORDER BY reviewed_at DESC, judgment_id''',(variant_id,)).fetchall()
+    return {'summary':summary,'history':history}
 
 
 def add_judgment(settings, run_id, data):
@@ -168,8 +177,37 @@ def add_judgment(settings, run_id, data):
                 raise ValueError('다른 실행의 근거 또는 존재하지 않는 근거입니다.')
         jid=uuid4()
         conn.execute('''INSERT INTO run_judgments(judgment_id,run_id,outcome,reviewer,criterion_key,
-          protocol_version,rationale,evidence_ids,supersedes_judgment_id)
-          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
+          protocol_version,rationale,evidence_ids,supersedes_judgment_id,reasons)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
           (jid,run_id,data['outcome'],data['reviewer'],data['criterion_key'],data['protocol_version'],
-           data['rationale'],Jsonb([str(x) for x in data['evidence_ids']]),previous))
+           data['rationale'],Jsonb([str(x) for x in data['evidence_ids']]),previous,
+           Jsonb(data.get('reasons',[]))))
+        return {'judgment_id':str(jid)}
+
+
+def add_asset_judgment(settings, variant_id, data):
+    """Add the asset file's new latest judgment. Earlier rows stay as history."""
+    with settings.connect() as conn:
+        if not conn.execute('SELECT 1 FROM asset_variants WHERE variant_id=%s',(variant_id,)).fetchone():
+            raise KeyError('에셋이 없습니다.')
+        key = uid('asset-judgment-lock',variant_id)
+        conn.execute('SELECT pg_advisory_xact_lock(%s)',(int.from_bytes(key.bytes[:8],'big',signed=True),))
+        latest = conn.execute('SELECT judgment_id FROM v_asset_judgments WHERE variant_id=%s',
+                              (variant_id,)).fetchone()['judgment_id']
+        seen = data.get('latest_judgment_id')
+        if (str(latest) if latest else None) != (str(seen) if seen else None):
+            raise ValueError('에셋 판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.')
+        # Record which run judgments (latest per run) and protocol hashes the reviewer saw.
+        runs = conn.execute('''SELECT DISTINCT ON (j.run_id) j.judgment_id FROM v_current_judgments j
+          JOIN test_runs r USING(run_id) JOIN test_cases c USING(case_id) WHERE c.variant_id=%s
+          ORDER BY j.run_id, j.reviewed_at DESC, j.judgment_id''',(variant_id,)).fetchall()
+        hashes = conn.execute('''SELECT DISTINCT lower(config->>'common_hash') AS h FROM test_cases
+          WHERE variant_id=%s AND nullif(config->>'common_hash','') IS NOT NULL ORDER BY 1''',
+          (variant_id,)).fetchall()
+        details = {'reasons':data.get('reasons',[]),'memo':data.get('memo',''),
+                   'run_judgment_ids':[str(x['judgment_id']) for x in runs],
+                   'common_hashes':[x['h'] for x in hashes]}
+        jid = uuid4()
+        conn.execute('''INSERT INTO asset_judgments(judgment_id,variant_id,outcome,reviewer,details)
+          VALUES(%s,%s,%s,%s,%s)''',(jid,variant_id,data['outcome'],data['reviewer'],Jsonb(details)))
         return {'judgment_id':str(jid)}

@@ -416,7 +416,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT outcome,reviewer,criterion_key,protocol_version,run_id FROM review.v_current_judgments ORDER BY reviewed_at DESC LIMIT 50",
+          "rawSql": "SELECT outcome,reviewer,array_to_string(ARRAY(SELECT jsonb_array_elements_text(reasons)),', ') AS reasons,protocol_version,run_id FROM review.v_current_judgments ORDER BY reviewed_at DESC LIMIT 50",
           "format": "table",
           "rawQuery": true
         }
@@ -500,41 +500,16 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "criterion_key"
+              "options": "reasons"
             },
             "properties": [
               {
                 "id": "displayName",
-                "value": "Criterion"
+                "value": "Reasons"
               },
               {
                 "id": "custom.width",
-                "value": 110
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "physical_behavior": {
-                        "text": "Overall physical behavior"
-                      },
-                      "penetration": {
-                        "text": "Penetration"
-                      },
-                      "stability": {
-                        "text": "Stability"
-                      },
-                      "motion": {
-                        "text": "Motion mode"
-                      },
-                      "cavity": {
-                        "text": "Cavity preservation"
-                      }
-                    }
-                  }
-                ]
+                "value": 150
               }
             ]
           },
@@ -588,7 +563,221 @@
           }
         ]
       },
-      "description": "Latest 50 current assessments by reviewer and criterion."
+      "description": "Latest 50 run assessments per reviewer. Reasons are the items chosen for a fail or hold."
+    },
+    {
+      "id": 5,
+      "title": "Asset assessments",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT asset,left(asset_version,8) AS asset_version,outcome,reviewer,array_to_string(ARRAY(SELECT jsonb_array_elements_text(details->'reasons')),', ') AS reasons,pass_runs,fail_runs,inconclusive_runs,runs-reviewed_runs AS unreviewed_runs FROM review.v_asset_judgments ORDER BY outcome IS NULL,reviewed_at DESC,asset LIMIT 200",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "enablePagination": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 55,
+            "filterable": false
+          },
+          "unit": "none",
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "asset"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Asset"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "asset_version"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Asset hash"
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "outcome"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Assessment"
+              },
+              {
+                "id": "custom.width",
+                "value": 65
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pass": {
+                        "text": "Pass",
+                        "color": "green"
+                      },
+                      "fail": {
+                        "text": "Fail",
+                        "color": "red"
+                      },
+                      "inconclusive": {
+                        "text": "Inconclusive",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reviewer"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Reviewer"
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reasons"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Reasons"
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pass_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Runs passed"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fail_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Runs failed"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "inconclusive_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Runs on hold"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unreviewed_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Runs not assessed"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "description": "Latest asset assessment and run assessment counts per asset file (hash). Assets without an assessment are listed too."
     },
     {
       "id": 3,
@@ -596,7 +785,7 @@
       "type": "table",
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 20,
         "w": 24,
         "h": 9
       },
@@ -863,7 +1052,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 29,
         "w": 24,
         "h": 1
       },
@@ -874,7 +1063,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 22,
+            "y": 30,
             "w": 24,
             "h": 12
           },

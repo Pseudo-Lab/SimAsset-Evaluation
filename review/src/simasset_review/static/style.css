@@ -934,6 +934,70 @@ video {
   color:var(--red);
   background:var(--choice-fail);
 }
+.verdict-column {
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  min-width:0;
+  position:sticky;
+  top:20px;
+}
+.verdict-column .verdict-card {
+  position:static;
+}
+.reason-options {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+  padding:0;
+  border:none;
+  margin:0 0 4px;
+}
+.reason-options[hidden] {
+  display:none;
+}
+.reason-options legend {
+  font-size:12px;
+  color:var(--muted);
+  margin-bottom:7px;
+  padding:0;
+}
+.reason-options label {
+  display:flex;
+  align-items:center;
+  gap:5px;
+  border:1px solid var(--border);
+  padding:6px 8px;
+  border-radius:5px;
+  background:var(--choice-bg);
+  font-size:11px;
+  color:var(--muted);
+  cursor:pointer;
+  white-space:nowrap;
+}
+.reason-options label:has(input:checked) {
+  border-color:var(--amber);
+  color:var(--amber);
+  background:var(--choice-pending);
+}
+.reason-options input {
+  width:auto;
+  margin:0;
+  accent-color:currentColor;
+}
+.asset-card>.hint {
+  margin:2px 0 6px;
+  overflow-wrap:anywhere;
+}
+.asset-warning {
+  font-size:11px;
+  color:var(--red);
+  margin:4px 0 8px;
+}
+.history-reasons {
+  font-size:11px;
+  color:var(--muted);
+}
 .verdicts input {
   width:12px;
   margin:0;
@@ -1341,7 +1405,10 @@ pre {
     grid-template-columns:1fr 1fr;
     gap:0 18px;
   }
-  .form-heading,.verdict-card>.verdicts,.verdict-card>.reason-label,.verdict-card>.reason-counter,.verdict-card>.primary,.verdict-card>.save-context {
+  .verdict-column {
+    position:static;
+  }
+  .form-heading,.verdict-card>.verdicts,.verdict-card>.reason-options,.verdict-card>.reason-label,.verdict-card>.reason-counter,.verdict-card>.primary,.verdict-card>.save-context,.asset-card>* {
     grid-column:1/-1;
   }
   .verdict-card textarea {

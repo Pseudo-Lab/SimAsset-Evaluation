@@ -15,10 +15,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .db import Settings, list_runs, get_run, add_judgment, import_bundle
+from .db import Settings, list_runs, get_run, add_judgment, add_asset_judgment, import_bundle
 
 # One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
 UPLOAD_FILES = 100
@@ -49,24 +49,73 @@ def unpack_run(tar_path: Path, target: Path):
         raise ValueError('파일이 없습니다.')
 
 
-class Judgment(BaseModel):
+# Reasons chosen for a fail or hold. The order here is the order they are stored in.
+REASONS = ('penetration','stability','motion','cavity','pick')
+Reason = Literal['penetration','stability','motion','cavity','pick']
+
+
+def clean_text(v):
+    # PostgreSQL UTF8 accepts all Unicode scalar values except NUL. Reject
+    # malformed input before it reaches the driver, without changing valid text.
+    if '\x00' in v or any(0xD800 <= ord(c) <= 0xDFFF for c in v):
+        raise ValueError('지원하지 않는 제어 문자나 잘못된 유니코드가 있습니다.')
+    return v.strip()
+
+
+class Verdict(BaseModel):
+    """One overall outcome, optional reasons and an optional memo."""
     outcome: Literal['pass','fail','inconclusive']
     reviewer: str = Field(min_length=1,max_length=100)
-    criterion_key: str = Field(default='physical_behavior',min_length=1,max_length=100)
-    protocol_version: str = Field(default='review-draft-1',min_length=1,max_length=100)
-    rationale: str = Field(min_length=1,max_length=5000)
-    evidence_ids: list[UUID] = Field(default_factory=list,max_length=20)
-    supersedes_judgment_id: UUID | None = None
+    reasons: list[Reason] = Field(default_factory=list,max_length=len(REASONS))
 
-    @field_validator('reviewer','criterion_key','protocol_version','rationale')
+    @field_validator('reviewer')
     @classmethod
     def not_blank(cls,v):
         if not v.strip(): raise ValueError('빈 값은 저장할 수 없습니다.')
-        # PostgreSQL UTF8 accepts all Unicode scalar values except NUL. Reject
-        # malformed input before it reaches the driver, without changing valid text.
-        if '\x00' in v or any(0xD800 <= ord(c) <= 0xDFFF for c in v):
-            raise ValueError('지원하지 않는 제어 문자나 잘못된 유니코드가 있습니다.')
-        return v.strip()
+        return clean_text(v)
+
+    @field_validator('reasons')
+    @classmethod
+    def ordered(cls,v):
+        return [r for r in REASONS if r in v]
+
+    def require_reason(self, note):
+        if self.outcome != 'pass' and not self.reasons and not note:
+            raise ValueError('불통과·보류는 사유를 고르거나 메모를 남겨주세요.')
+        return self
+
+
+class Judgment(Verdict):
+    criterion_key: str = Field(default='overall',min_length=1,max_length=100)
+    protocol_version: str = Field(default='review-draft-1',min_length=1,max_length=100)
+    rationale: str = Field(default='',max_length=5000)
+    evidence_ids: list[UUID] = Field(default_factory=list,max_length=20)
+    supersedes_judgment_id: UUID | None = None
+
+    @field_validator('criterion_key','protocol_version')
+    @classmethod
+    def key_not_blank(cls,v):
+        if not v.strip(): raise ValueError('빈 값은 저장할 수 없습니다.')
+        return clean_text(v)
+
+    @field_validator('rationale')
+    @classmethod
+    def memo_text(cls,v): return clean_text(v)
+
+    @model_validator(mode='after')
+    def reason_or_memo(self): return self.require_reason(self.rationale)
+
+
+class AssetJudgment(Verdict):
+    memo: str = Field(default='',max_length=5000)
+    latest_judgment_id: UUID | None = None
+
+    @field_validator('memo')
+    @classmethod
+    def memo_text(cls,v): return clean_text(v)
+
+    @model_validator(mode='after')
+    def reason_or_memo(self): return self.require_reason(self.memo)
 
 
 def create_app(settings: Settings | None = None):
@@ -147,6 +196,12 @@ def create_app(settings: Settings | None = None):
     @app.post('/api/runs/{run_id}/judgments',status_code=201)
     def judge(run_id:UUID,data:Judgment):
         try: return add_judgment(settings,run_id,data.model_dump())
+        except KeyError as e: raise HTTPException(404,str(e)) from e
+        except ValueError as e: raise HTTPException(409,str(e)) from e
+
+    @app.post('/api/variants/{variant_id}/judgments',status_code=201)
+    def judge_asset(variant_id:UUID,data:AssetJudgment):
+        try: return add_asset_judgment(settings,variant_id,data.model_dump())
         except KeyError as e: raise HTTPException(404,str(e)) from e
         except ValueError as e: raise HTTPException(409,str(e)) from e
 

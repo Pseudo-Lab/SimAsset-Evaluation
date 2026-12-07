@@ -416,7 +416,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT outcome,reviewer,criterion_key,protocol_version,run_id FROM review.v_current_judgments ORDER BY reviewed_at DESC LIMIT 50",
+          "rawSql": "SELECT outcome,reviewer,array_to_string(ARRAY(SELECT jsonb_array_elements_text(reasons)),', ') AS reasons,protocol_version,run_id FROM review.v_current_judgments ORDER BY reviewed_at DESC LIMIT 50",
           "format": "table",
           "rawQuery": true
         }
@@ -500,41 +500,16 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "criterion_key"
+              "options": "reasons"
             },
             "properties": [
               {
                 "id": "displayName",
-                "value": "검토 항목"
+                "value": "사유"
               },
               {
                 "id": "custom.width",
-                "value": 110
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "physical_behavior": {
-                        "text": "전체 물리 거동"
-                      },
-                      "penetration": {
-                        "text": "관통"
-                      },
-                      "stability": {
-                        "text": "안정성"
-                      },
-                      "motion": {
-                        "text": "운동 모드"
-                      },
-                      "cavity": {
-                        "text": "홈·구멍 보존"
-                      }
-                    }
-                  }
-                ]
+                "value": 150
               }
             ]
           },
@@ -588,7 +563,221 @@
           }
         ]
       },
-      "description": "평가자·항목별 최신 판정 50건을 표시합니다."
+      "description": "평가자별 최신 실행 판정 50건을 표시합니다. 사유는 불통과·보류일 때 고른 항목입니다."
+    },
+    {
+      "id": 5,
+      "title": "에셋 판정",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT asset,left(asset_version,8) AS asset_version,outcome,reviewer,array_to_string(ARRAY(SELECT jsonb_array_elements_text(details->'reasons')),', ') AS reasons,pass_runs,fail_runs,inconclusive_runs,runs-reviewed_runs AS unreviewed_runs FROM review.v_asset_judgments ORDER BY outcome IS NULL,reviewed_at DESC,asset LIMIT 200",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "enablePagination": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 55,
+            "filterable": false
+          },
+          "unit": "none",
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "asset"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "에셋"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "asset_version"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "에셋 해시"
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "outcome"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "판정"
+              },
+              {
+                "id": "custom.width",
+                "value": 65
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pass": {
+                        "text": "통과",
+                        "color": "green"
+                      },
+                      "fail": {
+                        "text": "불통과",
+                        "color": "red"
+                      },
+                      "inconclusive": {
+                        "text": "보류",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reviewer"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "평가자"
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reasons"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "사유"
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pass_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실행 통과"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fail_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실행 불통과"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "inconclusive_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실행 보류"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unreviewed_runs"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "실행 미판정"
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "description": "에셋 파일(해시)마다 최신 에셋 판정과 실행 판정 수를 표시합니다. 판정이 없는 에셋도 표시합니다."
     },
     {
       "id": 3,
@@ -596,7 +785,7 @@
       "type": "table",
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 20,
         "w": 24,
         "h": 9
       },
@@ -863,7 +1052,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 29,
         "w": 24,
         "h": 1
       },
@@ -874,7 +1063,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 22,
+            "y": 30,
             "w": 24,
             "h": 12
           },

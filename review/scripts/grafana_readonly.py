@@ -22,7 +22,7 @@ def main():
         conn.execute(sql.SQL(statement+' {} LOGIN PASSWORD {}').format(sql.Identifier(role),sql.Literal(pw)))
         conn.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(sql.Identifier(info['dbname']),sql.Identifier(role)))
         conn.execute(sql.SQL('GRANT USAGE ON SCHEMA review TO {}').format(sql.Identifier(role)))
-        for view in ('v_run_metrics','v_current_judgments','v_test_coverage'):
+        for view in ('v_run_metrics','v_current_judgments','v_test_coverage','v_asset_judgments'):
             conn.execute(sql.SQL('GRANT SELECT ON review.{} TO {}').format(sql.Identifier(view),sql.Identifier(role)))
         conn.execute(sql.SQL('ALTER ROLE {} SET statement_timeout = {}').format(sql.Identifier(role),sql.Literal('5s')))
         conn.execute(sql.SQL('ALTER ROLE {} SET default_transaction_read_only = on').format(sql.Identifier(role)))

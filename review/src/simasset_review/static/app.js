@@ -1,4 +1,4 @@
-import {originLabel,outcomes,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,seriesSegments,keyMetrics} from './view-model.mjs';
+import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
 import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime} from './comparison.mjs';
@@ -10,7 +10,7 @@ const button=(text,action,cls)=>{const b=ui('button',text,cls);b.type='button';b
 const badge=(text,status='')=>ui('span',text,'badge '+status);
 const date=dateText;
 const option=(label,value)=>{const o=new Option('',value);setText(o,label);return o;};
-const judgmentDrafts=new Map(), dirtyRuns=new Set();
+const judgmentDrafts=new Map(), assetDrafts=new Map(), dirtyRuns=new Set();
 let allRuns=[],active=/^#[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice(1):null;
 let loading=0,refreshTicket=0,queue='all',detailSection='metrics',noticeTimer;
 let activeDialog=null;
@@ -38,7 +38,7 @@ function userText(tag,value){const e=node(tag,value);e.dir='auto';e.classList.ad
 function validateText(input){
   if(input.dataset.composing==='true')return;
   const value=input.value,limit=Number(input.dataset.codepointLimit);
-  input.setCustomValidity(!value.trim()?t('빈 값은 저장할 수 없습니다.'):invalidUnicode(value)?t('지원하지 않는 제어 문자나 잘못된 유니코드가 있습니다.'):codePointLength(value)>limit?t('최대 {count}자까지 입력할 수 있습니다.',{count:limit}):'');
+  input.setCustomValidity(input.required&&!value.trim()?t('빈 값은 저장할 수 없습니다.'):invalidUnicode(value)?t('지원하지 않는 제어 문자나 잘못된 유니코드가 있습니다.'):codePointLength(value)>limit?t('최대 {count}자까지 입력할 수 있습니다.',{count:limit}):'');
 }
 function multilingual(input,limit){
   input.dir='auto';input.dataset.codepointLimit=limit;
@@ -297,7 +297,8 @@ async function showRun(id){
     }
     const columns=node('div',undefined,'columns'),left=node('section',undefined,'evidence-column');left.append(mediaPanel(d));
     if(d.execution_status!=='skipped'||series.points.length)left.append(metricStrip(d),chartPanel(series,auxiliary));
-    columns.append(left,judgmentForm(d));root.append(columns);pruneCharts();
+    const side=node('div',undefined,'verdict-column');side.append(judgmentForm(d),assetForm(d));
+    columns.append(left,side);root.append(columns);pruneCharts();
   }catch(error){if(ticket===loading){notice(error.message,true);if(!$('#detail .detail-head'))showEmpty('실행을 불러오지 못했습니다.',error.message,true);}}
   finally{if(ticket===loading)$('#detail').setAttribute('aria-busy','false');}
 }
@@ -310,15 +311,17 @@ function metricsTable(d){
     row.append(node('td',m.metric_name,'metric-name'),value,raw,ui('td',m.valid?'유효':m.invalid_reason==='pick_not_evaluated'?'파지 평가 제외':m.invalid_reason||'미측정'));body.append(row);
   });table.append(body);wrap.append(table);return wrap;
 }
+// A function, like m(), so the text follows a language change.
+const reasonText=reasons=>()=>(reasons||[]).map(r=>t(reasonLabels[r]||r)).join(' · ');
 function judgmentHistory(d){
   const section=node('section');
   if(!d.judgments.length){section.append(ui('div','아직 판정이 없습니다. 영상과 측정값을 검토한 뒤 기록해주세요.','history-empty'));return section;}
   d.judgments.forEach(j=>{
     const h=node('article',undefined,'history'),top=node('div',undefined,'history-top');top.append(badge(outcomes[j.outcome],j.outcome),userText('strong',j.reviewer));if(!j.current)top.append(ui('small','이전 판정'));
-    const context=node('small');context.append(userText('bdi',j.criterion_key),document.createTextNode(' · '),userText('bdi',j.protocol_version),document.createTextNode(' · '),node('span',date(j.reviewed_at)));
-    h.append(top,userText('p',j.rationale),context);
-    if(j.current)h.append(button('이 판정 수정',async()=>{
-      judgmentDrafts.set(d.run_id,{reviewer:j.reviewer,outcome:j.outcome,rationale:j.rationale,criterion_key:j.criterion_key,protocol_version:j.protocol_version,evidence_ids:j.evidence_ids||[]});dirtyRuns.delete(d.run_id);
+    const context=node('small');if(j.criterion_key!=='overall')context.append(userText('bdi',j.criterion_key),document.createTextNode(' · '));context.append(userText('bdi',j.protocol_version),document.createTextNode(' · '),node('span',date(j.reviewed_at)));
+    h.append(top);if(j.reasons?.length)h.append(node('p',reasonText(j.reasons),'history-reasons'));if(j.rationale)h.append(userText('p',j.rationale));h.append(context);
+    if(j.current&&j.criterion_key==='overall')h.append(button('이 판정 수정',async()=>{
+      judgmentDrafts.set(d.run_id,{reviewer:j.reviewer,outcome:j.outcome,reasons:j.reasons||[],rationale:j.rationale,protocol_version:j.protocol_version,evidence_ids:j.evidence_ids||[]});dirtyRuns.delete(d.run_id);
       activeDialog?.close();await showRun(d.run_id);$('#detail [name=rationale]')?.focus();
     },'edit-judgment'));section.append(h);
   });return section;
@@ -342,31 +345,43 @@ function detailTabs(d){
   function select(key){detailSection=key;entries.forEach(([id],i)=>{buttons[i].setAttribute('aria-selected',String(id===key));buttons[i].tabIndex=id===key?0:-1;panels[i].hidden=id!==key;});}
   select(detailSection);return section;
 }
+// Overall outcome first; reasons and the memo only matter for fail and hold.
+function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick}){
+  const radios=node('fieldset',undefined,'verdicts');radios.append(ui('legend','사람 판정'));
+  Object.entries(outcomes).forEach(([value,text])=>{const label=node('label'),radio=node('input');radio.type='radio';radio.name='outcome';radio.value=value;radio.checked=value===(outcome||'inconclusive');label.append(radio,ui('span',text));radios.append(label);});
+  const box=node('fieldset',undefined,'reason-options');box.append(ui('legend','사유 · 여러 개 선택'));
+  Object.entries(reasonLabels).filter(([value])=>includePick||value!=='pick'||reasons.includes(value)).forEach(([value,text])=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='reasons';check.value=value;check.checked=reasons.includes(value);label.append(check,ui('span',text));box.append(label);});
+  const memoLabel=ui('label','메모','reason-label'),input=node('textarea');input.name=memoName;multilingual(input,5000);input.value=memo;attribute(input,'placeholder',m('어떤 장면이나 측정값을 근거로 판단했나요?'));memoLabel.append(input);
+  const counter=node('div',undefined,'reason-counter');
+  const sync=()=>{
+    const value={outcome:new FormData(form).get('outcome'),reasons:[...form.querySelectorAll('[name=reasons]:checked')].map(x=>x.value),memo:input.value};
+    if(value.outcome==='pass')value.reasons=[];
+    box.hidden=value.outcome==='pass';input.required=value.outcome!=='pass'&&!value.reasons.length;validateText(input);
+    setText(counter,`${codePointLength(input.value).toLocaleString()} / 5,000`);return value;
+  };
+  return {nodes:[radios,box,memoLabel,counter],sync};
+}
 function judgmentForm(d){
   const draft=judgmentDrafts.get(d.run_id)||{},form=node('form',undefined,'verdict-card');
-  const heading=node('div',undefined,'form-heading'),state=ui('span',dirtyRuns.has(d.run_id)?'미저장':'','draft-state'+(dirtyRuns.has(d.run_id)?' dirty':''));heading.append(ui('h3','판정 기록'),state);
+  const heading=node('div',undefined,'form-heading'),state=ui('span',dirtyRuns.has(d.run_id)?'미저장':'','draft-state'+(dirtyRuns.has(d.run_id)?' dirty':''));heading.append(ui('h3','실행 판정'),state);
   form.append(heading);
   const reviewerLabel=ui('label','평가자'),reviewer=node('input');reviewer.name='reviewer';reviewer.required=true;multilingual(reviewer,100);reviewer.value=draft.reviewer??savedReviewer();attribute(reviewer,'placeholder',m('이름'));reviewerLabel.append(reviewer);
-  const itemLabel=ui('label','검토 항목'),item=node('select');item.name='criterion_key';attribute(item,'aria-label',m('검토 항목'));
-  [['physical_behavior','전체 물리 거동'],['penetration','관통'],['stability','안정성'],['motion','운동 모드'],['cavity','홈·구멍 보존'],...(d.test_type==='pick'?[['pick','파지·이송']]:[])].forEach(([v,t])=>item.add(option(m(t),v)));if(draft.criterion_key&&![...item.options].some(o=>o.value===draft.criterion_key))item.add(option(draft.criterion_key,draft.criterion_key));item.value=draft.criterion_key||'physical_behavior';itemLabel.append(item);
-  const radios=node('fieldset',undefined,'verdicts');radios.append(ui('legend','사람 판정'));
-  Object.entries(outcomes).forEach(([value,text])=>{const label=node('label'),radio=node('input');radio.type='radio';radio.name='outcome';radio.value=value;radio.checked=value===(draft.outcome||'inconclusive');label.append(radio,ui('span',text));radios.append(label);});
-  const reasonLabel=ui('label','판정 이유','reason-label'),reason=node('textarea');reason.name='rationale';reason.required=true;multilingual(reason,5000);reason.value=draft.rationale||'';attribute(reason,'placeholder',m('어떤 장면이나 측정값을 근거로 판단했나요?'));reasonLabel.append(reason);const counter=node('div',undefined,'reason-counter');
+  const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.rationale||'',memoName:'rationale',includePick:d.test_type==='pick'});
   const criterion=ui('label','판정 기준 버전'),version=node('input');version.name='protocol_version';version.value=draft.protocol_version??'review-draft-1';version.required=true;multilingual(version,100);criterion.append(version);
   const evidence=node('details',undefined,'evidence'),evidenceTitle=ui('summary','기준·근거');evidence.append(evidenceTitle,criterion);
   d.artifacts.filter(a=>['video','screenshot','trajectory'].includes(a.artifact_type)).forEach(a=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='evidence';check.value=a.artifact_id;check.checked=(draft.evidence_ids||[]).includes(a.artifact_id);label.append(check,node('span',a.filename));evidence.append(label);});
   const submit=ui('button','판정 저장','primary'),context=node('p',undefined,'save-context');submit.type='submit';
-  const current=()=>d.judgments.find(j=>j.current&&j.reviewer===reviewer.value.trim()&&j.protocol_version===version.value.trim()&&j.criterion_key===item.value);
+  const current=()=>d.judgments.find(j=>j.current&&j.reviewer===reviewer.value.trim()&&j.protocol_version===version.value.trim()&&j.criterion_key==='overall');
   const remember=(dirty=false)=>{
-    const value={reviewer:reviewer.value,outcome:new FormData(form).get('outcome'),rationale:reason.value,criterion_key:item.value,protocol_version:version.value,evidence_ids:[...form.querySelectorAll('[name=evidence]:checked')].map(x=>x.value)};
+    const f=fields.sync(),value={reviewer:reviewer.value,outcome:f.outcome,reasons:f.reasons,rationale:f.memo,criterion_key:'overall',protocol_version:version.value,evidence_ids:[...form.querySelectorAll('[name=evidence]:checked')].map(x=>x.value)};
     judgmentDrafts.set(d.run_id,value);if(dirty){dirtyRuns.add(d.run_id);setText(state,m('미저장'));state.classList.add('dirty');}
     setText(context,m(current()?'현재 판정을 수정하며, 이전 기록은 보존합니다.':'새 판정으로 기록합니다.'));
-    setText(counter,`${codePointLength(reason.value).toLocaleString()} / 5,000`);setText(evidenceTitle,m('기준·근거 · {count}개 선택',{count:value.evidence_ids.length}));return value;
+    setText(evidenceTitle,m('기준·근거 · {count}개 선택',{count:value.evidence_ids.length}));return value;
   };
-  form.append(reviewerLabel,itemLabel,radios,reasonLabel,counter,evidence,submit,context);
+  form.append(reviewerLabel,...fields.nodes,evidence,submit,context);
   form.addEventListener('input',()=>remember(true));form.addEventListener('change',()=>remember(true));remember();
   form.onsubmit=async e=>{
-    e.preventDefault();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
+    e.preventDefault();remember();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
     const value=remember(),name=value.reviewer.trim(),protocol=value.protocol_version.trim(),previous=current();
     try{
       await request('/api/runs/'+d.run_id+'/judgments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...value,reviewer:name,protocol_version:protocol,supersedes_judgment_id:previous?.judgment_id||null})});
@@ -374,6 +389,40 @@ function judgmentForm(d){
       try{localStorage.setItem('simasset-reviewer',name);}catch{/* The judgment is already saved; browser preferences are optional. */}
       notice('판정과 근거를 저장했습니다.');await refresh();
     }catch(error){notice(error.message,true);submit.disabled=false;setText(submit,m('판정 저장'));}
+  };
+  return form;
+}
+function assetJudgmentItem(j,label){
+  const h=node('article',undefined,'history'),top=node('div',undefined,'history-top');top.append(badge(outcomes[j.outcome],j.outcome),userText('strong',j.reviewer));if(label)top.append(ui('small',label));
+  h.append(top);const details=j.details||{};
+  if(details.reasons?.length)h.append(node('p',reasonText(details.reasons),'history-reasons'));if(details.memo)h.append(userText('p',details.memo));
+  const context=node('small');context.append(node('span',m('실행 판정 {count}건 참고',{count:(details.run_judgment_ids||[]).length})),document.createTextNode(' · '),node('span',date(j.reviewed_at)));
+  h.append(context);return h;
+}
+// One judgment per asset file: the latest saved row is the asset's judgment.
+function assetForm(d){
+  const {summary:s,history}=d.asset_review,key='asset:'+d.variant_id,draft=assetDrafts.get(d.variant_id)||{},form=node('form',undefined,'verdict-card asset-card');
+  const heading=node('div',undefined,'form-heading'),state=ui('span',dirtyRuns.has(key)?'미저장':'','draft-state'+(dirtyRuns.has(key)?' dirty':''));heading.append(ui('h3','에셋 판정'),state);
+  const scope=node('p',undefined,'hint');scope.append(userText('bdi',s.asset),document.createTextNode(' · '),node('span',m(versionText(s.asset_version))));
+  form.append(heading,scope,ui('p',m('실행 판정 · 통과 {pass} · 불통과 {fail} · 보류 {hold} · 미판정 {none}',{pass:s.pass_runs,fail:s.fail_runs,hold:s.inconclusive_runs,none:s.runs-s.reviewed_runs}),'hint asset-counts'));
+  if(s.fail_runs)form.append(ui('p','불통과 실행이 있습니다. 확인한 뒤 판정해주세요.','asset-warning'));
+  form.append(s.judgment_id?assetJudgmentItem(s,'현재 에셋 판정'):ui('p','아직 에셋 판정이 없습니다.','hint'));
+  const reviewerLabel=ui('label','평가자'),reviewer=node('input');reviewer.name='reviewer';reviewer.required=true;multilingual(reviewer,100);reviewer.value=draft.reviewer??savedReviewer();attribute(reviewer,'placeholder',m('이름'));reviewerLabel.append(reviewer);
+  const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.memo||'',memoName:'memo',includePick:true});
+  const submit=ui('button','에셋 판정 저장','primary');submit.type='submit';
+  form.append(reviewerLabel,...fields.nodes,submit,ui('p','최신 판정이 에셋 판정이 되고, 이전 판정은 이력으로 남습니다.','save-context'));
+  if(history.length>1){const older=node('details',undefined,'evidence');older.append(ui('summary',m('이전 에셋 판정 {count}',{count:history.length-1})));history.slice(1).forEach(j=>older.append(assetJudgmentItem(j)));form.append(older);}
+  const remember=(dirty=false)=>{const value={reviewer:reviewer.value,...fields.sync()};assetDrafts.set(d.variant_id,value);if(dirty){dirtyRuns.add(key);setText(state,m('미저장'));state.classList.add('dirty');}return value;};
+  form.addEventListener('input',()=>remember(true));form.addEventListener('change',()=>remember(true));remember();
+  form.onsubmit=async e=>{
+    e.preventDefault();remember();form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);if(!form.reportValidity())return;submit.disabled=true;setText(submit,m('저장 중…'));
+    const value=remember(),name=value.reviewer.trim();
+    try{
+      await request('/api/variants/'+d.variant_id+'/judgments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...value,reviewer:name,latest_judgment_id:s.judgment_id||null})});
+      assetDrafts.delete(d.variant_id);dirtyRuns.delete(key);
+      try{localStorage.setItem('simasset-reviewer',name);}catch{/* The judgment is already saved; browser preferences are optional. */}
+      notice('에셋 판정을 저장했습니다.');await refresh();
+    }catch(error){notice(error.message,true);submit.disabled=false;setText(submit,m('에셋 판정 저장'));}
   };
   return form;
 }
