@@ -20,7 +20,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle
-from .independent_reviews import ROUND_ID_PATTERN, ReviewUnavailable, read_personal_review, save_personal_review
+from .independent_reviews import (
+    ROUND_ID_PATTERN, ReviewUnavailable, read_my_review_queue, read_personal_review, save_personal_review,
+)
 from .reviewers import InvalidSession, Selection, enabled
 
 # One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
@@ -171,7 +173,8 @@ def create_app(settings: Settings | None = None):
             if urlsplit(origin).netloc != request.headers.get('host'):
                 return JSONResponse({'detail':'같은 화면에서 요청해주세요.'},status_code=403)
         result=await call_next(request)
-        if request.url.path.startswith('/api/reviewer-session') or request.url.path.endswith('/personal-review'):
+        if (request.url.path.startswith('/api/reviewer-session')
+                or request.url.path.endswith(('/personal-review','/my-review-queue'))):
             result.headers['Cache-Control']='no-store'
         result.headers['X-Content-Type-Options']='nosniff'
         result.headers['Referrer-Policy']='same-origin'
@@ -282,6 +285,10 @@ def create_app(settings: Settings | None = None):
         try: return add_asset_judgment(settings,variant_id,data.model_dump(),selection(request))
         except KeyError as e: raise HTTPException(404,str(e)) from e
         except ValueError as e: raise HTTPException(409,str(e)) from e
+
+    @app.get('/api/my-review-queue')
+    def my_review_queue(request: Request):
+        return read_my_review_queue(settings, selection(request))
 
     @app.get('/api/variants/{variant_id}/personal-review')
     def personal_review(variant_id: UUID, request: Request, round_id: str | None = Query(default=None, pattern=ROUND_ID_PATTERN)):

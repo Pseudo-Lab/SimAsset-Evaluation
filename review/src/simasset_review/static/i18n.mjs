@@ -1,5 +1,11 @@
 // UI labels only. Authored judgments, names, filenames and source data are never translated.
 export const english = {
+  '내 평가':'My reviews', '내 평가 목록':'My review queue', '평가 회차':'Review round',
+  '제출 상태':'Submission status', '미제출':'Pending', '제출 완료':'Submitted',
+  '제출 {submitted} / {total} · 미제출 {pending}':'Submitted {submitted} / {total} · Pending {pending}',
+  '다음 미제출로 이동':'Go to next pending review',
+  '선택한 상태에 해당하는 내 평가가 없습니다.':'You have no reviews with this status.',
+  '제출 상태 필터를 바꿔주세요.':'Change the submission status filter.',
   '내 에셋 평가':'My asset assessment',
   '이 회차에서 내게 배정된 평가가 없습니다.':'You have no assignment in this round.',
   '회차 {round} · 기준 {rubric}':'Round {round} · Rubric {rubric}',
