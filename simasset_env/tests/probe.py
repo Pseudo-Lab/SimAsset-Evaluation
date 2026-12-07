@@ -384,9 +384,18 @@ def _simulate(model, info, scene_sha, cfg, cav, r, ball_mass, asset_id, run_id, 
 
             if video:
                 from common.recorder import ClipRecorder
+                vc = cfg["video"]
+                # 2026-12-03 합의 (홍주영): collision 영상은 옆에서 거의 수평으로 찍어 공 높이가 보이게,
+                # visual 영상은 불투명해서 옆에서는 공이 안 보이므로 위에서 45° 로 찍습니다.
+                # 화면만 바꾸는 값이라 측정값과 common_hash 에 영향이 없습니다.
+                col_ids = list(info.col_geoms)
+                # 반투명 단색: 안쪽 공이 보이게. 재질(material)이 있으면 그 색이 우선이라 재질을 뗍니다 (화면 전용)
+                model.geom_matid[col_ids] = -1
+                model.geom_rgba[col_ids] = [*vc["collision_rgb"], vc["collision_alpha"]]
                 for kind in ("visual", "collision"):
                     rc = ClipRecorder(model, cfg, out / f"clip_{kind}.mp4", kind,
-                                      overlay=kind in cfg["video"].get("overlay_on", []))
+                                      overlay=kind in vc.get("overlay_on", []))
+                    rc.elev = np.radians(vc[f"cam_elevation_deg_{kind}"])
                     rc.next_t = data.time
                     recs.append(rc)
             vcfg = cfg["video"]
