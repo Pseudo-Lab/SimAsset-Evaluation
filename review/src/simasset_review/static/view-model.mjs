@@ -25,7 +25,7 @@ export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',s
     geom_axis_mid:'intermediate inertia axis',geom_axis_max:'maximum inertia axis'};
   return runs.filter(r=>(!asset || r.asset===asset) && (!test || r.test_type===test)
     && (!version || versionKey(r)===version) && (!origin || r.origin===origin) && (seed==='' || String(r.seed)===String(seed))
-    && (queue!=='unreviewed' || r.judgments===0) && (queue!=='error' || r.execution_status==='error')
+    && (queue!=='unreviewed' || (!r.judgments_hidden && r.judgments===0)) && (queue!=='error' || r.execution_status==='error')
     && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed}`].join(' ')).includes(query)));
 }
 // #33: when a batch has both Palatial density (`X_sim`) and json-mass (`X_sim_json`) files, only json is reviewed.
@@ -42,8 +42,13 @@ export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',
     if(rank(r)<rank(row.run)) row.run=r;
   }
   const names=new Set([...rows.values()].map(r=>r.asset)),query=searchText(search.trim());
-  return [...rows.values()].map(r=>({...r,superseded:supersededAsset(r.asset,names),judgment:judgments.get(r.variant_id)?.outcome?judgments.get(r.variant_id):null}))
-    .filter(r=>(queue==='all' || !r.superseded) && (queue!=='unreviewed' || !r.judgment) && (!query || searchText(r.asset).includes(query)))
+  return [...rows.values()].map(r=>{
+    const verdict=judgments.get(r.variant_id);
+    const hidden=Boolean(verdict?.judgments_hidden || r.run.judgments_hidden);
+    return {...r,superseded:supersededAsset(r.asset,names),judgments_hidden:hidden,
+      judgment:!hidden && verdict?.outcome?verdict:null};
+  })
+    .filter(r=>(queue==='all' || !r.superseded) && (queue!=='unreviewed' || (!r.judgments_hidden && !r.judgment)) && (!query || searchText(r.asset).includes(query)))
     .sort((a,b)=>a.asset.localeCompare(b.asset) || String(a.asset_version).localeCompare(String(b.asset_version)));
 }
 export function seriesSegments(points,key) {

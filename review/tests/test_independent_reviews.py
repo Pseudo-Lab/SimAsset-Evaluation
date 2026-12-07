@@ -52,7 +52,6 @@ def test_review_starts_off_and_active_round_only_exposes_my_reviews(database, cl
     submit(client, path, None, manifest, expected=403)
     old = client.post(variant+'/judgments', json={'reviewer':'기존 시범', 'outcome':'pass'})
     assert old.status_code == 201
-    official_before = client.get(variant).json()
 
     with pytest.raises(ValueError, match='평가자 선택 명단'):
         open_round(database, manifest)
@@ -108,15 +107,20 @@ def test_review_starts_off_and_active_round_only_exposes_my_reviews(database, cl
             'reviewer':ROSTER[A if owner is alice else B], 'outcome':'pass',
             'latest_judgment_id':old.json()['judgment_id']})
         assert blocked.status_code == 409
-    assert client.get(variant).json() == official_before
-    assert client.get('/api/runs/'+run['run_id']).json()['asset_review'] == official_before
+    masked = client.get(variant).json()
+    assert masked['summary']['judgments_hidden'] and masked['history'] == []
+    assert client.get('/api/runs/'+run['run_id']).json()['asset_review'] == masked
     assert '첫 기록 A' not in client.get('/api/assets').text
     configure(database, None)
     assert client.post(variant+'/judgments', json={
         'reviewer':'기존 시범', 'outcome':'pass',
         'latest_judgment_id':old.json()['judgment_id'],
     }).status_code == 409
-    assert client.get(variant).json() == official_before
+    assert client.get(variant).json() == masked
+    with database.connect() as conn:
+        row = conn.execute('SELECT judgment_id FROM asset_judgments WHERE variant_id=%s',
+                           (run['variant_id'],)).fetchone()
+    assert str(row['judgment_id']) == old.json()['judgment_id']
 
 
 def test_fixed_scope_excludes_later_runs_other_assets_and_wrong_manifests(database, client, bundle, case, namespace):
@@ -176,11 +180,11 @@ def test_stale_tabs_round_close_and_parallel_first_submission(database, client, 
     submit(client,path,second,manifest,expected=403,supersedes_review_id=saved)
     second = choose(client,browser='2'*32)
     close_round(database, manifest['round_id'])
-    assert client.get(path,headers=second).json() == {'active':False,'assignment':None}
+    assert client.get(path,headers=second).json()['assignment']['closed_at']
     submit(client,path,second,manifest,expected=409,supersedes_review_id=saved)
     historic = client.get(path,headers=second,params={'round_id':manifest['round_id']}).json()['assignment']
     assert historic['closed_at'] and historic['history'][0]['review_id'] == saved
-    assert client.post(variant+'/judgments',headers=second,json={'reviewer':ROSTER[A],'outcome':'pass'}).status_code == 201
+    assert client.post(variant+'/judgments',headers=second,json={'reviewer':ROSTER[A],'outcome':'pass'}).status_code == 409
     with pytest.raises(ValueError, match='회차 ID'):
         open_round(database, manifest)
     again = {**manifest,'round_id':'next-'+namespace,'rubric_version':'fixture-rubric-next'}

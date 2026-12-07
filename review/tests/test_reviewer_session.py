@@ -132,6 +132,16 @@ def test_legacy_schema_upgrade_and_rollback_keep_asset_view_and_judgments(tmp_pa
     before_pilot = schema.split('CREATE TABLE IF NOT EXISTS reviewer_settings', 1)[0]
     after_pilot = schema.split('CREATE TABLE IF NOT EXISTS import_attempts', 1)[1]
     legacy_schema = before_pilot + 'CREATE TABLE IF NOT EXISTS import_attempts' + after_pilot
+    legacy_schema = legacy_schema.replace(""" AND NOT EXISTS (
+  SELECT 1 FROM test_runs r JOIN test_cases c USING(case_id)
+  JOIN asset_review_targets t USING(variant_id) WHERE r.run_id=j.run_id)""", '')
+    legacy_schema = legacy_schema.replace(
+        '  WHERE NOT EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id)\n', '')
+    legacy_schema = legacy_schema.replace(' protected AS (SELECT DISTINCT variant_id FROM asset_review_targets),\n','')
+    legacy_schema = legacy_schema.replace('\n LEFT JOIN protected hidden USING(variant_id);',';')
+    for column in ('reviewed_runs','pass_runs','fail_runs','inconclusive_runs'):
+        legacy_schema = legacy_schema.replace(f'CASE WHEN hidden.variant_id IS NULL THEN coalesce(runs.{column},0) END',
+                                              f'coalesce(runs.{column},0)')
     asset_columns = {'variant_id','asset','asset_version','runs','reviewed_runs','pass_runs','fail_runs',
                      'inconclusive_runs','judgment_id','outcome','reviewer','details','reviewed_at'}
 
