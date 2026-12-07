@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
-from .independent_reviews import backfill_publications, guard_legacy_judgments, lock_asset, protected_variant_ids
+from .independent_reviews import backfill_publications, guard_legacy_judgments, has_decision_schema, lock_asset, protected_variant_ids
 from .reviewers import Selection
 
 
@@ -139,15 +139,38 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
         return rows
 
 
+def asset_visibility(conn, variant_ids=None):
+    """Map protected files to the team judgment currently allowed on public surfaces."""
+    if not has_decision_schema(conn):
+        return dict.fromkeys(protected_variant_ids(conn, variant_ids))
+    if variant_ids is not None and not variant_ids:
+        return {}
+    scope = ' WHERE t.variant_id=ANY(%s)' if variant_ids is not None else ''
+    rows = conn.execute("""WITH protected AS (
+          SELECT t.variant_id, bool_or(r.closed_at IS NULL) AS open_round
+          FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
+          """ + scope + """ GROUP BY t.variant_id)
+        SELECT p.variant_id, current.judgment_id AS visible_judgment FROM protected p
+        LEFT JOIN LATERAL (
+          SELECT j.judgment_id FROM asset_review_decisions d JOIN asset_judgments j USING(judgment_id)
+          WHERE d.variant_id=p.variant_id AND NOT p.open_round
+          ORDER BY j.reviewed_at DESC,j.judgment_id DESC LIMIT 1
+        ) current ON true""",
+        (list(variant_ids),) if variant_ids is not None else ()).fetchall()
+    return {row['variant_id']: row['visible_judgment'] for row in rows}
+
+
 def list_assets(settings):
     """Each asset file that has runs, with its run counts and latest asset judgment."""
     with settings.connect() as conn:
         rows = conn.execute('''SELECT * FROM v_asset_judgments WHERE runs>0
           ORDER BY asset, asset_version''').fetchall()
-        protected = protected_variant_ids(conn, {row['variant_id'] for row in rows})
+        visibility = asset_visibility(conn, {row['variant_id'] for row in rows})
         for row in rows:
-            if row['variant_id'] in protected:
-                mask_asset_summary(row)
+            if row['variant_id'] in visibility:
+                row['independent_review'] = True
+                if not row['judgment_id'] or visibility[row['variant_id']] != row['judgment_id']:
+                    mask_asset_summary(row)
         return rows
 
 
@@ -176,7 +199,7 @@ def get_run(settings, run_id):
         run['artifacts'] = conn.execute('''SELECT artifact_id,artifact_type,filename,sha256,size_bytes,mime_type
            FROM run_artifacts WHERE run_id=%s ORDER BY filename''',(run_id,)).fetchall()
         run['asset_review'] = asset_review(conn, run['variant_id'])
-        if (run['asset_review']['summary'] or {}).get('judgments_hidden'):
+        if (run['asset_review']['summary'] or {}).get('independent_review'):
             run.update(judgments=[], judgments_hidden=True)
         else:
             run['judgments'] = conn.execute('''SELECT j.*, NOT EXISTS(SELECT 1 FROM run_judgments n
@@ -192,13 +215,37 @@ def asset_review(conn, variant_id):
     summary = conn.execute('''SELECT v.*, to_jsonb(j)->>'reviewer_id' AS reviewer_id
       FROM v_asset_judgments v LEFT JOIN asset_judgments j USING(judgment_id)
       WHERE v.variant_id=%s''',(variant_id,)).fetchone()
-    if summary and protected_variant_ids(conn, [variant_id]):
+    if not summary:
+        return {'summary': None, 'history': []}
+    visibility = asset_visibility(conn, [variant_id])
+    if variant_id not in visibility:
+        history = conn.execute("""SELECT * FROM asset_judgments WHERE variant_id=%s
+            ORDER BY reviewed_at DESC, judgment_id""", (variant_id,)).fetchall()
+        if variant_id not in asset_visibility(conn, [variant_id]):
+            return {'summary': summary, 'history': history}
+
+    summary['independent_review'] = True
+    if not summary['judgment_id'] or visibility.get(variant_id) != summary['judgment_id']:
         mask_asset_summary(summary)
         summary['reviewer_id'] = None
-        return {'summary':summary,'history':[]}
-    history = conn.execute('''SELECT * FROM asset_judgments WHERE variant_id=%s
-      ORDER BY reviewed_at DESC, judgment_id''',(variant_id,)).fetchall()
-    return {'summary':summary,'history':history}
+        return {'summary': summary, 'history': []}
+
+    # Publish only official team decisions and their shared discussion history.
+    summary['reviewer_id'] = None
+    history = conn.execute("""SELECT j.judgment_id,j.variant_id,j.outcome,j.reviewer,j.details,j.reviewed_at
+        FROM asset_review_decisions d JOIN asset_judgments j USING(judgment_id)
+        WHERE d.variant_id=%s ORDER BY j.reviewed_at DESC,j.judgment_id DESC""", (variant_id,)).fetchall()
+    discussions = conn.execute("""SELECT n.round_id,n.note,n.recorder_name,n.recorded_at
+        FROM asset_review_discussions n JOIN asset_review_decisions d USING(round_id,variant_id)
+        WHERE n.variant_id=%s AND NOT EXISTS (
+            SELECT 1 FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
+            WHERE t.variant_id=n.variant_id AND r.closed_at IS NULL)
+        ORDER BY n.recorded_at DESC,n.discussion_id DESC""", (variant_id,)).fetchall()
+    if asset_visibility(conn, [variant_id]).get(variant_id) != summary['judgment_id']:
+        mask_asset_summary(summary)
+        summary['reviewer_id'] = None
+        return {'summary': summary, 'history': []}
+    return {'summary': summary, 'history': history, 'discussions': discussions}
 
 
 def insert_judgment(conn, table, reviewer_id, **fields):
@@ -249,6 +296,12 @@ def add_judgment(settings, run_id, data, selection=Selection()):
             supersedes_judgment_id=previous, reasons=Jsonb(data.get('reasons',[])))
 
 
+def latest_asset_judgment_id(conn, variant_id):
+    row = conn.execute("""SELECT judgment_id FROM asset_judgments WHERE variant_id=%s
+        ORDER BY reviewed_at DESC,judgment_id DESC LIMIT 1""", (variant_id,)).fetchone()
+    return row['judgment_id'] if row else None
+
+
 def add_asset_judgment(settings, variant_id, data, selection=Selection()):
     """Add the asset file's new latest judgment. Earlier rows stay as history."""
     with settings.connect() as conn:
@@ -257,9 +310,7 @@ def add_asset_judgment(settings, variant_id, data, selection=Selection()):
             raise KeyError('에셋이 없습니다.')
         lock_asset(conn, variant_id)
         guard_legacy_judgments(conn, variant_id)
-        current = conn.execute('''SELECT judgment_id FROM asset_judgments WHERE variant_id=%s
-            ORDER BY reviewed_at DESC,judgment_id LIMIT 1''',(variant_id,)).fetchone()
-        latest = current['judgment_id'] if current else None
+        latest = latest_asset_judgment_id(conn, variant_id)
         seen = data.get('latest_judgment_id')
         if (str(latest) if latest else None) != (str(seen) if seen else None):
             raise ValueError('에셋 판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.')

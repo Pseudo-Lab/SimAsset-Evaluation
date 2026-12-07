@@ -34,8 +34,8 @@ def verify_bytes(path, expected, signature):
 cached_verification = lru_cache(maxsize=4096)(verify_bytes)
 
 
-def verified_artifact_path(objects, artifact, *, cached=False):
-    """Return the verified path in the artifact's own bundle directory."""
+def verified_artifact(objects, artifact, *, cached=False):
+    """Return the canonical path and the fingerprint of the bytes hashed."""
     missing = '보관 파일을 찾을 수 없습니다.'
     try:
         root = objects.resolve()
@@ -50,13 +50,17 @@ def verified_artifact_path(objects, artifact, *, cached=False):
             raise ArtifactIntegrityError('보관 파일이 변경됐습니다. 원본과 대조해야 합니다.')
     except (OSError, RuntimeError) as error:
         raise ArtifactIntegrityError(missing) from error
-    return path
+    return path, signature
+
+
+def verified_artifact_path(objects, artifact, *, cached=False):
+    return verified_artifact(objects, artifact, cached=cached)[0]
 
 
 def verify_frozen_artifacts(conn, objects, runs, evidence_ids=None, *, cached=False):
     """Verify selected files, or all frozen files when evidence_ids is omitted."""
     if evidence_ids is not None and not evidence_ids:
-        return
+        return {}
     expected = {artifact['artifact_id']: (run, artifact)
                 for run in runs for artifact in run['artifacts']}
     ids = expected.keys() if evidence_ids is None else evidence_ids
@@ -64,8 +68,9 @@ def verify_frozen_artifacts(conn, objects, runs, evidence_ids=None, *, cached=Fa
     if not selected <= expected.keys():
         raise ArtifactIntegrityError('회차에 고정된 실행의 근거만 선택할 수 있습니다.')
     if not selected:
-        return
+        return {}
     current = find_artifacts(conn, [UUID(item) for item in selected])
+    verified = {}
     for item in sorted(selected):
         run, frozen = expected[item]
         row = current.get(item)
@@ -73,4 +78,21 @@ def verify_frozen_artifacts(conn, objects, runs, evidence_ids=None, *, cached=Fa
                 or row['bundle_sha256'] != run['bundle_sha256']
                 or row['filename'] != frozen['filename'] or row['sha256'] != frozen['sha256']):
             raise ArtifactIntegrityError('고정된 근거가 변경되었거나 누락되었습니다. 회차를 확인해주세요.')
-        verified_artifact_path(objects, row, cached=cached)
+        path, stamp = verified_artifact(objects, row, cached=cached)
+        verified[item] = row['storage_uri'], path, stamp
+    return verified
+
+
+def recheck_verified_artifacts(conn, verified):
+    """Confirm that the files verified before a write still refer to the same bytes."""
+    if not verified:
+        return
+    current = find_artifacts(conn, [UUID(item) for item in verified])
+    try:
+        for item, (uri, path, stamp) in verified.items():
+            row = current.get(item)
+            if (not row or row['storage_uri'] != uri or Path(uri).resolve(strict=True) != path
+                    or fingerprint(path.stat()) != stamp):
+                raise ArtifactIntegrityError('보관 파일이 변경됐습니다. 원본과 대조해야 합니다.')
+    except (OSError, RuntimeError) as error:
+        raise ArtifactIntegrityError('보관 파일을 찾을 수 없습니다.') from error

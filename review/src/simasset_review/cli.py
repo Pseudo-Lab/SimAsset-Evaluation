@@ -8,7 +8,7 @@ from .db import Settings, initialize, import_bundle
 from .batch import audit, discover
 from .bundle import InvalidBundle
 from .reviewers import configure, read_roster
-from .independent_reviews import apply_round, close_round, read_round
+from .independent_reviews import apply_round, close_round, read_round, round_candidates
 
 
 def main():
@@ -18,10 +18,12 @@ def main():
     picker=sub.add_parser('reviewers',help='평가자 선택 시범 설정과 기존 선택 초기화')
     mode=picker.add_mutually_exclusive_group(required=True)
     mode.add_argument('--enable',type=Path,metavar='ROSTER.json',help='활성 평가자 전체 명단을 적용합니다.')
-    mode.add_argument('--disable',action='store_true',help='기존 자유 입력 방식으로 돌아갑니다.')
+    mode.add_argument('--disable',action='store_true',help='공동 평가와 이름 선택을 중단합니다.')
     rounds=sub.add_parser('review-rounds',help='개인 평가 회차와 고정 배정을 관리합니다.')
     operation=rounds.add_mutually_exclusive_group(required=True)
     operation.add_argument('--apply',type=Path,metavar='MANIFEST.json',help='새 회차를 열고 배정을 적용합니다.')
+    operation.add_argument('--check',type=Path,metavar='MANIFEST.json',help='배정과 고정 파일을 쓰기 없이 검증합니다.')
+    operation.add_argument('--list-targets',metavar='NAMESPACE',help='등록된 에셋·실행 ID와 공통규약을 JSON으로 읽습니다.')
     operation.add_argument('--close',metavar='ROUND_ID',help='회차 제출을 마감하고 판정 이력을 보존합니다.')
     operation.add_argument('--hold',metavar='ROUND_ID',help='회차 제출을 마감하고 공개를 보류합니다.')
     imp=sub.add_parser('import')
@@ -57,10 +59,13 @@ def main():
         print('평가자 선택 시범 꺼짐' if roster is None else f'평가자 선택 시범 켜짐 · {len(roster)}명')
     elif args.command=='review-rounds':
         try:
-            if args.apply:
-                manifest = read_round(args.apply)
-                apply_round(settings, manifest)
-                print(f'개인 평가 회차 시작 · {manifest.round_id} · 에셋 {len(manifest.targets)}개')
+            if args.apply or args.check:
+                manifest = read_round(args.apply or args.check)
+                apply_round(settings, manifest, check_only=args.check is not None)
+                operation = '검증 완료' if args.check else '회차 시작'
+                print(f'개인 평가 {operation} · {manifest.round_id} · 에셋 {len(manifest.targets)}개')
+            elif args.list_targets is not None:
+                print(json.dumps(round_candidates(settings,args.list_targets),ensure_ascii=False,indent=2))
             else:
                 round_id = args.hold or args.close
                 close_round(settings, round_id, hold=args.hold is not None)

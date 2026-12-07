@@ -135,8 +135,9 @@ def test_legacy_schema_upgrade_and_rollback_keep_asset_view_and_judgments(tmp_pa
     legacy_schema = legacy_schema.replace(""" AND NOT EXISTS (
   SELECT 1 FROM test_runs r JOIN test_cases c USING(case_id)
   JOIN asset_review_targets t USING(variant_id) WHERE r.run_id=j.run_id)""", '')
-    legacy_schema = legacy_schema.replace(
-        '  WHERE NOT EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id)\n', '')
+    start = legacy_schema.index('  WHERE NOT EXISTS (SELECT 1 FROM protected')
+    end = legacy_schema.index('  ORDER BY j.variant_id', start)
+    legacy_schema = legacy_schema[:start] + legacy_schema[end:]
     legacy_schema = legacy_schema.replace(' protected AS (SELECT DISTINCT variant_id FROM asset_review_targets),\n','')
     legacy_schema = legacy_schema.replace('\n LEFT JOIN protected hidden USING(variant_id);',';')
     for column in ('reviewed_runs','pass_runs','fail_runs','inconclusive_runs'):

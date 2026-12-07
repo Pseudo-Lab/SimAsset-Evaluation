@@ -10,6 +10,7 @@
       "run_ids": [
         "c11e167b-ad55-5e9a-aa9c-ada08a753bc3"
       ],
+      "recorder_id": "demo-a",
       "reviewers": [
         "demo-a",
         "demo-b"

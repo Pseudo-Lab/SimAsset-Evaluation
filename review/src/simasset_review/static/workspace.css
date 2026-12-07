@@ -227,3 +227,19 @@
 .shared-evidence button { max-width:100%; white-space:normal; }
 .personal-evidence-run .evidence-time { flex-wrap:wrap; align-items:center; }
 .personal-evidence-run .evidence-time input { width:min(8rem,100%); }
+
+.team-decision-form,.team-decision-form fieldset { display:grid; gap:8px; min-width:0; }
+.team-decision-form fieldset { margin:0; padding:10px; border:1px solid var(--border); }
+.team-decision-form fieldset[hidden] { display:none; }
+.team-decision-form label:not(.team-accept) { display:grid; gap:4px; }
+.team-decision-form .personal-evidence-run label,.team-accept { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; }
+.team-decision-form input[type=checkbox] { width:auto; }
+.team-decision-form select,.team-decision-form textarea { width:100%; }
+.team-decision-form button,.team-decision-history button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+
+.shared-heading-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.team-decision:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+
+@media(max-width:680px) {
+  .shared-heading { flex-wrap:wrap; }
+}
