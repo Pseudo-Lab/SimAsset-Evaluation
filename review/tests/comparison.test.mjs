@@ -121,3 +121,11 @@ test('shared video selector preserves alternate views and falls back for asymmet
   assert.deepEqual(comparisonVideos([run(visual),run(visual,collision)]).shared,[]);
   assert.equal(comparisonVideos([run(visual),run()]).paired,false);
 });
+
+test('a review can only compare runs fixed to the active assignment',()=>{
+  const base={run_id:'a',test_type:'incline',config:{common_hash:'x'}};
+  const candidates=['b','other-round'].map(run_id=>({run_id,test_type:'incline',common_hash:'x'}));
+  assert.deepEqual(comparisonOptions(candidates,base,[{run_id:'b'}]),[candidates[0]]);
+  assert.deepEqual(comparisonOptions(candidates,base,[]),[]);
+  assert.equal(comparisonOptions(candidates,base).length,2);
+});

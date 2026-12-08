@@ -76,3 +76,14 @@
   .desk-player { position:relative; }
   .desk-pins:has(.pin-clip[hidden]) { position:absolute; right:0; top:0; padding:3px 5px; }
 }
+@media(min-width:1060px) and (min-height:640px) {
+  .desk-records .team-decision-form,.desk-records .team-decision-form fieldset { gap:5px; }
+  .desk-records .team-decision-form :is(select,input:not([type=checkbox]),textarea) { min-width:0; width:100%; padding:6px; font-size:12px; }
+  .desk-records .team-decision-form textarea { min-height:54px; height:60px; resize:vertical; }
+  .desk-records details.shared-evidence { padding:0 8px; margin-bottom:5px; }
+  .desk-records details.shared-evidence>summary { padding:7px 2px; }
+  .desk-records .team-decision-form fieldset fieldset:not([hidden]) { grid-template-columns:minmax(0,1fr) minmax(126px,1fr); }
+  .desk-records .team-decision-form fieldset fieldset>label:first-of-type { grid-column:1/-1; }
+  .desk-records .team-decision-form .evidence { margin:0; }
+  .desk-layout .desk-stage[data-mode=split] { height:clamp(184px,27vh,400px); }
+}

@@ -34,9 +34,10 @@ export function observationAt(points, key, time) {
   for(const point of timeline)if(Math.abs(point.t-time)<Math.abs(nearest.t-time))nearest=point;
   return {t:nearest.t,value:Number.isFinite(nearest[key])?nearest[key]:null};
 }
-export function comparisonOptions(runs, current) {
+export function comparisonOptions(runs, current, pinned) {
+  const allowed=pinned && new Set(pinned.map(run=>run.run_id));
   const hash=String(current.config.common_hash || '').toLowerCase();
-  return runs.filter(r=>r.run_id!==current.run_id && r.test_type===current.test_type
+  return runs.filter(r=>(!allowed || allowed.has(r.run_id)) && r.run_id!==current.run_id && r.test_type===current.test_type
       && String(r.common_hash || '').toLowerCase()===hash)
     .sort((a,b)=>Number(b.asset===current.asset)-Number(a.asset===current.asset)
       || Number(b.condition!==current.config.condition)-Number(a.condition!==current.config.condition)
@@ -199,7 +200,7 @@ export function renderComparisonPlot(container, choice) {
         dots[index].setAttribute('cx', x(sample.t));
         dots[index].setAttribute('cy', y(sample[key]));
       }
-      return hasValue ? `${format(sample[key])} mm` : comparisonText('missingMetric');
+      return hasValue ? `${format(sample[key])} mm (${format(sample.t, 5)} s)` : comparisonText('missingMetric');
     });
     setText(readout, join(`${format(time, 4)} s · A `, observations[0], ' · B ', observations[1]));
   }

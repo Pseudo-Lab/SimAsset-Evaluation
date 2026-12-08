@@ -331,6 +331,14 @@ function sharedPath(row){
   return '/api/variants/'+row.variant_id+'/shared-review?'+new URLSearchParams({round_id:row.round_id});
 }
 function sameSharedCase(a,b){return a?.variant_id===b?.variant_id && a?.round_id===b?.round_id;}
+function resetRevokedReview(error){
+  if(view!=='shared'||![403,404].includes(error.status))return false;
+  sharedSelection=null;sharedPage=null;
+  enterSharedView();
+  if(error.status===403)session.check();
+  notice(error.message,true);
+  return true;
+}
 function enterSharedView(row){
   loading++;refreshTicket++;activeDialog?.close();
   $('#refresh').disabled=false;$('#refresh').setAttribute('aria-busy','false');
@@ -426,7 +434,7 @@ async function showSharedReview(row,focus=false){
     if(!result.outcomes&&decision.available)root.append(teamDecisionPanel(row,result,decision,writer));
   }catch(error){
     if(ticket!==loading||!session.checkWriter(writer))return;
-    if(error.status===403)session.check();
+    if(resetRevokedReview(error))return;
     showEmpty('공동 검토를 불러오지 못했습니다.',error.message);
   }finally{if(ticket===loading)root.setAttribute('aria-busy','false');}
 }
@@ -538,7 +546,7 @@ function teamDecisionForm(row,result,state,writer){
   function update(){
     confirmFields.hidden=confirmFields.disabled=action.value!=='confirm';
     followup.hidden=followup.disabled=outcome.value!=='inconclusive';
-    setText(submit,m(action.value==='continue'?'논의 메모 저장':outcome.value==='inconclusive'?'팀 보류 확정':'팀 결론 확정'));
+    setText(submit,!action.value?m('{reviewer} · 팀 기록 저장',{reviewer:writer.name}):m(action.value==='continue'?'논의 메모 저장':outcome.value==='inconclusive'?'팀 보류 확정':'팀 결론 확정'));
     const chosen=[...evidence.querySelectorAll('[name=team-evidence]:checked')];
     const count=chosen.length;
     selected.replaceChildren(...chosen.map(input=>{
@@ -584,7 +592,7 @@ function teamDecisionForm(row,result,state,writer){
       if(saved.judgment_id)refreshVisibility();
     }catch(error){
       if(!form.isConnected||!session.checkWriter(writer))return;
-      if(error.status===403)await session.check();
+      if(resetRevokedReview(error))return;
       else{
         notice(error.message,true);
         if(error.status===409&&!form.querySelector('.reload-judgment'))
@@ -650,7 +658,24 @@ function evidenceDesk({runs,variantId,form,writer,sharedRow}){
       const media=pair && (!scene || scene.channel!=='video' || pair.some(f=>f.artifact_id===scene.artifact_id))
         ?pairedPlayer(pair,scene,form,Boolean(sharedRow)):mediaPanel(d,scene?.channel==='video'?scene:null);
       const bar=node('div',undefined,'desk-actions');
-      bar.append(button('실행 비교',()=>openRunComparison(bundle)),button('상세 자료',()=>openDetails({...d,judgments_hidden:true,judgments:[]})));
+      async function authorize(){
+        if(!valid())return false;
+        if(!sharedRow)return true;
+        try{
+          const current=await request(sharedPath(sharedRow),{headers:session.headers(writer)});
+          if(!valid())return false;
+          if(current.outcomes&&current.runs.some(r=>r.run_id===run.run_id))return true;
+          activeDialog?.close();await showSharedReview(sharedRow);
+        }catch(error){
+          if(valid()&&!resetRevokedReview(error))notice(error.message,true);
+        }
+        return false;
+      }
+      bar.append(button('실행 비교',async()=>{
+        if(await authorize())openRunComparison(bundle,{runs,variantId,authorize});
+      }),button('상세 자료',async()=>{
+        if(await authorize())openDetails({...d,judgments_hidden:true,judgments:[]});
+      }));
       const chartView=chartPanel(series,auxiliary,scene?.channel==='video'?null:scene);
       tools.append(bar);
       body.replaceChildren(media,chartView);
@@ -660,7 +685,8 @@ function evidenceDesk({runs,variantId,form,writer,sharedRow}){
       if(mark)body.scrollIntoView({block:'nearest'});
     }catch(error){
       if(!valid())return;
-      if(error.status===403){session.check();if(sharedRow)showSharedReview(sharedRow);return;}
+      if(sharedRow&&resetRevokedReview(error))return;
+      if(error.status===403){session.check();return;}
       body.replaceChildren(ui('p','근거를 불러오지 못했습니다.','warning'),button('다시 불러오기',()=>load(index,mark)));
     }
   }
@@ -800,9 +826,8 @@ async function openSharedScene(row,run,scene,writer,opener){
     if(scene?.channel==='video'||!scene)body.append(mediaPanel(d,scene));
     body.append(metricStrip(d),chartPanel(series,auxiliary,scene?.channel==='video'?null:scene));
   }catch(error){
-    if(!stillOpen())return;
-    if(error.status===403)session.check();
-    else notice(error.message,true);
+    if(!stillOpen()||resetRevokedReview(error))return;
+    notice(error.message,true);
   }finally{opener.disabled=false;}
 }
 function renderMyReviews(){
@@ -1105,8 +1130,8 @@ function videoTransport(videos){
   controls.append(play,steps,timeLabel,steps.readout,slow,reset);update();
   controls.dispose=()=>videos.forEach(v=>{events.forEach(event=>v.removeEventListener(event,update));['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.removeEventListener(event,steps.update));v.pause();});return controls;
 }
-function openRunComparison(base){
-  const choices = comparisonOptions(allRuns, base.d);
+function openRunComparison(base,scope=null){
+  const choices = comparisonOptions(allRuns,base.d,scope?.runs);
   const {dialog,body,cleanups} = openDialog('실행 비교','run-compare-dialog compare-desk');
   if(!choices.length){
     body.append(ui('p','검사 종류와 공통규약 해시가 일치하는 다른 실행이 없습니다.','hint'));
@@ -1148,7 +1173,7 @@ function openRunComparison(base){
     select.value = choices[0].run_id;
     setText(modeLabel,comparisonText('videoView'));
     modeLabel.append(mode);
-    if(base.d.variant_id){
+    if(base.d.variant_id&&!scope){
       toolbar.append(button(comparisonText('openAssessment'),()=>{
         dialog.close();
         showAsset(base.d.variant_id);
@@ -1168,11 +1193,17 @@ function openRunComparison(base){
     loadingText.setAttribute('role','status');
     content.replaceChildren(loadingText);
     try{
+      if(scope&&(!await scope.authorize()||!dialog.open||pending!==ticket))return;
       const [other,{comparisonText,comparisonMetricRows,comparisonVideos,overlayChoices,renderComparisonPlot}] = await Promise.all([
         runBundle(select.value),comparison,
       ]);
       if(!dialog.open || pending!==ticket)return;
 
+      const pinned=scope?.runs.find(r=>r.run_id===select.value);
+      if((scope&&(!pinned||!pinnedBundle(pinned,scope.variantId,other.d))) ||
+        other.d.run_id!==select.value || !comparisonOptions([{
+        ...other.d, common_hash:other.d.config.common_hash,
+      }],base.d).length)throw new Error(t('회차 근거와 실행이 일치하지 않습니다.'));
       const bundles = [base,other], runs = bundles.map(bundle=>bundle.d);
       const conditions = runs.map(run=>m(conditionLabel(run.config.condition)));
       const letters = ['A','B'];
@@ -1228,7 +1259,22 @@ function openRunComparison(base){
           attribute(full,'title',m('전체 화면'));
           transport.append(full);
         }
-        dialog.addEventListener('keydown',transport.steps.onKey);
+        // Keep the playable clip usable if its partner is missing or corrupt.
+        const syncControls=()=>{
+          const broken=videos.some(v=>v.error);
+          transport.hidden=broken;
+          if(broken)dialog.removeEventListener('keydown',transport.steps.onKey);
+          else dialog.addEventListener('keydown',transport.steps.onKey);
+          videos.forEach(v=>{
+            if(broken)v.pause();
+            v.controls=broken&&!v.error;
+          });
+        };
+        for(const v of videos)for(const event of ['loadedmetadata','error'])v.addEventListener(event,syncControls);
+        syncControls();
+        transport.detachFallback=()=>{
+          for(const v of videos)for(const event of ['loadedmetadata','error'])v.removeEventListener(event,syncControls);
+        };
         media.append(transport);
       }
       let stopPlot = ()=>{};
@@ -1237,6 +1283,7 @@ function openRunComparison(base){
         videos.forEach(video=>video.pause());
         if(transport){
           dialog.removeEventListener('keydown',transport.steps.onKey);
+          transport.detachFallback();
           transport.dispose();
         }
       };
@@ -1649,8 +1696,8 @@ function personalReviewForm(variantId,assignment){
   submit.type='submit';
   const advance=ui('button','제출 후 다음','primary');
   advance.type='submit';
-  const inQueue=view==='mine' && myFilter!=='submitted' && myRoundId===assignment.round_id;
-  const offerNext=inQueue && Boolean(nextPendingReview(selectedReviewRound(),variantId));
+  const offerNext=()=>view==='mine' && myFilter!=='submitted' && myRoundId===assignment.round_id &&
+    Boolean(nextPendingReview(selectedReviewRound(),variantId));
   const selection=node('div',undefined,'desk-selection');
   function summary(){
     selection.replaceChildren();
@@ -1668,7 +1715,7 @@ function personalReviewForm(variantId,assignment){
   }
   evidence.addEventListener('change',summary);evidence.addEventListener('input',summary);summary();
   form.append(...fields.nodes,selection,evidence,state);
-  if(offerNext){submit.className='';form.append(advance);}
+  if(offerNext()){submit.className='';form.append(advance);}
   form.append(submit);
   appendPersonalHistory(form,earlier,'내 이전 평가',assignment.runs);
   form.append(publicationPanel(variantId,assignment.round_id,writer));
@@ -1692,7 +1739,7 @@ function personalReviewForm(variantId,assignment){
     form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);
     if(!form.reportValidity())return;
     if(value.evidence_ids.length>20){notice('근거는 20개까지 선택할 수 있습니다.',true);return;}
-    const goNext=offerNext&&event.submitter===advance;
+    const goNext=offerNext()&&event.submitter===advance;
     const savedTicket=loading;
     const action=goNext?advance:submit;
     submit.disabled=advance.disabled=true;setText(action,m('저장 중…'));
@@ -1828,7 +1875,7 @@ $('#view-switch').addEventListener('click',event=>{
 $('#my-review-round').onchange=event=>{
   myRoundId=event.target.value;renderMyReviews();openFirstMyReview();
 };
-$('#my-review-state').onchange=event=>{myFilter=event.target.value;renderMyReviews();};
+$('#my-review-state').onchange=event=>{myFilter=event.target.value;renderMyReviews();openFirstMyReview();};
 $('#my-review-next').onclick=()=>{
   const next=nextPendingReview(selectedReviewRound(),activeVariant);
   if(!next)return;

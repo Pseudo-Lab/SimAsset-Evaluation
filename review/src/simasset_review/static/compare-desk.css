@@ -220,3 +220,4 @@
   .compare-desk-toolbar { padding-bottom:7px; }
   .compare-desk-metrics th,.compare-desk-metrics td { padding-block:7px; }
 }
+.compare-desk .compare-desk-transport[hidden] { display:none; }
