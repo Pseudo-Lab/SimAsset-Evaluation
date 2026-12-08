@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
+import {t} from '../src/simasset_review/static/i18n.mjs';
+import {conditionReason,testLabel} from '../src/simasset_review/static/view-model.mjs';
 import {resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene} from '../src/simasset_review/static/shared-scenes.mjs';
 
 const staticFile=name=>readFile(new URL('../src/simasset_review/static/'+name,import.meta.url),'utf8');
@@ -31,9 +33,9 @@ test('shared view gives the detail pane one scrollbar and preserves every sectio
   assert.equal(classes.size,0);
 });
 
-function mockNode(tag,cls=''){
+function mockNode(tag,cls='',text){
   return {
-    tag,cls,children:[],attributes:{},isConnected:true,
+    tag,cls,text,children:[],attributes:{},isConnected:true,
     append(...items){this.children.push(...items.filter(Boolean));},
     replaceChildren(...items){this.children=items;},
     setAttribute(name,value){this.attributes[name]=value;},
@@ -46,7 +48,7 @@ function mockNode(tag,cls=''){
 test('rapid reselection draws only the current scene and a public hold clears the workspace', async()=>{
   const writer={},row={round_id:'r',variant_id:'v'};
   const file={artifact_id:'a',filename:'clip_visual.mp4',channel:'video',artifact_type:'video',
-    references:[{seconds:.2,reasons:['drop:base']},{seconds:.9,reasons:['drop:base']}]};
+    references:[{seconds:.2,reasons:['drop:base']},{seconds:.9,reasons:['drop:base','stability']}]};
   const run={run_id:'run',test_type:'drop',condition:'base',seed:0,artifacts:[file]};
   const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run]};
   const detail={run_id:'run',variant_id:'v',asset_version:'h',test_type:'drop',config:{condition:'base'},
@@ -64,9 +66,12 @@ test('rapid reselection draws only the current scene and a public hold clears th
     },
     showSharedReview(){refreshed++;},
     clearSharedEvidence(){context.sharedEvidence.dispose();context.sharedEvidence=null;},
-    node:(tag,text,cls)=>mockNode(tag,cls),ui:(tag,text,cls)=>mockNode(tag,cls),userText:tag=>mockNode(tag),
+    node:(tag,text,cls)=>mockNode(tag,cls,text),ui:(tag,text,cls)=>mockNode(tag,cls,text),
+    userText:(tag,text)=>mockNode(tag,'',text),
     button(text,invoke,cls){return Object.assign(mockNode('button',cls),{invoke});},
-    sharedRunLabel(){},sharedSceneTime(){},reasonText(){},m(){},attribute(){},pruneCharts(){},
+    sharedRunLabel:()=>'Drop test · Base pose · seed 0',sharedSceneTime:(_,seconds)=>seconds,
+    reasonText:reasons=>reasons.join(', '),sharedArtifactLabel:()=>'Visual geometry',
+    conditionReason,m(){},attribute(){},pruneCharts(){},
     AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
     renderSharedScene(stage,resolved){drawn.push(resolved.seconds);stage.append(mockNode('video'));},
   };
@@ -74,6 +79,10 @@ test('rapid reselection draws only the current scene and a public hold clears th
   render(root,row,publication,writer);
   const workspace=root.children[0];
   const [first,second]=workspace.querySelectorAll('button').filter(item=>item.cls==='shared-scene-choice');
+  assert.deepEqual(first.children[0].children.map(node=>node.text),['Drop test · Base pose · seed 0','Visual geometry',.2]);
+  assert.deepEqual(second.children[0].children.map(node=>node.text),['Drop test · Base pose · seed 0','stability','Visual geometry',.9]);
+  assert.equal(first.children[0].children[1].title,file.filename);
+  assert.equal(workspace.querySelectorAll('small').find(node=>node.text===run.run_id).text,run.run_id);
   const older=first.invoke(),newer=second.invoke();
   waiting[1](detail);
   await newer;
@@ -105,6 +114,7 @@ test('the selected clip stays paused at the cited second and one decoder failure
       });
     },
     ui:tag=>mockNode(tag),join(){},m:key=>key,attribute(){},seekSharedScene,
+    sharedArtifactLabel:artifact=>artifact.filename,
     setText(element,value){element.text=value;},
   };
   const render=loadFunction('sharedSceneVideo',context);
@@ -126,4 +136,33 @@ test('the selected clip stays paused at the cited second and one decoder failure
   active=false;
   second.fire('error');
   assert.equal(checks,1);
+});
+
+test('scene captions use localized short names and the player heading keeps the full ID in its tooltip',()=>{
+  const heading='Settle test · Base pose · seed 0', id='aabbccdd-1111-2222-3333-01234567890a';
+  const run={run_id:id};
+  const video={filename:'clip_visual.mp4',channel:'video'};
+  const collision={filename:'clip_collision.mp4',channel:'video'};
+  const series={filename:'timeseries.csv',channel:'asset'};
+  for(const [lang,labels] of [
+    ['en',['Visual geometry','Collision geometry','Time series']],
+    ['ko',['외형 보기','충돌 형상','시계열']],
+  ]){
+    const context={
+      m:key=>t(key,{},lang),testLabel,join:(...parts)=>parts.join(''),
+      node:(tag,text,cls)=>mockNode(tag,cls,text),ui:(tag,text,cls)=>mockNode(tag,cls,text),
+      sharedRunLabel:()=>heading,sharedSceneTime:()=>'Clip 0.6 s',
+      sharedSceneVideo:()=>mockNode('figure'),metricStrip:()=>mockNode('dl'),
+    };
+    const label=loadFunction('sharedArtifactLabel',context);
+    assert.deepEqual([video,collision,series].map(label),labels);
+    context.sharedArtifactLabel=label;
+    const render=loadFunction('renderSharedScene',context);
+    const stage=mockNode('section');
+    render(stage,{run,artifact:video,seconds:.6},{},null,()=>true,()=>{});
+    const header=stage.children[0];
+    assert.deepEqual(header.children.map(node=>node.text),[heading,labels[0],'Clip 0.6 s']);
+    assert.equal(header.children[0].title,id);
+    assert.equal(header.children[1].title,video.filename);
+  }
 });

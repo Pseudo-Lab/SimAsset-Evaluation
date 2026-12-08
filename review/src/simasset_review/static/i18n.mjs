@@ -8,6 +8,7 @@ export const english = {
   '근거를 불러오지 못했습니다.':'Could not load the evidence.',
   '인용된 근거 장면이 없습니다. 전체 근거 파일을 열 수 있습니다.':'No scenes were cited. You can open any fixed evidence file below.',
   '시점 미기록':'No recorded time',
+  '시계열':'Time series',
   '같은 실행의 참고 영상':'Reference clip from the same run',
   '두 영상은 같은 실행의 근거입니다. 각 영상의 재생 초로 확인해주세요.':'Both clips come from the same run. Inspect each using its own playback time.',
   '기록 시점이 이 영상 범위를 벗어납니다. 영상은 시작 위치에서 열립니다.':'The recorded time is outside this clip. The video opens at its start.',

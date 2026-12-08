@@ -601,6 +601,15 @@ function sharedSceneTime(artifact,seconds){
   if(seconds===null)return m('시점 미기록');
   return m(artifact.channel==='video'?'영상 {seconds}초':'시뮬레이션 {seconds}초',{seconds});
 }
+function sharedArtifactLabel(artifact){
+  if(artifact.channel==='video'){
+    if(artifact.filename==='clip_visual.mp4')return m('외형 보기');
+    if(artifact.filename==='clip_collision.mp4')return m('충돌 형상');
+  }else if(artifact.channel){
+    return artifact.channel==='asset'?m('시계열'):join(m('시계열'),' · ',m(testLabel(artifact.channel)));
+  }
+  return artifact.filename;
+}
 function renderSharedEvidence(root,row,result,writer){
   const panel=node('section',undefined,'shared-scene-workspace');
   const list=node('section',undefined,'panel shared-scene-list');
@@ -666,9 +675,12 @@ function renderSharedEvidence(root,row,result,writer){
   }
   for(const {run,artifact,reference,address} of sharedSceneEntries(result.runs)){
     const item=node('li'),label=node('span',undefined,'shared-scene-choice-text');
-    if(reference.reasons.length)label.append(ui('strong',reasonText(reference.reasons)));
-    label.append(ui('small',sharedRunLabel(run)),userText('span',artifact.filename),
-      ui('span',sharedSceneTime(artifact,reference.seconds),'shared-scene-time'));
+    const additional=reference.reasons.filter(reason=>reason!==conditionReason(run));
+    const fileLabel=ui('span',sharedArtifactLabel(artifact));
+    fileLabel.title=artifact.filename;
+    label.append(ui('strong',sharedRunLabel(run)));
+    if(additional.length)label.append(ui('small',reasonText(additional)));
+    label.append(fileLabel,ui('span',sharedSceneTime(artifact,reference.seconds),'shared-scene-time'));
     control(item,address,label);
     scenes.append(item);
   }
@@ -739,8 +751,10 @@ function renderSharedEvidence(root,row,result,writer){
 }
 function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,current,revalidate){
   const head=node('header',undefined,'shared-scene-heading');
-  head.append(ui('h3',sharedRunLabel(run)),userText('small',run.run_id),
-    userText('p',artifact.filename));
+  const title=ui('h3',sharedRunLabel(run)),fileLabel=ui('p',sharedArtifactLabel(artifact));
+  title.title=run.run_id;
+  fileLabel.title=artifact.filename;
+  head.append(title,fileLabel);
   if(artifact.channel)head.append(ui('p',sharedSceneTime(artifact,seconds),'shared-scene-time'));
   stage.append(head);
   if(artifact.channel==='video'){
@@ -766,8 +780,7 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
 }
 function sharedSceneVideo(artifact,seconds,companion,current,revalidate){
   const frame=node('figure',undefined,'shared-scene-video');
-  const title=artifact.filename==='clip_visual.mp4'?m('외형 보기'):
-    artifact.filename==='clip_collision.mp4'?m('충돌 형상'):artifact.filename;
+  const title=sharedArtifactLabel(artifact);
   const name=node('figcaption',companion?join(title,' · ',m('같은 실행의 참고 영상')):title);
   const video=node('video'),message=node('p',undefined,'hint');
   video.controls=true;
