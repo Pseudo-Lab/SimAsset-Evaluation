@@ -942,32 +942,223 @@ function videoTransport(videos){
   controls.dispose=()=>videos.forEach(v=>{events.forEach(event=>v.removeEventListener(event,update));['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.removeEventListener(event,steps.update));v.pause();});return controls;
 }
 function openRunComparison(base){
-  const choices=comparisonOptions(allRuns,base.d),{dialog,body,cleanups}=openDialog('실행 비교','run-compare-dialog');
-  if(!choices.length){body.append(ui('p','검사 종류와 공통규약 해시가 일치하는 다른 실행이 없습니다.','hint'));return;}
-  const toolbar=node('div',undefined,'compare-picker'),baseLabel=node('div',undefined,'compare-base'),picker=ui('label','비교 실행'),select=node('select'),content=node('div',undefined,'compare-content');
-  const hash=base.d.config.common_hash || m('미기록');
-  baseLabel.append(ui('small',join(m('기준 실행'),' · ',m('공통 해시'),' ',hash)),node('strong',base.d.asset),node('span',join(m(conditionLabel(base.d.config.condition)),' · ',base.d.run_id.slice(0,8))));
-  choices.forEach(r=>select.add(option(join(r.asset,' · ',m(conditionLabel(r.condition)),' · ',r.run_id.slice(0,8)),r.run_id)));picker.append(select);toolbar.append(baseLabel,picker);body.append(toolbar,content);
-  let ticket=0,dispose=()=>{};cleanups.push(()=>{ticket++;dispose();});
-  select.onchange=load;load();
-  async function load(){
-    const pending=++ticket;dispose();content.replaceChildren(ui('p','결과를 불러오고 있습니다.','hint'));pruneCharts();
-    try{
-      const other=await runBundle(select.value);if(!dialog.open||pending!==ticket)return;
-      const bundles=[base,other],grid=node('div',undefined,'run-compare-grid'),plots=node('div',undefined,'comparison-plots'),chartToolbar=node('div',undefined,'comparison-chart-toolbar'),metricLabel=ui('label','그래프 항목'),metric=node('select');
-      const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.auxiliary)).map(c=>[c.key,c])).values()];
-      options.forEach(c=>metric.add(option(m(c.short),c.key)));metricLabel.append(metric);chartToolbar.append(metricLabel);
-      bundles.forEach((b,i)=>{const card=node('section',undefined,'compare-run');attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));const h=node('div',undefined,'compare-run-heading');h.append(node('b',i?'B':'A'),node('strong',b.d.asset),badge(executionLabel[b.d.execution_status]||b.d.source_status,b.d.execution_status));card.append(h,node('small',join(m(conditionLabel(b.d.config.condition)),' · seed ',b.d.seed,' · ',versionText(b.d.asset_version))),mediaPanel(b.d,undefined,{playerControls:false}),metricStrip(b.d));grid.append(card);});
-      const transport=videoTransport([...grid.querySelectorAll('video')]);dialog.addEventListener('keydown',transport.steps.onKey);
-      dispose=()=>{dialog.removeEventListener('keydown',transport.steps.onKey);transport.dispose();};
-      content.replaceChildren(transport,grid,chartToolbar,plots);
-      function plot(){
-        const c=options.find(c=>c.key===metric.value),collections=bundles.map(b=>(chartChoices(b.series,b.auxiliary).find(x=>x.key===c.key)?.points)||[]),domain=chartDomain(collections,c.key),charts=[];
-        plots.replaceChildren();collections.forEach((points,i)=>{const graph=chart(points,c.key,join(i?'B · ':'A · ',m(c.title)),{domain,color:i?'var(--amber)':'var(--accent)',onInspect:time=>charts.forEach(other=>other.inspectAt(time))});graph.classList.add('panel');charts.push(graph);plots.append(graph);});pruneCharts();
-      }
-      if(options.length){metric.onchange=plot;plot();}else{chartToolbar.hidden=true;plots.append(ui('p','시계열이 기록되지 않았습니다.','hint'));}
-    }catch(error){if(dialog.open&&pending===ticket)content.replaceChildren(ui('p',error.message,'warning'));}
+  const choices = comparisonOptions(allRuns, base.d);
+  const {dialog,body,cleanups} = openDialog('실행 비교','run-compare-dialog compare-desk');
+  if(!choices.length){
+    body.append(ui('p','검사 종류와 공통규약 해시가 일치하는 다른 실행이 없습니다.','hint'));
+    return;
   }
+
+  const toolbar = node('div',undefined,'compare-desk-toolbar');
+  const identity = node('div',undefined,'compare-desk-identity');
+  identity.append(node('strong',base.d.asset),node('small',join(
+    base.d.source_namespace,' · ',m('에셋 해시'),' ',m(versionText(base.d.asset_version)),
+    ' · ',m('공통 해시'),' ',base.d.config.common_hash || m('미기록'))));
+  const picker = ui('label','비교 실행'), select = node('select');
+  const mode = node('select'), modeLabel = node('label',undefined,'compare-desk-view');
+  modeLabel.hidden = true;
+  picker.append(select);
+  toolbar.append(identity,picker,modeLabel);
+  const content = node('div',undefined,'compare-desk-content');
+  body.append(toolbar,content);
+
+  let ticket = 0, dispose = ()=>{}, selectedCamera = '';
+  const comparison = import('./comparison.mjs');
+  cleanups.push(()=>{ticket++;dispose();});
+
+  function labelRun(run) {
+    return join(run.asset,' · ',m(testLabel(run.test_type)),' · ',
+      m(conditionLabel(run.condition ?? run.config?.condition)),
+      ' · seed ',run.seed,' · ',run.run_id.slice(0,8));
+  }
+
+  async function initialize() {
+    const {comparisonGroups,comparisonText} = await comparison;
+    if(!dialog.open)return;
+    for(const [name,runs] of comparisonGroups(choices,base.d)){
+      const group = node('optgroup');
+      attribute(group,'label',comparisonText(name));
+      for(const run of runs)group.append(option(labelRun(run),run.run_id));
+      select.append(group);
+    }
+    select.value = choices[0].run_id;
+    setText(modeLabel,comparisonText('videoView'));
+    modeLabel.append(mode);
+    if(base.d.variant_id){
+      toolbar.append(button(comparisonText('openAssessment'),()=>{
+        dialog.close();
+        showAsset(base.d.variant_id);
+      },'primary'));
+    }
+    select.onchange = load;
+    await load();
+  }
+
+  async function load() {
+    const pending = ++ticket;
+    dispose();
+    modeLabel.hidden = true;
+    mode.onchange = null;
+    content.setAttribute('aria-busy','true');
+    const loadingText = ui('p','결과를 불러오고 있습니다.','hint');
+    loadingText.setAttribute('role','status');
+    content.replaceChildren(loadingText);
+    try{
+      const [other,{comparisonText,comparisonMetricRows,comparisonVideos,overlayChoices,renderComparisonPlot}] = await Promise.all([
+        runBundle(select.value),comparison,
+      ]);
+      if(!dialog.open || pending!==ticket)return;
+
+      const bundles = [base,other], runs = bundles.map(bundle=>bundle.d);
+      const conditions = runs.map(run=>m(conditionLabel(run.config.condition)));
+      const letters = ['A','B'];
+      const media = node('section',undefined,'compare-desk-media');
+      const grid = node('div',undefined,'compare-desk-videos');
+      const {clips,paired,shared} = comparisonVideos(runs);
+      const camera = shared.find(clip=>clip.filename===selectedCamera) ?? shared[0];
+      if(camera)media.classList.add('compare-desk-common-view');
+      const frames = [];
+      runs.forEach((run,index)=>{
+        const card = node('section',undefined,'compare-desk-run');
+        attribute(card,'aria-label',m(index?'비교 실행':'기준 실행'));
+        const heading = node('div',undefined,'compare-desk-run-heading');
+        heading.append(node('b',letters[index]),node('strong',conditions[index]),
+          node('span',join('seed ',run.seed)),
+          badge(executionLabel[run.execution_status]||run.source_status,run.execution_status));
+        const artifact = clips[index].find(clip=>clip.filename===camera?.filename);
+        const playback = mediaPanel(run,artifact?{artifact_id:artifact.artifact_id}:undefined,{playerControls:!paired});
+        const video = playback.querySelector('video');
+        if(video)attribute(video,'aria-label',join(letters[index],' · ',m('검사 영상'),' · ',conditions[index]));
+        card.append(heading,node('small',join(run.asset,' · ',m(versionText(run.asset_version)),' · ',
+          run.source_namespace,' · ',run.run_id.slice(0,8))),playback);
+        frames.push(playback);
+        grid.append(card);
+      });
+      media.append(grid);
+      if(shared.length>1){
+        const display = {'clip_visual.mp4':m('외형 보기'),'clip_collision.mp4':m('충돌 형상')};
+        mode.replaceChildren(...shared.map(clip=>option(display[clip.filename]??clip.filename,clip.filename)));
+        mode.value = camera.filename;
+        mode.onchange = ()=>{
+          selectedCamera = mode.value;
+          frames.forEach((frame,index)=>{
+            const buttonIndex = clips[index].findIndex(clip=>clip.filename===mode.value);
+            frame.querySelectorAll('.media-switch button')[buttonIndex]?.click();
+          });
+        };
+        modeLabel.hidden = false;
+      }
+
+      const videos = [...grid.querySelectorAll('video')];
+      let transport;
+      if(paired){
+        transport = videoTransport(videos);
+        transport.classList.add('compare-desk-transport');
+        transport.prepend(node('span',comparisonText('pairedPlayback'),'compare-desk-transport-label'));
+        if(media.requestFullscreen){
+          const full = button('⛶',()=>{
+            if(document.fullscreenElement===media)document.exitFullscreen().catch(()=>{});
+            else media.requestFullscreen().catch(()=>{});
+          });
+          attribute(full,'aria-label',m('전체 화면'));
+          attribute(full,'title',m('전체 화면'));
+          transport.append(full);
+        }
+        dialog.addEventListener('keydown',transport.steps.onKey);
+        media.append(transport);
+      }
+      let stopPlot = ()=>{};
+      dispose = ()=>{
+        stopPlot();
+        videos.forEach(video=>video.pause());
+        if(transport){
+          dialog.removeEventListener('keydown',transport.steps.onKey);
+          transport.dispose();
+        }
+      };
+
+      const analysis = node('div',undefined,'compare-desk-analysis');
+      const chartBox = node('section',undefined,'compare-desk-chart');
+      const options = overlayChoices(bundles);
+      const graphTitle = node('h3'), graph = node('div',undefined,'compare-desk-graph');
+      const chartHeader = node('div',undefined,'compare-desk-chart-heading');
+      chartHeader.append(graphTitle);
+      chartBox.append(chartHeader);
+      analysis.append(chartBox);
+      content.replaceChildren(media,analysis);
+      if(options.length){
+        const metrics = node('select'), metricLabel = ui('label','그래프 항목');
+        for(const optionData of options)metrics.append(option(m(optionData.short),optionData.key));
+        const penetration = options.find(item=>item.key==='max_pen' && item.domain.hasValues);
+        metrics.value = (penetration ?? options.find(item=>item.domain.hasValues) ?? options[0]).key;
+        metricLabel.append(metrics);
+        chartHeader.append(metricLabel);
+        const legend = node('ul',undefined,'compare-desk-legend');
+        conditions.forEach((condition,index)=>
+          legend.append(node('li',join(letters[index],' ',condition),index?'compare-desk-key-b':'compare-desk-key-a')));
+        chartBox.append(legend,graph,node('p',comparisonText('simulationTime'),'compare-desk-axis'));
+        metrics.onchange = plot;
+        function plot(){
+          stopPlot();
+          const choice = options.find(item=>item.key===metrics.value);
+          setText(graphTitle,join(m(choice.title),' (mm)'));
+          if(choice.domain.hasValues)stopPlot = renderComparisonPlot(graph,choice);
+          else graph.replaceChildren(ui('p','유효한 관측값이 없습니다.','hint'));
+        }
+        plot();
+      }else{
+        setText(graphTitle,m('그래프 항목'));
+        chartBox.append(ui('p','시계열이 기록되지 않았습니다.','hint'));
+      }
+
+      const metrics = node('section',undefined,'compare-desk-metrics');
+      const {featured,rest} = comparisonMetricRows(runs);
+      metrics.append(measurements(featured));
+      if(rest.length){
+        const all = node('details');
+        all.append(ui('summary','전체 측정값'),measurements(rest));
+        metrics.append(all);
+      }
+      analysis.append(metrics);
+
+      function measurements(rows){
+        const wrap = node('div',undefined,'compare-desk-table-wrap');
+        const table = node('table');
+        attribute(table,'aria-label',m('측정 항목'));
+        const head = node('thead'), header = node('tr'), label = ui('th','측정 항목');
+        label.scope = 'col';
+        header.append(label);
+        conditions.forEach((condition,index)=>{
+          const cell = node('th',join(letters[index],' ',condition));
+          cell.scope = 'col';
+          header.append(cell);
+        });
+        head.append(header);
+        const values = node('tbody');
+        for(const {label,cells} of rows){
+          const row = node('tr'), name = node('th',comparisonText(label));
+          name.scope = 'row';
+          row.append(name);
+          cells.forEach(cell=>{
+            const shown = cell ? join(format(cell.value),cell.unit?' '+cell.unit:'') : comparisonText('missingMetric');
+            row.append(node('td',shown,cell?'':'compare-desk-unmeasured'));
+          });
+          values.append(row);
+        }
+        table.append(head,values);
+        wrap.append(table);
+        return wrap;
+      }
+    }catch(error){
+      if(dialog.open && pending===ticket)content.replaceChildren(ui('p',error.message,'warning'));
+    }finally{
+      if(pending===ticket)content.setAttribute('aria-busy','false');
+    }
+  }
+
+  initialize().catch(error=>{
+    if(dialog.open)content.replaceChildren(ui('p',error.message,'warning'));
+  });
 }
 // Asset › test · condition › seed. Earlier levels are links back up.
 function crumbs(items){
