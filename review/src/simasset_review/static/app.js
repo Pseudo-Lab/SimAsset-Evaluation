@@ -1,3 +1,4 @@
+import {pairedClips,canOverlay,pinnedBundle,citedMoments,nextAfterSave} from './evidence-desk.mjs';
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,seedSiblings,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
@@ -400,7 +401,7 @@ async function showSharedReview(row,focus=false){
     renderSharedQueue();
     const head=node('header',undefined,'detail-head shared-heading'),identity=node('div',undefined,'identity');
     identity.append(userText('h2',result.asset),ui('p',m('회차 {round} · 기준 {rubric}',{round:result.round_id,rubric:result.rubric_version}),'hint'),
-      ui('p',m('에셋 해시 {version}',{version:result.asset_hash}),'hint'));
+      Object.assign(ui('p',m('파일 버전 {version}',{version:versionText(result.asset_hash)}),'hint'),{title:result.asset_hash}));
     if(decision.available)identity.append(
       ui('p',decision.closed_at?m('운영자 마감 · {when}',{when:date(decision.closed_at)}):'운영자 마감 대기','hint'),
       ui('p',decision.recorder_name?m('기록 담당 {reviewer}',{reviewer:decision.recorder_name}):'기록 담당 미지정','hint'));
@@ -408,13 +409,21 @@ async function showSharedReview(row,focus=false){
     actions.append(badge(result.outcomes&&decision.decision?'확정된 팀 결론':sharedLabels[result.status]));
     if(decision.available)actions.append(button('팀 결론으로 이동',()=>root.querySelector('.team-decision')?.focus()));
     head.append(identity,actions);root.append(head);
-    if(result.outcomes)renderSharedEvidence(root,row,result,writer);
+    if(result.outcomes){
+      const layout=node('div',undefined,'desk-layout team-layout');
+      const records=node('div',undefined,'desk-records');
+      renderSharedEvidence(records,row,result,writer);
+      if(decision.available)records.append(teamDecisionPanel(row,result,decision,writer));
+      const desk=evidenceDesk({runs:result.runs,variantId:row.variant_id,writer,sharedRow:row,
+        form:records.querySelector('.team-decision-form')});
+      layout.append(desk,records);root.append(layout);
+    }
     else if(result.evidence_issue==='mixed_common_protocol')
       root.append(ui('p','공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.','hint'));
     else root.append(ui('p',result.status==='evidence_required'
       ?'고정된 근거를 확인할 때까지 비교할 수 없습니다.'
       :'공개 조건이 충족되면 익명 결과와 근거를 확인할 수 있습니다.','hint'));
-    if(decision.available)root.append(teamDecisionPanel(row,result,decision,writer));
+    if(!result.outcomes&&decision.available)root.append(teamDecisionPanel(row,result,decision,writer));
   }catch(error){
     if(ticket!==loading||!session.checkWriter(writer))return;
     if(error.status===403)session.check();
@@ -491,7 +500,7 @@ function teamDecisionForm(row,result,state,writer){
   confirmFields.append(ui('legend','확정할 항목'));
   outcome.append(option(m('팀 결론 선택'),''),option(m('통과'),'pass'),option(m('불통과'),'fail'),option(m('팀 보류'),'inconclusive'));
   outcome.required=true;outcome.value=draft.outcome??'';outcomeLabel.append(outcome);confirmFields.append(outcomeLabel);
-  const evidence=node('details',undefined,'evidence');evidence.open=true;evidence.append(ui('summary','핵심 근거 선택'));
+  const evidence=node('details',undefined,'evidence');evidence.append(ui('summary','핵심 근거 선택'));
   for(const run of result.runs){
     const scope=node('div',undefined,'personal-evidence-run');
     scope.append(ui('strong',join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed)));
@@ -522,12 +531,23 @@ function teamDecisionForm(row,result,state,writer){
   const confirmed=node('input'),accept=node('label',undefined,'team-accept');
   confirmed.type='checkbox';confirmed.required=true;
   accept.append(confirmed,ui('span','논의한 결론과 근거를 확인했습니다.'));
-  confirmFields.append(evidence,followup,accept);
+  const selected=node('div',undefined,'desk-selection');
+  confirmFields.append(evidence,selected,followup,accept);
   const submit=ui('button',m('{reviewer} · 팀 기록 저장',{reviewer:writer.name}),'primary');
   submit.type='submit';form.append(mode,reasonLabel,confirmFields,submit);
   function update(){
     confirmFields.hidden=confirmFields.disabled=action.value!=='confirm';
     followup.hidden=followup.disabled=outcome.value!=='inconclusive';
+    setText(submit,m(action.value==='continue'?'논의 메모 저장':outcome.value==='inconclusive'?'팀 보류 확정':'팀 결론 확정'));
+    const chosen=[...evidence.querySelectorAll('[name=team-evidence]:checked')];
+    const count=chosen.length;
+    selected.replaceChildren(...chosen.map(input=>{
+      const time=evidence.querySelector('input[data-artifact="'+input.value+'"]');
+      const run=result.runs.find(r=>r.artifacts.some(a=>a.artifact_id===input.value));
+      return node('div',join(m(conditionLabel(run.condition)),' · seed ',run.seed,' · ',input.parentElement.textContent,
+        time?.value?' · '+time.value+' s':''));
+    }));
+    setText(evidence.querySelector('summary'),m('핵심 근거 선택 · {count}',{count}));
   }
   function remember(){
     const value={action:action.value,reason:reason.value,outcome:outcome.value,
@@ -548,7 +568,7 @@ function teamDecisionForm(row,result,state,writer){
       publication_at:state.publication_at,latest_judgment_id:state.latest_judgment_id,
       latest_discussion_id:state.discussions[0]?.discussion_id??null};
     if(draft.action==='confirm'){
-      if(!draft.evidence_ids.length){notice('핵심 근거를 하나 이상 선택해주세요.',true);return;}
+      if(!draft.evidence_ids.length){evidence.open=true;notice('핵심 근거를 하나 이상 선택해주세요.',true);return;}
       if(draft.evidence_ids.length>20){notice('근거는 20개까지 선택할 수 있습니다.',true);return;}
       Object.assign(value,{outcome:draft.outcome,confirmed:confirmed.checked,
         evidence_ids:draft.evidence_ids,evidence_points:draft.evidence_points});
@@ -575,9 +595,152 @@ function teamDecisionForm(row,result,state,writer){
   };
   return form;
 }
+// Single evidence surface for assigned runs. Never derive team findings from private notes.
+function evidenceDesk({runs,variantId,form,writer,sharedRow}){
+  const desk=node('section',undefined,'evidence-desk'),tools=node('div',undefined,'desk-tools');
+  const select=node('select'),body=node('div',undefined,'desk-body'),counter=node('span');
+  const prev=button('‹',()=>load(select.selectedIndex-1)),next=button('›',()=>load(select.selectedIndex+1));
+  attribute(prev,'aria-label',m('이전 근거 실행'));attribute(next,'aria-label',m('다음 근거 실행'));
+  attribute(select,'aria-label',m('근거 실행'));
+  const describe=run=>join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed,' · ',run.run_id.slice(0,8));
+  for(const run of runs)select.add(option(describe(run),run.run_id));
+  select.onchange=()=>load(select.selectedIndex);
+  tools.append(counter,prev,select,next);desk.append(tools,body);
+  let sequence=0;
+  const moments=citedMoments(runs);
+  if(sharedRow && moments.length){
+    const marks=node('div',undefined,'desk-marks');
+    marks.append(ui('h3','함께 볼 장면'));
+    for(const mark of moments){
+      const {run,file,seconds,reasons}=mark;
+      const go=button('',()=>load(runs.indexOf(run),mark),'desk-mark');
+      go.append(node('span',join(m(conditionLabel(run.condition)),' · seed ',run.seed,' · ',file.filename)),
+        node('strong',seconds==null?m('근거 열기'):m(file.channel==='video'?'영상 {seconds}초':'시뮬레이션 {seconds}초',{seconds})),
+        node('span',reasonText(reasons)));
+      mark.button=go;marks.append(go);
+    }
+    desk.append(marks);
+  }
+  const ticket=loading;
+  async function load(index,mark){
+    const run=runs[index];if(!run)return;
+    const requestId=++sequence;
+    const valid=()=>requestId===sequence&&ticket===loading&&desk.isConnected&&session.checkWriter(writer);
+    select.selectedIndex=index;prev.disabled=index===0;next.disabled=index===runs.length-1;
+    setText(counter,m('근거 실행 {at} / {total}',{at:index+1,total:runs.length}));
+    for(const item of moments)item.button?.setAttribute('aria-pressed',String(item===mark));
+    body.querySelector('.desk-player .compare-transport')?.dispose();
+    body.querySelectorAll('video').forEach(video=>video.pause());
+    tools.querySelector('.desk-actions')?.remove();
+    body.replaceChildren(ui('p','결과를 불러오고 있습니다.','hint'));pruneCharts();
+    try{
+      if(sharedRow){
+        const latest=await request(sharedPath(sharedRow),{headers:session.headers(writer)});
+        if(!valid())return;
+        if(!latest.outcomes || !latest.runs.some(r=>r.run_id===run.run_id)){
+          await showSharedReview(sharedRow);return;
+        }
+      }
+      const bundle=await runBundle(run.run_id);
+      if(!valid())return;
+      const {d,series,auxiliary}=bundle;
+      if(!pinnedBundle(run,variantId,d))throw new Error(t('회차 근거와 실행이 일치하지 않습니다.'));
+      const scene=mark?{...mark.file,seconds:mark.seconds}:null;
+      const pair=pairedClips(run);
+      const media=pair && (!scene || scene.channel!=='video' || pair.some(f=>f.artifact_id===scene.artifact_id))
+        ?pairedPlayer(pair,scene,form,Boolean(sharedRow)):mediaPanel(d,scene?.channel==='video'?scene:null);
+      const bar=node('div',undefined,'desk-actions');
+      bar.append(button('실행 비교',()=>openRunComparison(bundle)),button('상세 자료',()=>openDetails({...d,judgments_hidden:true,judgments:[]})));
+      const chartView=chartPanel(series,auxiliary,scene?.channel==='video'?null:scene);
+      tools.append(bar);
+      body.replaceChildren(media,chartView);
+      if(d.execution_status!=='completed')body.prepend(ui('p',executionLabel[d.execution_status]||'실행 오류','warning'));
+      if(pair && d.artifacts.some(a=>a.artifact_type==='video'&&!pair.some(p=>p.artifact_id===a.artifact_id)))
+        bar.append(button('모든 영상',()=>openDialog('모든 영상').body.append(mediaPanel(d))));
+      if(mark)body.scrollIntoView({block:'nearest'});
+    }catch(error){
+      if(!valid())return;
+      if(error.status===403){session.check();if(sharedRow)showSharedReview(sharedRow);return;}
+      body.replaceChildren(ui('p','근거를 불러오지 못했습니다.','warning'),button('다시 불러오기',()=>load(index,mark)));
+    }
+  }
+  const first=moments.find(item=>item.seconds!=null);
+  if(runs.length)queueMicrotask(()=>{if(desk.isConnected)load(first?runs.indexOf(first.run):0,first);});
+  return desk;
+}
+
+function pairedPlayer(pair,scene,form,shared){
+  const panel=node('section',undefined,'desk-player'),tabs=node('div',undefined,'desk-tabs');
+  const stage=node('div',undefined,'desk-stage'),modes=['외형 보기','충돌 형상','나란히 보기','겹쳐 보기'];
+  const clips=pair.map((file,i)=>{
+    const fig=node('figure'),v=node('video');v.muted=true;v.playsInline=true;v.preload='metadata';
+    attribute(v,'aria-label',m(modes[i]));
+    const label=ui('figcaption',modes[i]);
+    fig.append(v,label);stage.append(fig);
+    return v;
+  });
+  const controls=videoTransport(clips);
+  const modeButtons=modes.map((key,i)=>button(key,()=>setMode(i)));
+  const info=ui('small','두 영상의 구도와 시점이 맞는지 확인하세요.','hint');
+  let mode=shared?2:0,aligned=false;
+  const error=ui('p','영상 한 개를 재생할 수 없습니다. 원본을 확인하세요.','warning');
+  error.hidden=true;
+  function setMode(i){
+    if(i===3&&!canOverlay(...clips))return;
+    if(i===3&&!aligned){
+      if(!window.confirm(t('두 영상의 구도와 시점이 일치하나요?')))return;
+      aligned=true;
+    }
+    mode=i;stage.dataset.mode=['visual','collision','split','overlay'][i];
+    modeButtons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+    info.hidden=i!==3;
+    clips.forEach((v,j)=>v.parentElement.hidden=i<2 && j!==i);
+    panel.querySelectorAll('.pin-clip').forEach((b,j)=>b.hidden=i<2&&i!==j);
+  }
+  tabs.append(...modeButtons);
+  modeButtons[3].disabled=true;
+  attribute(modeButtons[3],'title',m('같은 해상도와 길이의 영상만 겹칠 수 있습니다.'));
+  const pins=node('div',undefined,'desk-pins');
+  clips.forEach((v,i)=>{
+    const file=pair[i];
+    const pin=button(join(m(modes[i]),' + ',m('현재 시점 추가')),()=>pinMoment(form,file,v),'pin-clip');
+    pin.disabled=true;
+    if(form?.querySelector('input[data-artifact="'+file.artifact_id+'"]'))pins.append(pin);
+    v.addEventListener('loadedmetadata',()=>{
+      if(scene?.channel==='video'&&Number.isFinite(scene.seconds))seekClip(v,scene.seconds);
+      modeButtons[3].disabled=!canOverlay(...clips);
+    });
+    const refreshPin=()=>{pin.disabled=Boolean(v.error)||v.readyState<2||v.seeking;};
+    for(const event of ['loadeddata','seeking','seeked','canplay','emptied'])v.addEventListener(event,refreshPin);
+    v.addEventListener('error',()=>{
+      pin.disabled=modeButtons[3].disabled=true;error.hidden=false;
+      clips.forEach(clip=>{clip.pause();clip.controls=!clip.error;});
+      controls.hidden=true;setMode(2);
+    });
+    v.src='/api/artifacts/'+file.artifact_id;
+  });
+  panel.append(tabs,stage,controls,error,info,pins);
+  panel.addEventListener('keydown',controls.steps.onKey);
+  setMode(mode);
+  return panel;
+}
+
+function pinMoment(form,file,video){
+  if(!form?.isConnected || video.error || video.readyState<2 || video.seeking)return;
+  const checkbox=[...form.querySelectorAll('input[type=checkbox]')].find(c=>c.value===file.artifact_id);
+  const time=form.querySelector('input[data-artifact="'+file.artifact_id+'"]');
+  if(!checkbox||!time)return;
+  if(checkbox.matches(':disabled')){notice('팀 결론 확정을 선택한 뒤 근거를 추가하세요.');return;}
+  video.closest('.desk-player').querySelectorAll('video').forEach(clip=>clip.pause());
+  checkbox.checked=true;checkbox.dispatchEvent(new Event('change',{bubbles:true}));
+  time.value=Math.round(video.currentTime*1000)/1000;
+  time.dispatchEvent(new Event('input',{bubbles:true}));
+  notice(m('{file} · {seconds}초를 근거로 선택했습니다.',{file:file.filename,seconds:time.value}));
+}
+
 function renderSharedEvidence(root,row,result,writer){
-  const findings=node('section',undefined,'panel shared-evidence');
-  findings.append(ui('h3','공개 결과'),ui('p',m('공개 요약 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}',result.outcomes)));
+  const findings=node('details',undefined,'panel shared-evidence');
+  findings.append(ui('summary',m('공개 요약 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}',result.outcomes)));
   const reasons=node('ul',undefined,'shared-findings');
   for(const {reason,count} of result.reasons){
     const item=node('li');
@@ -588,8 +751,8 @@ function renderSharedEvidence(root,row,result,writer){
   if(result.without_structured_reason)findings.append(ui('p','선택형 사유가 없는 의견이 있습니다. 실행의 조건, 영상 또는 측정값을 확인하세요.','hint'));
   if(result.outcomes.inconclusive)findings.append(ui('p','보류된 건은 자료가 부족했는지, 기준이 모호했는지, 재실험이 필요한지 확인하세요.','hint'));
   root.append(findings);
-  const evidence=node('section',undefined,'panel shared-evidence');
-  evidence.append(ui('h3','회차에 고정된 실행과 근거'));
+  const evidence=node('details',undefined,'panel shared-evidence');
+  evidence.append(ui('summary','회차에 고정된 실행과 근거'));
   for(const run of result.runs){
     const group=node('section',undefined,'shared-run');
     const title=join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed);
@@ -667,7 +830,8 @@ function renderMyReviews(){
 }
 function openFirstMyReview(){
   const round=selectedReviewRound();
-  if(!round || round.files.some(file=>file.variant_id===activeVariant))return;
+  if(!round)return;
+  if(filterMyReviews(round,myFilter).some(file=>file.variant_id===activeVariant))return showAsset(activeVariant);
   const [first]=filterMyReviews(round,myFilter);
   if(first)return openAsset(first);
   loading++;activeAsset=active=activeVariant=null;
@@ -1211,7 +1375,7 @@ async function showAsset(id){
   const writer=session.writer,path='/api/variants/'+id;
   try{
     const [review,personal]=await Promise.all([request(path),
-      request(path+'/personal-review',{headers:writer?.reviewer_id?session.headers(writer):{}})]);
+      request(path+'/personal-review'+(view==='mine'&&selectedReviewRound()?.files.some(row=>row.variant_id===id)?'?'+new URLSearchParams({round_id:myRoundId}):''),{headers:writer?.reviewer_id?session.headers(writer):{}})]);
     if(ticket!==loading||writer!==session.writer||(writer?.reviewer_id&&!session.checkWriter(writer)))return;
     const s=review.summary,assignment=personal.assignment;
     if(personal.active&&s.details?.kind==='team_decision'){
@@ -1235,7 +1399,15 @@ async function showAsset(id){
     const columns=node('div',undefined,'columns asset-page'),side=node('div',undefined,'verdict-column');
     if(s.details?.kind==='team_decision')side.append(teamHistory(review));
     side.append(hidden?personalReviewForm(id,assignment):assetForm({variant_id:id,asset_review:review}));
-    columns.append(seedTable(runs,{showJudgments:!hidden}),side);root.append(columns);pruneCharts();
+    if(assignment && writer?.reviewer_id && !assignment.closed_at){
+      columns.classList.add('desk-layout');
+      const form=side.querySelector('form');
+      const desk=evidenceDesk({runs:assignment.runs,variantId:id,form,writer});
+      const grid=node('details',undefined,'desk-grid');
+      grid.append(ui('summary','조건 × seed'),seedTable(runs,{showJudgments:false}));
+      desk.append(grid);columns.append(desk,side);
+    }else columns.append(seedTable(runs,{showJudgments:!hidden}),side);
+    root.append(columns);pruneCharts();
   }catch(error){
     if(ticket===loading){
       if(error.status===403 && writer?.reviewer_id)session.check();
@@ -1337,9 +1509,9 @@ function detailTabs(d){
   select(entries.some(([key])=>key===detailSection)?detailSection:'metrics');return section;
 }
 // Overall outcome first; reasons and the memo only matter for fail and hold.
-function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick}){
+function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick,explicit=false}){
   const radios=node('fieldset',undefined,'verdicts');radios.append(ui('legend','사람 판정'));
-  Object.entries(outcomes).forEach(([value,text])=>{const label=node('label'),radio=node('input');radio.type='radio';radio.name='outcome';radio.value=value;radio.checked=value===(outcome||'inconclusive');label.append(radio,ui('span',text));radios.append(label);});
+  Object.entries(outcomes).forEach(([value,text])=>{const label=node('label'),radio=node('input');radio.type='radio';radio.name='outcome';radio.value=value;radio.required=explicit;radio.checked=value===(explicit?outcome:outcome||'inconclusive');label.append(radio,ui('span',text));radios.append(label);});
   const box=node('fieldset',undefined,'reason-options');box.append(ui('legend','사유 · 여러 개 선택'));
   Object.entries(reasonLabels).filter(([value])=>includePick||value!=='pick'||reasons.includes(value)).forEach(([value,text])=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='reasons';check.value=value;check.checked=reasons.includes(value);label.append(check,ui('span',text));box.append(label);});
   const memoLabel=ui('label','메모','reason-label'),input=node('textarea');input.name=memoName;multilingual(input,5000);input.value=memo;attribute(input,'placeholder',m('어떤 장면이나 측정값을 근거로 판단했나요?'));memoLabel.append(input);
@@ -1347,7 +1519,7 @@ function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick}){
   const sync=()=>{
     const value={outcome:new FormData(form).get('outcome'),reasons:[...form.querySelectorAll('[name=reasons]:checked')].map(x=>x.value),memo:input.value};
     if(value.outcome==='pass')value.reasons=[];
-    box.hidden=value.outcome==='pass';input.required=value.outcome!=='pass'&&!value.reasons.length;validateText(input);
+    box.hidden=!value.outcome||value.outcome==='pass';input.required=Boolean(value.outcome)&&value.outcome!=='pass'&&!value.reasons.length;validateText(input);
     setText(counter,`${codePointLength(input.value).toLocaleString()} / 5,000`);return value;
   };
   return {nodes:[radios,box,memoLabel,counter],sync};
@@ -1410,7 +1582,9 @@ function personalReviewForm(variantId,assignment){
   const [current,...earlier]=assignment.history;
   const scope=ui('p',m('회차 {round} · 기준 {rubric}',{round:assignment.round_id,rubric:assignment.rubric_version}),'hint personal-scope');
   const hash=ui('p',m('에셋 해시 {version}',{version:assignment.asset_hash}),'hint personal-scope');
-  form.append(scope,hash);
+  const version=node('details',undefined,'file-version');
+  version.append(ui('summary',m('파일 버전 {version}',{version:versionText(assignment.asset_hash)})),hash);
+  form.append(scope,version);
   if(assignment.closed_at){
     personalDrafts.delete(key);dirtyRuns.delete(key);
     form.append(ui('p','마감된 평가 회차입니다.','hint'));
@@ -1422,7 +1596,7 @@ function personalReviewForm(variantId,assignment){
   // Keep the revision the reviewer saw even when refreshing a dirty draft.
   const base=personalDrafts.has(key)?draft.supersedes_review_id:current?.review_id??null;
   form.append(reviewerField(writer,draft).label);
-  const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.memo||'',memoName:'memo',includePick:true});
+  const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.memo||'',memoName:'memo',includePick:true,explicit:true});
   const evidence=node('details',undefined,'evidence');
   evidence.append(ui('summary','회차 근거 선택'));
   for(const run of assignment.runs){
@@ -1473,7 +1647,29 @@ function personalReviewForm(variantId,assignment){
   const text=m(current?'{reviewer} · 내 평가 정정':'{reviewer} · 내 평가 제출',{reviewer:writer.name});
   const submit=ui('button',text,'primary'),state=ui('p',dirtyRuns.has(key)?'미저장':'','draft-state dirty');
   submit.type='submit';
-  form.append(...fields.nodes,evidence,state,submit);
+  const advance=ui('button','제출 후 다음','primary');
+  advance.type='submit';
+  const inQueue=view==='mine' && myFilter!=='submitted' && myRoundId===assignment.round_id;
+  const offerNext=inQueue && Boolean(nextPendingReview(selectedReviewRound(),variantId));
+  const selection=node('div',undefined,'desk-selection');
+  function summary(){
+    selection.replaceChildren();
+    for(const check of evidence.querySelectorAll('[name=evidence]:checked')){
+      const time=evidence.querySelector('input[data-artifact="'+check.value+'"]');
+      const run=assignment.runs.find(r=>r.artifacts.some(a=>a.artifact_id===check.value));
+      const file=run.artifacts.find(a=>a.artifact_id===check.value);
+      const remove=button('×',()=>{check.checked=false;check.dispatchEvent(new Event('change',{bubbles:true}));});
+      attribute(remove,'aria-label',m('근거 삭제 · {name}',{name:file.filename}));
+      const line=node('div');
+      line.append(node('span',join(m(conditionLabel(run.condition)),' · seed ',run.seed,' · ',file.filename,
+        time?.value?' · '+time.value+' s':'')),remove);
+      selection.append(line);
+    }
+  }
+  evidence.addEventListener('change',summary);evidence.addEventListener('input',summary);summary();
+  form.append(...fields.nodes,selection,evidence,state);
+  if(offerNext){submit.className='';form.append(advance);}
+  form.append(submit);
   appendPersonalHistory(form,earlier,'내 이전 평가',assignment.runs);
   form.append(publicationPanel(variantId,assignment.round_id,writer));
 
@@ -1496,16 +1692,22 @@ function personalReviewForm(variantId,assignment){
     form.querySelectorAll('[data-codepoint-limit]').forEach(validateText);
     if(!form.reportValidity())return;
     if(value.evidence_ids.length>20){notice('근거는 20개까지 선택할 수 있습니다.',true);return;}
-    submit.disabled=true;setText(submit,m('저장 중…'));
+    const goNext=offerNext&&event.submitter===advance;
+    const savedTicket=loading;
+    const action=goNext?advance:submit;
+    submit.disabled=advance.disabled=true;setText(action,m('저장 중…'));
     try{
       const saved=await session.save(writer,'/api/variants/'+variantId+'/personal-review',value);
       if(!saved||!session.checkWriter(writer))return;
       personalDrafts.delete(key);dirtyRuns.delete(key);
       notice('내 평가를 저장했습니다.');
-      await Promise.all([refreshMyReviews(),refreshSharedAvailability(),form.isConnected?showAsset(variantId):null]);
+      const [refreshed]=await Promise.all([refreshMyReviews(),refreshSharedAvailability()]);
+      if(savedTicket!==loading||!form.isConnected||!session.checkWriter(writer))return;
+      const next=goNext&&refreshed&&view==='mine'&&nextAfterSave(selectedReviewRound(),assignment.round_id,variantId,myFilter);
+      await showAsset(next?.variant_id??variantId);
     }catch(error){
       saveFailure(error,form,()=>{personalDrafts.delete(key);dirtyRuns.delete(key);showAsset(variantId);});
-    }finally{submit.disabled=false;setText(submit,text);}
+    }finally{submit.disabled=advance.disabled=false;setText(submit,text);setText(advance,m('제출 후 다음'));}
   };
   return form;
 }
