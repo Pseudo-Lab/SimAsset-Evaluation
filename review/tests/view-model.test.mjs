@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterRuns,assetRows,conditionGrid,cellState,seedSiblings,seriesSegments,keyMetrics,format} from '../src/simasset_review/static/view-model.mjs';
+import {filterRuns,assetRows,conditionGrid,cellState,seedSiblings,conditionSiblings,reasonOptions,reasonName,seriesSegments,keyMetrics,format} from '../src/simasset_review/static/view-model.mjs';
 
 test('execution success never implies human approval and skipped is not an error',()=>{
   const runs=[
@@ -96,6 +96,17 @@ test('asset page table orders tests, keeps seeds as columns and shows each cell 
   assert.deepEqual([tilt.cells.get(0).run_id,tilt.cells.get(1).run_id,tilt.cells.has(2),tilt.repeats],['d0','d1',false,1]);
   assert.deepEqual(runs.map(cellState),['skipped','unsettled','ok','ok','ok','error','ok']);
   assert.deepEqual(seedSiblings([...runs,run('other','drop','tilt30',3,{variant_id:'w'})],runs[1]).map(r=>r.run_id),['d0','d0again','d1']);
+});
+test('reasons are the conditions that ran, and the viewer steps through conditions at one seed',()=>{
+  const run=(id,test,condition,seed,extra={})=>({run_id:id,variant_id:'v',test_type:test,condition,seed,execution_status:'completed',...extra});
+  const runs=[run('p0','probe','decomposed',0,{execution_status:'skipped'}),run('d1','drop','base',1),run('s0','settle','base',0),
+    run('d0','drop','base',0),run('x','incline','ramp45deg',0,{execution_status:'error'}),run('n0','spin','geom_axis_min',0),run('w','drop','base',0,{variant_id:'w'})];
+  // "Not applicable" and failed runs are not offered; an earlier choice stays visible.
+  assert.deepEqual(reasonOptions(runs),['settle:base','drop:base','spin:geom_axis_min']);
+  assert.deepEqual(reasonOptions(runs,['probe:decomposed','stability']),['settle:base','drop:base','spin:geom_axis_min','probe:decomposed','stability']);
+  assert.deepEqual(['drop:base','stability','spin:'].map(reasonName),['떨어뜨리기 · 기본 자세','안정성','스핀 검사 · 조건 미기록']);
+  assert.deepEqual(conditionSiblings(runs,runs[3]).map(r=>r.run_id),['s0','d0','x','n0']);
+  assert.deepEqual(conditionSiblings(runs,runs[0]).map(r=>r.run_id),['s0','d0','x','n0','p0']);
 });
 
 test('a published team decision is visible on the asset while its run assessments remain hidden',()=>{

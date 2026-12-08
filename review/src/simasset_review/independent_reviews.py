@@ -396,13 +396,22 @@ def evidence_channel(run, artifact):
             return channel
 
 
+def condition_reason(run):
+    """The asset-level reason naming this run's test condition, e.g. "drop:base"."""
+    return f"{run['test_type']}:{run.get('condition') or ''}"
+
+
 def shared_evidence(runs, reviews):
     reason_counts = Counter(reason for review in reviews for reason in review['reasons'])
+    run_reason = {item['artifact_id']: condition_reason(run) for run in runs for item in run['artifacts']}
     references = {}
     for review in reviews:
         points = {point['artifact_id']: point['seconds'] for point in review['evidence_points']}
         for artifact_id in review['evidence_ids']:
-            references.setdefault(artifact_id, {}).setdefault(points.get(artifact_id), set()).update(review['reasons'])
+            # Evidence chosen under a condition reason belongs to that reason only.
+            own = run_reason.get(artifact_id)
+            reasons = {own} if own in review['reasons'] else set(review['reasons'])
+            references.setdefault(artifact_id, {}).setdefault(points.get(artifact_id), set()).update(reasons)
 
     def artifacts_for(run):
         for item in run['artifacts']:
@@ -547,6 +556,9 @@ def save_personal_review(settings, variant_id, selection, data):
         channels = {item['artifact_id']: evidence_channel(run, item) for run in runs for item in run['artifacts']}
         if any(point['artifact_id'] not in evidence or not channels.get(point['artifact_id']) for point in points):
             raise ValueError('시점은 선택한 영상이나 지원되는 시계열에만 기록할 수 있습니다.')
+        conditions = {condition_reason(run) for run in runs if run.get('execution_status') == 'completed'}
+        if any(':' in reason and reason not in conditions for reason in data.reasons):
+            raise ValueError('사유는 이 회차에서 실행된 검사 조건에서만 고를 수 있습니다.')
         check_frozen_run_metadata(conn, variant_id, target)
         if not conn.execute("""SELECT 1 FROM pg_attribute WHERE attrelid='personal_asset_reviews'::regclass
             AND attname='evidence_points' AND NOT attisdropped""").fetchone():
