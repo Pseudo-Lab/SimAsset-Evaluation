@@ -1,0 +1,77 @@
+.shared-scene-workspace {
+  display:grid;
+  grid-template-columns:minmax(235px,1fr) minmax(0,2.4fr);
+  align-items:start;
+  gap:12px;
+  margin-block:12px;
+}
+.shared-scene-list,.shared-scene-stage {
+  min-width:0;
+  padding:clamp(10px,1.5vw,16px);
+}
+.shared-scene-list h3,.shared-scene-heading h3 { margin:0 0 8px; }
+.shared-scene-heading {
+  margin-bottom:10px;
+  overflow-wrap:anywhere;
+}
+.shared-scene-heading p { margin:4px 0; }
+.shared-scene-heading small { color:var(--muted); }
+.shared-scene-entries {
+  display:grid;
+  gap:6px;
+  margin:8px 0;
+  padding:0;
+  list-style:none;
+}
+.shared-scene-choice,
+.shared-scene-choice[aria-pressed=true] {
+  width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:start;
+}
+.shared-scene-choice[aria-pressed=true] {
+  border-color:var(--accent);
+  background:var(--selected);
+}
+.shared-scene-choice-text {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:3px 8px;
+}
+.shared-scene-choice-text strong,.shared-scene-choice-text small { grid-column:1/-1; }
+.shared-scene-choice-text small { color:var(--muted); }
+.shared-scene-time { color:var(--accent); font-weight:600; font-variant-numeric:tabular-nums; }
+.shared-scene-videos {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));
+  align-items:start;
+  gap:10px;
+}
+.shared-scene-video { margin:0; min-width:0; }
+.shared-scene-video figcaption { margin-bottom:6px; font-weight:600; overflow-wrap:anywhere; }
+.shared-scene-video video {
+  display:block;
+  width:100%;
+  height:auto;
+  max-height:42vh;
+  aspect-ratio:16/9;
+  object-fit:contain;
+}
+.shared-scene-video video[hidden] { display:none; }
+.shared-scene-video a { display:inline-block; margin-top:4px; }
+.shared-scene-details {
+  padding:8px;
+  margin-top:8px;
+  overflow-wrap:anywhere;
+}
+.shared-scene-details summary { cursor:pointer; }
+.shared-scene-details h4 { margin-top:8px; }
+.shared-scene-jump { font-size:12px; }
+.shared-scene-stage:focus {
+  outline:2px solid var(--accent);
+  outline-offset:-2px;
+}
+@media(max-width:860px) {
+  .shared-scene-workspace { grid-template-columns:minmax(0,1fr); }
+}

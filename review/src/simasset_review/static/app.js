@@ -4,6 +4,7 @@ import {codePointLength,invalidUnicode} from './unicode.mjs';
 import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip,CLIP_FPS,frameAt,frameCount,frameTime} from './comparison.mjs';
 import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 import {MyReviewQueue,filterMyReviews,nextPendingReview,roundProgress,takeMyReviewPreference} from './my-review-queue.mjs';
+import {resolveSharedScene,seekSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest} from './shared-scenes.mjs';
 initializeLanguage();
 const $=selector=>document.querySelector(selector);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)setText(e,text);if(cls)e.className=cls;return e;};
@@ -37,7 +38,8 @@ function reasonLabel(reason){
   return at<0?reason:`${t(testLabel(reason.slice(0,at)))} · ${t(conditionLabel(reason.slice(at+1)||null))}`;
 }
 const seriesChannels={'timeseries.csv':'asset','timeseries_probe.csv':'probe','timeseries_pick.csv':'pick'};
-let sharedAvailable=false,sharedPage=null,sharedOffset=0,sharedTicket=0,sharedSelection=null,sceneTicket=0;
+let sharedAvailable=false,sharedPage=null,sharedOffset=0,sharedTicket=0,sharedSelection=null;
+let sharedEvidence=null;
 const sharedPageSize=12;
 const protectedVariants=new Set();
 const queueViewKey='simasset-my-review-view';
@@ -201,6 +203,7 @@ async function refreshVisibility(){
       if(activeAsset)await showAsset(activeAsset);
       else if(active)await showRun(active);
     }else if(view==='shared'&&changed.includes(sharedSelection?.variant_id)){
+      clearSharedEvidence();
       $('#detail').replaceChildren();
       await refreshSharedPage(sharedOffset,sharedSelection);
     }
@@ -259,6 +262,7 @@ function setView(value){
   if((value==='mine'&&!myQueue.rounds.length)||(value==='shared'&&!sharedAvailable))return;
   if(view==='shared'&&value!=='shared'){
     loading++;activeDialog?.close();sharedSelection=null;
+    clearSharedEvidence();
     $('#detail').setAttribute('aria-busy','false');$('#detail').replaceChildren();
   }
   view=value;
@@ -334,12 +338,14 @@ async function refreshSharedAvailability(){
     if(writer===session.writer&&error.status===403)session.check();
   }
 }
-function sharedPath(row){
-  return '/api/variants/'+row.variant_id+'/shared-review?'+new URLSearchParams({round_id:row.round_id});
+function sharedPath(row,resource='shared-review'){
+  return '/api/variants/'+row.variant_id+'/'+resource+'?'+new URLSearchParams({round_id:row.round_id});
 }
 function sameSharedCase(a,b){return a?.variant_id===b?.variant_id && a?.round_id===b?.round_id;}
 function enterSharedView(row){
   loading++;refreshTicket++;activeDialog?.close();
+  clearSharedEvidence();
+  sharedSelection=null;
   $('#refresh').disabled=false;$('#refresh').setAttribute('aria-busy','false');
   activeAsset=active=activeVariant=null;
   history.replaceState(null,'','#detail');
@@ -396,6 +402,7 @@ async function showSharedReview(row,focus=false){
   const writer=session.writer,ticket=++loading,root=$('#detail');
   if(!writer?.reviewer_id)return;
   sharedSelection=row;
+  clearSharedEvidence();
   renderSharedQueue();root.replaceChildren();root.setAttribute('aria-busy','true');
   if(focus)root.focus();
   try{
@@ -583,72 +590,212 @@ function teamDecisionForm(row,result,state,writer){
   };
   return form;
 }
+function clearSharedEvidence(){
+  sharedEvidence?.dispose();
+  sharedEvidence=null;
+}
+function sharedRunLabel(run){
+  return join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed);
+}
+function sharedSceneTime(artifact,seconds){
+  if(seconds===null)return m('시점 미기록');
+  return m(artifact.channel==='video'?'영상 {seconds}초':'시뮬레이션 {seconds}초',{seconds});
+}
 function renderSharedEvidence(root,row,result,writer){
-  const findings=node('section',undefined,'panel shared-evidence');
-  findings.append(ui('h3','공개 결과'),ui('p',m('공개 요약 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}',result.outcomes)));
+  const panel=node('section',undefined,'shared-scene-workspace');
+  const list=node('section',undefined,'panel shared-scene-list');
+  const stage=node('section',undefined,'panel shared-scene-stage');
+  const scenes=node('ul',undefined,'shared-scene-entries');
+  stage.tabIndex=-1;
+  attribute(stage,'aria-label',m('선택한 근거'));
+  const jump=button('선택한 근거로 이동',()=>stage.focus(),'shared-scene-jump');
+  list.append(ui('h3','함께 볼 장면'),jump,scenes);
+  stage.append(ui('p','근거 목록에서 장면이나 파일을 선택해주세요.','hint'));
+  panel.append(list,stage);
+  root.append(panel);
+
+  const requests=new SharedSceneRequest();
+  const status=m('근거를 확인하고 있습니다.');
+  const headers=session.headers(writer);
+  const controls=[];
+  let poll=null;
+  const inScope=()=>panel.isConnected&&view==='shared'&&sameSharedCase(row,sharedSelection)&&session.checkWriter(writer);
+
+  function resetStage(){
+    for(const video of stage.querySelectorAll('video')){
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+    stage.replaceChildren();
+    pruneCharts();
+  }
+  function dispose(){
+    requests.cancel();
+    poll?.abort();
+    resetStage();
+    panel.remove();
+  }
+  function invalidate(){
+    if(!inScope())return;
+    clearSharedEvidence();
+    showSharedReview(row);
+  }
+  async function revalidate(){
+    if(!inScope()||poll)return;
+    const check=new AbortController();
+    poll=check;
+    try{
+      const publication=await request(sharedPath(row,'review-publication'),
+        {headers,signal:check.signal});
+      if(inScope()&&!check.signal.aborted&&publication.state!=='published')invalidate();
+    }catch{
+      if(inScope()&&!check.signal.aborted)invalidate();
+    }finally{
+      if(poll===check)poll=null;
+    }
+  }
+  sharedEvidence={dispose,revalidate};
+
+  function control(target,address,label){
+    const open=button('',()=>selectScene(address,open),'shared-scene-choice');
+    open.append(label);
+    open.setAttribute('aria-pressed','false');
+    target.append(open);
+    controls.push(open);
+  }
+  for(const {run,artifact,reference,address} of sharedSceneEntries(result.runs)){
+    const item=node('li'),label=node('span',undefined,'shared-scene-choice-text');
+    if(reference.reasons.length)label.append(ui('strong',reasonText(reference.reasons)));
+    label.append(ui('small',sharedRunLabel(run)),userText('span',artifact.filename),
+      ui('span',sharedSceneTime(artifact,reference.seconds),'shared-scene-time'));
+    control(item,address,label);
+    scenes.append(item);
+  }
+  if(!scenes.childElementCount)list.append(ui('p','인용된 근거 장면이 없습니다. 전체 근거 파일을 열 수 있습니다.','hint'));
+
+  const findings=node('details',undefined,'panel shared-scene-details');
+  findings.append(ui('summary','공개 결과'),ui('p',m('공개 요약 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}',result.outcomes)));
   const reasons=node('ul',undefined,'shared-findings');
   for(const {reason,count} of result.reasons){
     const item=node('li');
     item.append(ui('strong',m('{reason} · {count}건',{reason:()=>reasonLabel(reason),count})),ui('p',reasonCheck(reason)));
     reasons.append(item);
   }
-  if(result.reasons.length)findings.append(ui('h3','사유별 확인 항목'),reasons);
+  if(result.reasons.length)findings.append(ui('h4','사유별 확인 항목'),reasons);
   if(result.without_structured_reason)findings.append(ui('p','선택형 사유가 없는 의견이 있습니다. 실행의 조건, 영상 또는 측정값을 확인하세요.','hint'));
   if(result.outcomes.inconclusive)findings.append(ui('p','보류된 건은 자료가 부족했는지, 기준이 모호했는지, 재실험이 필요한지 확인하세요.','hint'));
-  root.append(findings);
-  const evidence=node('section',undefined,'panel shared-evidence');
-  evidence.append(ui('h3','회차에 고정된 실행과 근거'));
+
+  const files=node('details',undefined,'panel shared-scene-details');
+  files.append(ui('summary','회차에 고정된 실행과 근거'));
   for(const run of result.runs){
-    const group=node('section',undefined,'shared-run');
-    const title=join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed);
-    group.append(ui('h4',title),userText('small',run.run_id),
-      button('실행 근거 열기',event=>openSharedScene(row,run,null,writer,event.currentTarget)));
-    const files=node('ul',undefined,'shared-findings');
+    const group=node('section',undefined,'shared-run'),items=node('ul',undefined,'shared-scene-entries');
+    group.append(ui('h4',sharedRunLabel(run)),userText('small',run.run_id),items);
     for(const artifact of run.artifacts){
-      const file=node('li');
-      file.append(userText('strong',artifact.filename));
-      if(!artifact.references.length&&artifact.channel)
-        file.append(button('근거 열기',event=>openSharedScene(row,run,{...artifact,seconds:null},writer,event.currentTarget)));
-      else if(!artifact.channel){
-        const link=ui('a','근거 열기');
-        link.href='/api/artifacts/'+artifact.artifact_id;link.target='_blank';link.rel='noopener';file.append(link);
-      }
-      for(const reference of artifact.references){
-        const entry=node('div',undefined,'shared-reference');
-        if(artifact.channel)entry.append(button(reference.seconds===null?'근거 열기':m(
-          artifact.channel==='video'?'영상 {seconds}초로 이동':'시뮬레이션 {seconds}초로 이동',{seconds:reference.seconds}),
-          event=>openSharedScene(row,run,{...artifact,seconds:reference.seconds},writer,event.currentTarget)));
-        if(reference.reasons.length)entry.append(ui('small',reasonText(reference.reasons)));
-        file.append(entry);
-      }
-      files.append(file);
+      const item=node('li');
+      control(item,sharedSceneAddress(run,artifact),userText('span',artifact.filename));
+      items.append(item);
     }
-    group.append(files);evidence.append(group);
+    files.append(group);
   }
-  root.append(evidence);
+  list.append(findings,files);
+
+  async function selectScene(address,opener){
+    if(!inScope())return;
+    const signal=requests.begin();
+    const current=()=>requests.owns(signal)&&inScope();
+    resetStage();
+    controls.forEach(button=>button.setAttribute('aria-pressed',String(button===opener)));
+    stage.setAttribute('aria-busy','true');
+    const waiting=ui('p',status,'hint');waiting.setAttribute('role','status');
+    stage.append(waiting);
+    try{
+      const artifact=result.runs.find(run=>run.run_id===address.runId)?.artifacts
+        .find(file=>file.artifact_id===address.artifactId);
+      const options={signal};
+      const seriesChannel=artifact?.channel&&artifact.channel!=='video'?artifact.channel:null;
+      const [detail,series]=await Promise.all([
+        request('/api/runs/'+address.runId,options),
+        seriesChannel?request('/api/runs/'+address.runId+'/series?'+new URLSearchParams({channel:seriesChannel}),options)
+          .catch(()=>null):null,
+      ]);
+      if(!current())return;
+      const fresh=await request(sharedPath(row),{headers,signal});
+      if(!current())return;
+      const resolved=resolveSharedScene(result,fresh,address,detail,row.variant_id);
+      if(!resolved){invalidate();return;}
+      resetStage();
+      renderSharedScene(stage,resolved,detail,series,current,revalidate);
+    }catch(error){
+      if(!current())return;
+      if([403,404,409].includes(error.status)){invalidate();return;}
+      const message=ui('p','근거를 불러오지 못했습니다.','warning');
+      message.setAttribute('role','status');
+      stage.replaceChildren(message);
+    }finally{
+      if(current())stage.setAttribute('aria-busy','false');
+    }
+  }
 }
-async function openSharedScene(row,run,scene,writer,opener){
-  if(!session.checkWriter(writer))return;
-  const ticket=loading,sceneRequest=++sceneTicket;
-  const stillOpen=()=>ticket===loading&&sceneRequest===sceneTicket&&view==='shared'&&opener.isConnected&&session.checkWriter(writer);
-  opener.disabled=true;
-  try{
-    const check=await request(sharedPath(row),{headers:session.headers(writer)});
-    if(!stillOpen())return;
-    if(!check.outcomes){await showSharedReview(row);return;}
-    const {d,series,auxiliary}=await runBundle(run.run_id);
-    if(!stillOpen())return;
-    opener.disabled=false;
-    const {body,cleanups}=openDialog('실행 근거','shared-scene');
-    cleanups.push(()=>{if(stillOpen())opener.focus();});
-    body.append(ui('p',join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · seed ',run.seed)));
-    if(scene?.channel==='video'||!scene)body.append(mediaPanel(d,scene));
-    body.append(metricStrip(d),chartPanel(series,auxiliary,scene?.channel==='video'?null:scene));
-  }catch(error){
-    if(!stillOpen())return;
-    if(error.status===403)session.check();
-    else notice(error.message,true);
-  }finally{opener.disabled=false;}
+function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,current,revalidate){
+  const head=node('header',undefined,'shared-scene-heading');
+  head.append(ui('h3',sharedRunLabel(run)),userText('small',run.run_id),
+    userText('p',artifact.filename));
+  if(artifact.channel)head.append(ui('p',sharedSceneTime(artifact,seconds),'shared-scene-time'));
+  stage.append(head);
+  if(artifact.channel==='video'){
+    const videos=node('div',undefined,'shared-scene-videos');
+    videos.append(sharedSceneVideo(artifact,seconds,false,current,revalidate));
+    if(peer)videos.append(sharedSceneVideo(peer,seconds,true,current,revalidate));
+    stage.append(videos);
+    if(peer)stage.append(ui('p','두 영상은 같은 실행의 근거입니다. 각 영상의 재생 초로 확인해주세요.','hint'));
+  }else{
+    const link=ui('a','근거 열기');
+    link.href='/api/artifacts/'+artifact.artifact_id;link.target='_blank';link.rel='noopener';
+    stage.append(link);
+    if(artifact.channel){
+      const empty={points:[]};
+      if(series?.points.length)stage.append(artifact.channel==='asset'
+        ?chartPanel(series,null,{...artifact,seconds}):chartPanel(empty,series,{...artifact,seconds}));
+      else stage.append(ui('p','시계열이 기록되지 않았습니다.','hint'));
+    }
+  }
+  const measurements=node('details',undefined,'shared-scene-details');
+  measurements.append(ui('summary','측정 항목'),metricStrip(detail));
+  stage.append(measurements);
+}
+function sharedSceneVideo(artifact,seconds,companion,current,revalidate){
+  const frame=node('figure',undefined,'shared-scene-video');
+  const title=artifact.filename==='clip_visual.mp4'?m('외형 보기'):
+    artifact.filename==='clip_collision.mp4'?m('충돌 형상'):artifact.filename;
+  const name=node('figcaption',companion?join(title,' · ',m('같은 실행의 참고 영상')):title);
+  const video=node('video'),message=node('p',undefined,'hint');
+  video.controls=true;
+  video.preload='metadata';
+  video.playsInline=true;
+  attribute(video,'aria-label',title);
+  message.setAttribute('role','status');
+  message.hidden=true;
+  video.addEventListener('loadedmetadata',()=>{
+    if(!current())return;
+    video.pause();
+    if(seekSharedScene(video,seconds)==='unavailable'){
+      setText(message,m('기록 시점이 이 영상 범위를 벗어납니다. 영상은 시작 위치에서 열립니다.'));
+      message.hidden=false;
+    }
+  },{once:true});
+  video.addEventListener('error',()=>{
+    if(!current())return;
+    video.hidden=true;
+    setText(message,m('영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.'));
+    message.hidden=false;
+    revalidate();
+  });
+  const link=ui('a','영상 열기 ↗');
+  link.href='/api/artifacts/'+artifact.artifact_id;link.target='_blank';link.rel='noopener';
+  video.src=link.href;
+  frame.append(name,video,message,link);
+  return frame;
 }
 function renderMyReviews(){
   const round=selectedReviewRound(),rows=filterMyReviews(round,myFilter);
@@ -1474,6 +1621,7 @@ window.addEventListener('pagehide',()=>{
     else sessionStorage.removeItem(queueViewKey);
   }catch{/* Optional preference. */}
   loading++;refreshTicket++;sharedTicket++;sharedPage=null;
+  clearSharedEvidence();
   activeDialog?.close();
   for(const selector of ['#run-list','#detail','#stats'])$(selector).replaceChildren();
   $('#run-count').textContent='—';
@@ -1498,8 +1646,13 @@ window.addEventListener('pageshow',async event=>{
   else if(view==='mine')openFirstMyReview();
   else refresh();
 });
-window.addEventListener('focus',refreshVisibility);
-setInterval(()=>{if(document.visibilityState==='visible')refreshVisibility();},30_000);
+function refreshOpenReview() {
+  refreshVisibility();
+  sharedEvidence?.revalidate();
+}
+window.addEventListener('focus',refreshOpenReview);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshOpenReview();});
+setInterval(()=>{if(document.visibilityState==='visible')refreshOpenReview();},30_000);
 try{await session.open();}catch(error){notice(error.message,true);}
 renderReviewer(!session.writer);
 let queuePreference;

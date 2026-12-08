@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
+import {resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene} from '../src/simasset_review/static/shared-scenes.mjs';
 
 const staticFile=name=>readFile(new URL('../src/simasset_review/static/'+name,import.meta.url),'utf8');
 const app=await staticFile('app.js');
@@ -18,7 +19,7 @@ test('shared view gives the detail pane one scrollbar and preserves every sectio
     replaceChildren(){},setAttribute(){}};
   const controls={};
   const context={view:'assets',generalView:'assets',loading:0,activeDialog:null,sharedSelection:null,
-    sharedAvailable:true,localStorage:{setItem(){}},document:{querySelectorAll:()=>[]},
+    sharedAvailable:true,clearSharedEvidence(){},localStorage:{setItem(){}},document:{querySelectorAll:()=>[]},
     $:selector=>selector==='#detail'?detail:controls,m:text=>text,setText(){},renderList(){}};
   const setView=loadFunction('setView',context);
   setView('shared');
@@ -30,32 +31,99 @@ test('shared view gives the detail pane one scrollbar and preserves every sectio
   assert.equal(classes.size,0);
 });
 
-test('closing a shared scene restores focus only while its case and session still match',async()=>{
-  const writer={};
-  let currentWriter=writer,focusCount=0;
-  const cleanups=[];
-  const context={
-    loading:1,sceneTicket:0,view:'shared',
-    session:{headers:()=>({}),checkWriter:value=>value===currentWriter},
-    request:async()=>({outcomes:{pass:2}}),sharedPath:()=>'/shared-review',
-    runBundle:async()=>({d:{},series:{}}),
-    openDialog:()=>({body:{append(){}},cleanups}),
-    ui(){},join(){},m(){},testLabel(){},conditionLabel(){},metricStrip(){},chartPanel(){},
+function mockNode(tag,cls=''){
+  return {
+    tag,cls,children:[],attributes:{},isConnected:true,
+    append(...items){this.children.push(...items.filter(Boolean));},
+    replaceChildren(...items){this.children=items;},
+    setAttribute(name,value){this.attributes[name]=value;},
+    querySelectorAll(name){return this.children.flatMap(child=>[...(child.tag===name?[child]:[]),...child.querySelectorAll(name)]);},
+    remove(){this.isConnected=false;},
+    get childElementCount(){return this.children.length;},
   };
-  const opener={isConnected:true,focus(){assert.equal(this.disabled,false);focusCount++;}};
-  const openSharedScene=loadFunction('openSharedScene',context);
-  async function openAndClose(change){
-    await openSharedScene({}, {}, {channel:'asset'}, writer, opener);
-    assert.equal(cleanups.length,1);
-    change?.();
-    cleanups.pop()();
-  }
+}
 
-  await openAndClose();
-  assert.equal(focusCount,1);
-  await openAndClose(()=>{context.loading++;});
-  await openAndClose(()=>{opener.isConnected=false;});
-  opener.isConnected=true;
-  await openAndClose(()=>{currentWriter=null;});
-  assert.equal(focusCount,1);
+test('rapid reselection draws only the current scene and a public hold clears the workspace', async()=>{
+  const writer={},row={round_id:'r',variant_id:'v'};
+  const file={artifact_id:'a',filename:'clip_visual.mp4',channel:'video',artifact_type:'video',
+    references:[{seconds:.2,reasons:['drop:base']},{seconds:.9,reasons:['drop:base']}]};
+  const run={run_id:'run',test_type:'drop',condition:'base',seed:0,artifacts:[file]};
+  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run]};
+  const detail={run_id:'run',variant_id:'v',asset_version:'h',test_type:'drop',config:{condition:'base'},
+    seed:0,artifacts:[file]};
+  const waiting=[],drawn=[],root=mockNode('root');
+  let refreshed=0;
+  const context={
+    view:'shared',sharedSelection:row,sharedEvidence:null,
+    session:{headers:()=>({}),checkWriter:()=>true},
+    sharedPath:(row,resource='shared-review')=>'/api/variants/v/'+resource+'?round_id=r',sameSharedCase:(a,b)=>a===b,
+    request(path){
+      if(path.includes('review-publication'))return Promise.resolve({state:'waiting'});
+      if(path.includes('shared-review'))return Promise.resolve(publication);
+      return new Promise(resolve=>waiting.push(resolve));
+    },
+    showSharedReview(){refreshed++;},
+    clearSharedEvidence(){context.sharedEvidence.dispose();context.sharedEvidence=null;},
+    node:(tag,text,cls)=>mockNode(tag,cls),ui:(tag,text,cls)=>mockNode(tag,cls),userText:tag=>mockNode(tag),
+    button(text,invoke,cls){return Object.assign(mockNode('button',cls),{invoke});},
+    sharedRunLabel(){},sharedSceneTime(){},reasonText(){},m(){},attribute(){},pruneCharts(){},
+    AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
+    renderSharedScene(stage,resolved){drawn.push(resolved.seconds);stage.append(mockNode('video'));},
+  };
+  const render=loadFunction('renderSharedEvidence',context);
+  render(root,row,publication,writer);
+  const workspace=root.children[0];
+  const [first,second]=workspace.querySelectorAll('button').filter(item=>item.cls==='shared-scene-choice');
+  const older=first.invoke(),newer=second.invoke();
+  waiting[1](detail);
+  await newer;
+  waiting[0](detail);
+  await older;
+  assert.deepEqual(drawn,[.9]);
+  assert.equal(first.attributes['aria-pressed'],'false');
+  assert.equal(second.attributes['aria-pressed'],'true');
+  const video=workspace.querySelectorAll('video')[0];
+  let paused=false;
+  video.pause=()=>{paused=true;};
+  video.load=()=>{};
+  video.removeAttribute=()=>{};
+  await context.sharedEvidence.revalidate();
+  assert.equal(paused,true);
+  assert.equal(workspace.isConnected,false);
+  assert.equal(refreshed,1);
+});
+
+test('the selected clip stays paused at the cited second and one decoder failure leaves the other clip usable',()=>{
+  let checks=0,active=true;
+  const context={
+    node(tag,text,cls){
+      const events={};
+      return Object.assign(mockNode(tag,cls),{
+        addEventListener(name,callback){events[name]=callback;},
+        fire(name){events[name]();},
+        pause(){this.paused=true;},
+      });
+    },
+    ui:tag=>mockNode(tag),join(){},m:key=>key,attribute(){},seekSharedScene,
+    setText(element,value){element.text=value;},
+  };
+  const render=loadFunction('sharedSceneVideo',context);
+  const visual=render({filename:'clip_visual.mp4',artifact_id:'visual'},.67,false,()=>active,()=>checks++);
+  const collision=render({filename:'clip_collision.mp4',artifact_id:'collision'},.67,true,()=>active,()=>checks++);
+  const [first]=visual.querySelectorAll('video'),[second]=collision.querySelectorAll('video');
+  assert.equal(first.src,'/api/artifacts/visual');
+  assert.equal(second.src,'/api/artifacts/collision');
+  first.duration=second.duration=1.8;
+  first.fire('loadedmetadata');
+  second.fire('loadedmetadata');
+  assert.equal(first.paused,true);
+  assert.equal(first.currentTime,.67);
+  assert.equal(second.currentTime,.67);
+  first.fire('error');
+  assert.equal(first.hidden,true);
+  assert.equal(second.hidden,undefined);
+  assert.equal(checks,1);
+  active=false;
+  second.fire('error');
+  assert.equal(checks,1);
 });
