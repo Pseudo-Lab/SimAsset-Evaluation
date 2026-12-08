@@ -320,6 +320,12 @@ export const english = {
   '회차 현황':'Rounds',
   '개인 의견의 내용은 보이지 않고 제출 수만 보입니다.':'Only submission counts are shown, never the content of personal reviews.',
   'SimAsset · 평가 운영':'SimAsset · Review operations',
+  '사유 · 문제가 보인 검사 조건 (여러 개 선택)':'Reasons · test conditions with a problem (select any)',
+  '실행된 검사 조건이 없습니다. 메모에 사유를 적어주세요.':'No test condition ran. Write the reason in the memo.',
+  '이전 조건':'Previous condition',
+  '다음 조건':'Next condition',
+  '사유로 고른 검사 조건의 실행이 여기에 나옵니다.':'Runs of the test conditions chosen as reasons appear here.',
+  '회차 근거 선택 · {count}개 선택':'Round evidence · {count} selected',
 };
 
 let language = 'ko';

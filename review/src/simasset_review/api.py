@@ -4,6 +4,7 @@ import csv
 from datetime import date, datetime
 import hashlib
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import tarfile
 import tempfile
@@ -61,7 +62,9 @@ def unpack_run(tar_path: Path, target: Path):
 
 # Reasons chosen for a fail or hold. The order here is the order they are stored in.
 REASONS = ('penetration','stability','motion','cavity','pick')
-Reason = Literal['penetration','stability','motion','cavity','pick']
+# Asset-level reasons name a test condition: "<test>:<condition>", e.g. "drop:base".
+CONDITION_REASON = re.compile(r'(settle|drop|incline|spin|pick|probe):[a-z0-9_]{0,40}')
+MAX_REASONS = 40
 
 
 def clean_text(v):
@@ -75,12 +78,15 @@ def clean_text(v):
 class VerdictFields(BaseModel):
     """An outcome and the accompanying reasons or memo."""
     outcome: Literal['pass','fail','inconclusive']
-    reasons: list[Reason] = Field(default_factory=list,max_length=len(REASONS))
+    reasons: list[str] = Field(default_factory=list,max_length=MAX_REASONS)
 
     @field_validator('reasons')
     @classmethod
     def ordered(cls,v):
-        return [r for r in REASONS if r in v]
+        bad = [r for r in v if r not in REASONS and not CONDITION_REASON.fullmatch(r)]
+        if bad:
+            raise ValueError('알 수 없는 사유입니다: '+', '.join(bad[:3]))
+        return [r for r in REASONS if r in v] + sorted({r for r in v if r not in REASONS})
 
     def require_reason(self, note):
         if self.outcome != 'pass' and not self.reasons and not note:

@@ -98,3 +98,23 @@ export function seedSiblings(runs,run) {
   return runs.filter(r=>r.variant_id===run.variant_id && r.test_type===run.test_type && (r.condition||'')===(run.condition||''))
     .sort((a,b)=>a.seed-b.seed || String(a.run_id).localeCompare(String(b.run_id)));
 }
+// Asset-level reasons name one test condition, e.g. "drop:base". Older
+// reasons (penetration, stability, ...) stay readable through reasonLabels.
+export const conditionReason = run => `${run.test_type}:${run.condition||''}`;
+export function reasonName(reason) {
+  if(reasonLabels[reason]) return reasonLabels[reason];
+  const at=String(reason).indexOf(':');
+  return at<0 ? reason : `${testLabel(reason.slice(0,at))} · ${conditionLabel(reason.slice(at+1)||null)}`;
+}
+// Only conditions that actually ran can be chosen; a reason chosen earlier stays visible.
+export function reasonOptions(runs,chosen=[]) {
+  const keys=new Map();
+  for(const r of runs) if(r.execution_status==='completed') keys.set(conditionReason(r),[r.test_type,r.condition||'']);
+  for(const key of chosen) if(!keys.has(key)) {const at=key.indexOf(':');keys.set(key,at<0?['~',key]:[key.slice(0,at),key.slice(at+1)]);}
+  return [...keys].sort(([,a],[,b])=>byTest(a[0],b[0]) || a[1].localeCompare(b[1])).map(([key])=>key);
+}
+// The same seed of the other conditions, in grid order; "not applicable" runs are skipped.
+export function conditionSiblings(runs,run) {
+  return runs.filter(r=>r.variant_id===run.variant_id && r.seed===run.seed && (r.execution_status!=='skipped' || r.run_id===run.run_id))
+    .sort((a,b)=>byTest(a.test_type,b.test_type) || String(a.condition||'').localeCompare(String(b.condition||'')) || String(a.run_id).localeCompare(String(b.run_id)));
+}
