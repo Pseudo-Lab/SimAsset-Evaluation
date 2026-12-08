@@ -167,6 +167,8 @@ uv run simasset-review import /absolute/path/to/result-batch \
   --recursive --namespace shared-incline-20261117 --origin team_shared
 ```
 
+Palatial json 추정 질량 결과(`<검사>/<에셋>_sim_json/` 폴더)는 평가하지 않으므로 등록하지 않습니다. MinIO `results/simasset-env-v4.4-20261206/`에는 남아 있으니, 이 묶음을 내려받아 폴더째 등록할 때는 `_sim_json` 폴더를 먼저 빼주세요.
+
 출력의 `imported`, `duplicate`, `conflict`, `invalid`를 확인합니다. 일부가 실패하면 정상 항목은 유지하고 CLI는 종료 코드 2를 반환합니다. 오류를 고친 파일은 다시 가져올 수 있으며, 이전 시도 기록은 남습니다. 내용이 달라진 동일 ID를 강제로 덮어쓰는 옵션은 없습니다.
 
 `audit`의 `valid`는 파일 형식이 유효하다는 뜻입니다. 에셋 품질 통과와 다릅니다. 예상 목록을 생략하면 존재하는 폴더만 검사하므로, 전체 에셋·검사 조합이 모두 제출됐다고 판정하지 않습니다. 예상 목록 형식은 [결과 제출 초안](docs/결과제출_계약초안.md)에 있습니다.
@@ -176,7 +178,8 @@ uv run simasset-review import /absolute/path/to/result-batch \
 기존 **에셋 판정**은 에셋 파일마다 하나인 대표 판정입니다. 일반 검토 화면의 왼쪽 목록은 **에셋별**로 시작합니다.
 
 - **실행 묶음**은 가장 최근에 가져온 묶음으로 시작합니다.
-- **판정 대상**은 같은 묶음에 json 질량 변형본(`_sim_json`)이 있는 Palatial 밀도 1000 변형본(`_sim`)을 뺍니다(#33). **전체**를 누르면 다시 보입니다.
+- **판정 대상**은 같은 묶음에 json 질량 변형본(`_sim_json`)이 있으면 같은 이름의 밀도 1000 변형본(`_sim`)을 뺍니다. **전체**를 누르면 다시 보입니다.
+  - 2026-12-08 팀 결정으로 Palatial `_sim`의 질량은 밀도 1000 고정이고, json 추정 질량(`_sim_json`)은 평가하지 않습니다. 팀 서버 DB에서 v4.4의 `_sim_json` 결과를 뺐으므로 지금은 `_sim`이 판정 대상입니다.
 - **판정 없음**은 에셋 판정이 아직 없는 에셋만 보여 줍니다.
 - 에셋마다 실행 수와 미정지(`unsettled`)·대상 아님·오류 수를 보여 줍니다.
 
