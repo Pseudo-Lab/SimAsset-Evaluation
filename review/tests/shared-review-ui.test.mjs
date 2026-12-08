@@ -34,13 +34,20 @@ test('shared view gives the detail pane one scrollbar and preserves every sectio
 });
 
 function mockNode(tag,cls='',text){
+  const events={};
   return {
-    tag,cls,text,children:[],attributes:{},isConnected:true,
+    tag,cls,text,children:[],attributes:{},isConnected:true,style:{},classList:{add(){}},
+    hidden:false,currentTime:0,duration:1.8,
     append(...items){this.children.push(...items.filter(Boolean));},
     replaceChildren(...items){this.children=items;},
     setAttribute(name,value){this.attributes[name]=value;},
+    removeAttribute(name){delete this.attributes[name];delete this[name];},
     querySelectorAll(name){return this.children.flatMap(child=>[...(child.tag===name?[child]:[]),...child.querySelectorAll(name)]);},
     remove(){this.isConnected=false;},
+    addEventListener(name,callback){events[name]=callback;},
+    fire(name){return events[name]();},
+    pause(){this.paused=true;},
+    load(){},
     get childElementCount(){return this.children.length;},
   };
 }
@@ -92,50 +99,40 @@ test('rapid reselection draws only the current scene and a public hold clears th
   assert.equal(first.attributes['aria-pressed'],'false');
   assert.equal(second.attributes['aria-pressed'],'true');
   const video=workspace.querySelectorAll('video')[0];
-  let paused=false;
-  video.pause=()=>{paused=true;};
-  video.load=()=>{};
-  video.removeAttribute=()=>{};
   await context.sharedEvidence.revalidate();
-  assert.equal(paused,true);
+  assert.equal(video.paused,true);
   assert.equal(workspace.isConnected,false);
   assert.equal(refreshed,1);
 });
 
-test('the selected clip stays paused at the cited second and one decoder failure leaves the other clip usable',()=>{
+test('the selected clip stays paused at the cited second and one decoder failure leaves the other clip usable',async()=>{
   let checks=0,active=true;
+  const authorize=async()=>{checks++;return true;};
   const context={
-    node(tag,text,cls){
-      const events={};
-      return Object.assign(mockNode(tag,cls),{
-        addEventListener(name,callback){events[name]=callback;},
-        fire(name){events[name]();},
-        pause(){this.paused=true;},
-      });
-    },
+    node:(tag,text,cls)=>mockNode(tag,cls,text),
     ui:tag=>mockNode(tag),join(){},m:key=>key,attribute(){},seekSharedScene,
     sharedArtifactLabel:artifact=>artifact.filename,
     setText(element,value){element.text=value;},
   };
   const render=loadFunction('sharedSceneVideo',context);
-  const visual=render({filename:'clip_visual.mp4',artifact_id:'visual'},.67,false,()=>active,()=>checks++);
-  const collision=render({filename:'clip_collision.mp4',artifact_id:'collision'},.67,true,()=>active,()=>checks++);
+  const visual=render({filename:'clip_visual.mp4',artifact_id:'visual'},.67,false,()=>active,authorize);
+  const collision=render({filename:'clip_collision.mp4',artifact_id:'collision'},.67,true,()=>active,authorize);
   const [first]=visual.querySelectorAll('video'),[second]=collision.querySelectorAll('video');
   assert.equal(first.src,'/api/artifacts/visual');
   assert.equal(second.src,'/api/artifacts/collision');
   first.duration=second.duration=1.8;
-  first.fire('loadedmetadata');
-  second.fire('loadedmetadata');
+  await first.fire('loadedmetadata');
+  await second.fire('loadedmetadata');
   assert.equal(first.paused,true);
   assert.equal(first.currentTime,.67);
   assert.equal(second.currentTime,.67);
-  first.fire('error');
+  await first.fire('error');
   assert.equal(first.hidden,true);
-  assert.equal(second.hidden,undefined);
-  assert.equal(checks,1);
+  assert.equal(second.hidden,false);
+  assert.equal(checks,3);
   active=false;
-  second.fire('error');
-  assert.equal(checks,1);
+  await second.fire('error');
+  assert.equal(checks,3);
 });
 
 test('scene captions use localized short names and the player heading keeps the full ID in its tooltip',()=>{
@@ -165,4 +162,184 @@ test('scene captions use localized short names and the player heading keeps the 
     assert.equal(header.children[0].title,id);
     assert.equal(header.children[1].title,video.filename);
   }
+});
+
+
+function mountEvidence(channel='video'){
+  const root=mockNode('root'),row={round_id:'r',variant_id:'v'};
+  const files=channel==='video'
+    ?[{artifact_id:'visual',filename:'clip_visual.mp4'},{artifact_id:'collision',filename:'clip_collision.mp4'}]
+    :[{artifact_id:'series',filename:'timeseries.csv'}];
+  const artifacts=files.map(file=>({...file,channel,artifact_type:channel==='video'?'video':'csv',
+    references:[{seconds:.2,reasons:[]},{seconds:.9,reasons:[]}]}));
+  const run={run_id:'run',test_type:'drop',condition:'base',seed:0,artifacts};
+  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run]};
+  const detail={run_id:'run',variant_id:'v',asset_version:'h',test_type:'drop',config:{condition:'base'},seed:0,artifacts};
+  const pending=[];
+  let dialog;
+  const context={
+    view:'shared',sharedSelection:row,sharedEvidence:null,
+    session:{headers:()=>({}),checkWriter:()=>true},
+    sharedPath:(row,resource='shared-review')=>resource,sameSharedCase:(a,b)=>a===b,
+    request(path,{signal}){
+      if(path==='/api/runs/run')return Promise.resolve(detail);
+      if(path.startsWith('/api/runs/run/series'))return Promise.resolve({points:[{t:.2}]});
+      return new Promise(resolve=>pending.push({path,signal,resolve}));
+    },
+    showSharedReview(){},
+    clearSharedEvidence(){context.sharedEvidence.dispose();context.sharedEvidence=null;},
+    node:(tag,text,cls)=>mockNode(tag,cls,text),ui:(tag,text,cls)=>mockNode(tag,cls,text),
+    userText:(tag,text)=>mockNode(tag,'',text),
+    button(text,invoke,cls){return Object.assign(mockNode('button',cls,text),{invoke});},
+    sharedRunLabel:()=>'',sharedSceneTime:()=>'',reasonText:()=>'',conditionReason,m:key=>key,
+    join:(...parts)=>parts.join(''),attribute(){},pruneCharts(){},setText(node,value){node.text=value;},
+    metricStrip:()=>mockNode('dl'),chart:()=>mockNode('div'),chartDomain:()=>({}),
+    chartChoices:series=>['first','second'].map(short=>({short,points:series.points})),
+    openDialog(){
+      dialog?.close();
+      dialog=Object.assign(mockNode('dialog'),{
+        open:true,
+        close(){if(this.open){this.open=false;this.fire('close');}},
+      });
+      dialog.addEventListener('close',()=>{});
+      return {dialog,body:mockNode('div')};
+    },
+    AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
+  };
+  for(const name of ['sharedArtifactLabel','sharedSceneVideo','openChartBoard','chartPanel','renderSharedScene'])
+    context[name]=loadFunction(name,context);
+  loadFunction('renderSharedEvidence',context)(root,row,publication,{});
+  const workspace=root.children[0];
+  const choose=async index=>{
+    const selected=workspace.querySelectorAll('button').filter(item=>item.cls==='shared-scene-choice')[index].invoke();
+    await new Promise(setImmediate);
+    const check=pending.shift();
+    assert.equal(check.path,'shared-review');
+    check.resolve(publication);
+    await selected;
+  };
+  return {context,workspace,choose,publication,pending,dialog:()=>dialog};
+}
+
+test('held publication blocks metadata from seeking or exposing a video',async()=>{
+  const {workspace,choose,pending}=mountEvidence();
+  await choose(0);
+  const [video]=workspace.querySelectorAll('video');
+  const loaded=video.fire('loadedmetadata');
+  assert.equal(video.currentTime,0);
+  assert.equal(video.hidden,true);
+  assert.equal(workspace.querySelectorAll('a').length,0);
+  assert.equal(pending.length,1);
+  const check=pending.shift();
+  assert.equal(check.path,'shared-review');
+  check.resolve({round_id:'r',status:'waiting'});
+  await loaded;
+  assert.equal(video.currentTime,0);
+  assert.equal(workspace.isConnected,false);
+});
+
+test('simultaneous metadata shares an in-flight check that cannot reveal an old selection',async()=>{
+  const {workspace,choose,pending,publication}=mountEvidence();
+  await choose(0);
+  const [visual,collision]=workspace.querySelectorAll('video');
+  const first=visual.fire('loadedmetadata'),second=collision.fire('loadedmetadata');
+  assert.equal(pending.length,1);
+  const check=pending.shift();
+  await choose(1);
+  assert.equal(check.signal.aborted,true);
+  check.resolve(publication);
+  await Promise.all([first,second]);
+  for(const video of [visual,collision]){
+    assert.equal(video.currentTime,0);
+    assert.equal(video.hidden,true);
+  }
+  assert.equal(workspace.isConnected,true);
+  const current=workspace.querySelectorAll('video');
+  const ready=current.map(video=>video.fire('loadedmetadata'));
+  assert.equal(pending.length,1);
+  pending.shift().resolve(publication);
+  await Promise.all(ready);
+  for(const video of current){
+    assert.equal(video.currentTime,.9);
+    assert.equal(video.hidden,false);
+    assert.equal(video.paused,true);
+  }
+});
+
+test('a pending metadata response cannot reveal a video after the poll detects a hold',async()=>{
+  const {context,workspace,choose,pending,publication}=mountEvidence();
+  await choose(0);
+  const [video]=workspace.querySelectorAll('video');
+  const loaded=video.fire('loadedmetadata');
+  const metadata=pending.shift();
+  const poll=context.sharedEvidence.revalidate();
+  const check=pending.shift();
+  assert.equal(check.path,'review-publication');
+  check.resolve({state:'waiting'});
+  await poll;
+  assert.equal(workspace.isConnected,false);
+  assert.equal(metadata.signal.aborted,true);
+  metadata.resolve(publication);
+  await loaded;
+  assert.equal(video.hidden,true);
+  assert.equal(video.currentTime,0);
+});
+
+test('later metadata verifies again and invalidates the stage when a frozen file changes',async()=>{
+  const {workspace,choose,pending,publication}=mountEvidence();
+  await choose(0);
+  const [visual,collision]=workspace.querySelectorAll('video');
+  const first=visual.fire('loadedmetadata');
+  assert.equal(pending.length,1);
+  pending.shift().resolve(publication);
+  await first;
+  assert.equal(visual.currentTime,.2);
+  assert.equal(collision.hidden,true);
+  const second=collision.fire('loadedmetadata');
+  assert.equal(pending.length,1);
+  const [run]=publication.runs;
+  pending.shift().resolve({...publication,runs:[{...run,artifacts:[run.artifacts[0]]}]});
+  await second;
+  assert.equal(collision.currentTime,0);
+  assert.equal(workspace.isConnected,false);
+});
+
+test('a new publication round cannot authorize an old video even with the same files',async()=>{
+  const {workspace,choose,pending,publication}=mountEvidence();
+  await choose(0);
+  const [video]=workspace.querySelectorAll('video');
+  const loaded=video.fire('loadedmetadata');
+  pending.shift().resolve({...publication,round_id:'next'});
+  await loaded;
+  assert.equal(video.hidden,true);
+  assert.equal(video.currentTime,0);
+  assert.equal(workspace.isConnected,false);
+});
+
+test('scene chart board closes on reselection and on hold without closing another board',async()=>{
+  const {context,workspace,choose,pending,dialog}=mountEvidence('asset');
+  const expand=()=>workspace.querySelectorAll('button').find(item=>item.cls==='text-button chart-expand').invoke();
+  await choose(0);
+  expand();
+  const first=dialog();
+  assert.equal(first.open,true);
+  await choose(1);
+  assert.equal(first.open,false);
+
+  expand();
+  const second=dialog();
+  const recheck=context.sharedEvidence.revalidate();
+  pending.shift().resolve({state:'waiting'});
+  await recheck;
+  assert.equal(second.open,false);
+  assert.equal(workspace.isConnected,false);
+
+  const other=mountEvidence('asset');
+  await other.choose(0);
+  other.workspace.querySelectorAll('button').find(item=>item.cls==='text-button chart-expand').invoke();
+  const regularChart=other.context.chartPanel({points:[{t:.2}]},null);
+  regularChart.querySelectorAll('button').find(item=>item.cls==='text-button chart-expand').invoke();
+  const outside=other.dialog();
+  other.context.clearSharedEvidence();
+  assert.equal(outside.open,true);
 });

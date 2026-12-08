@@ -627,10 +627,12 @@ function renderSharedEvidence(root,row,result,writer){
   const status=m('근거를 확인하고 있습니다.');
   const headers=session.headers(writer);
   const controls=[];
-  let poll=null;
+  let poll=null,sceneDialog=null;
   const inScope=()=>panel.isConnected&&view==='shared'&&sameSharedCase(row,sharedSelection)&&session.checkWriter(writer);
 
   function resetStage(){
+    sceneDialog?.close();
+    sceneDialog=null;
     for(const video of stage.querySelectorAll('video')){
       video.pause();
       video.removeAttribute('src');
@@ -732,12 +734,39 @@ function renderSharedEvidence(root,row,result,writer){
           .catch(()=>null):null,
       ]);
       if(!current())return;
-      const fresh=await request(sharedPath(row),{headers,signal});
+      async function resolveCurrentScene(){
+        const fresh=await request(sharedPath(row),{headers,signal});
+        return current()?resolveSharedScene(result,fresh,address,detail,row.variant_id):null;
+      }
+      const resolved=await resolveCurrentScene();
       if(!current())return;
-      const resolved=resolveSharedScene(result,fresh,address,detail,row.variant_id);
       if(!resolved){invalidate();return;}
+
+      // Share only the check still in flight when a companion's metadata arrives.
+      let videoCheck=null;
+      function authorizeVideo(){
+        if(!videoCheck)videoCheck=checkVideo().finally(()=>{videoCheck=null;});
+        return videoCheck;
+      }
+      async function checkVideo(){
+        try{
+          const latest=await resolveCurrentScene();
+          if(!current())return false;
+          if(latest&&latest.peer?.artifact_id===resolved.peer?.artifact_id)return true;
+        }catch{
+          if(!current())return false;
+        }
+        invalidate();
+        return false;
+      }
+      function openSceneBoard(series,auxiliary){
+        if(!current())return;
+        const dialog=openChartBoard(series,auxiliary);
+        sceneDialog=dialog;
+        dialog.addEventListener('close',()=>{if(sceneDialog===dialog)sceneDialog=null;},{once:true});
+      }
       resetStage();
-      renderSharedScene(stage,resolved,detail,series,current,revalidate);
+      renderSharedScene(stage,resolved,detail,series,current,authorizeVideo,openSceneBoard);
     }catch(error){
       if(!current())return;
       if([403,404,409].includes(error.status)){invalidate();return;}
@@ -749,7 +778,7 @@ function renderSharedEvidence(root,row,result,writer){
     }
   }
 }
-function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,current,revalidate){
+function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,current,authorizeVideo,openSceneBoard){
   const head=node('header',undefined,'shared-scene-heading');
   const title=ui('h3',sharedRunLabel(run)),fileLabel=ui('p',sharedArtifactLabel(artifact));
   title.title=run.run_id;
@@ -759,8 +788,8 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
   stage.append(head);
   if(artifact.channel==='video'){
     const videos=node('div',undefined,'shared-scene-videos');
-    videos.append(sharedSceneVideo(artifact,seconds,false,current,revalidate));
-    if(peer)videos.append(sharedSceneVideo(peer,seconds,true,current,revalidate));
+    videos.append(sharedSceneVideo(artifact,seconds,false,current,authorizeVideo));
+    if(peer)videos.append(sharedSceneVideo(peer,seconds,true,current,authorizeVideo));
     stage.append(videos);
     if(peer)stage.append(ui('p','두 영상은 같은 실행의 근거입니다. 각 영상의 재생 초로 확인해주세요.','hint'));
   }else{
@@ -770,7 +799,7 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
     if(artifact.channel){
       const empty={points:[]};
       if(series?.points.length)stage.append(artifact.channel==='asset'
-        ?chartPanel(series,null,{...artifact,seconds}):chartPanel(empty,series,{...artifact,seconds}));
+        ?chartPanel(series,null,{...artifact,seconds},openSceneBoard):chartPanel(empty,series,{...artifact,seconds},openSceneBoard));
       else stage.append(ui('p','시계열이 기록되지 않았습니다.','hint'));
     }
   }
@@ -778,7 +807,7 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
   measurements.append(ui('summary','측정 항목'),metricStrip(detail));
   stage.append(measurements);
 }
-function sharedSceneVideo(artifact,seconds,companion,current,revalidate){
+function sharedSceneVideo(artifact,seconds,companion,current,authorizeVideo){
   const frame=node('figure',undefined,'shared-scene-video');
   const title=sharedArtifactLabel(artifact);
   const name=node('figcaption',companion?join(title,' · ',m('같은 실행의 참고 영상')):title);
@@ -789,25 +818,31 @@ function sharedSceneVideo(artifact,seconds,companion,current,revalidate){
   attribute(video,'aria-label',title);
   message.setAttribute('role','status');
   message.hidden=true;
-  video.addEventListener('loadedmetadata',()=>{
-    if(!current())return;
+  const link=ui('a','영상 열기 ↗');
+  link.href='/api/artifacts/'+artifact.artifact_id;link.target='_blank';link.rel='noopener';
+  let failed=false;
+  video.hidden=true;
+  video.addEventListener('loadedmetadata',async()=>{
+    if(!current()||failed||!await authorizeVideo()||!current()||failed)return;
     video.pause();
     if(seekSharedScene(video,seconds)==='unavailable'){
       setText(message,m('기록 시점이 이 영상 범위를 벗어납니다. 영상은 시작 위치에서 열립니다.'));
       message.hidden=false;
     }
+    video.hidden=false;
+    frame.append(link);
   },{once:true});
-  video.addEventListener('error',()=>{
+  video.addEventListener('error',async()=>{
     if(!current())return;
+    failed=true;
     video.hidden=true;
+    if(!await authorizeVideo()||!current())return;
     setText(message,m('영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.'));
     message.hidden=false;
-    revalidate();
-  });
-  const link=ui('a','영상 열기 ↗');
-  link.href='/api/artifacts/'+artifact.artifact_id;link.target='_blank';link.rel='noopener';
+    frame.append(link);
+  },{once:true});
   video.src=link.href;
-  frame.append(name,video,message,link);
+  frame.append(name,video,message);
   return frame;
 }
 function renderMyReviews(){
@@ -1050,7 +1085,7 @@ function chart(points,key,label,{domain=chartDomain([points],key),onInspect,colo
   wrap.append(svg,readout);chartRenderers.set(svg,draw);chartObserver.observe(svg);return wrap;
 }
 function openChartBoard(series,auxiliary){
-  const {body}=openDialog('그래프 모아보기','chart-board-dialog'),choices=chartChoices(series,auxiliary),grid=node('div',undefined,'chart-board');
+  const {dialog,body}=openDialog('그래프 모아보기','chart-board-dialog'),choices=chartChoices(series,auxiliary),grid=node('div',undefined,'chart-board');
   grid.style.gridTemplateRows=`repeat(${choices.length},minmax(145px,1fr))`;
   const range=chartDomain(choices.map(c=>c.points),'t'),charts=[];
   choices.forEach(c=>{
@@ -1058,8 +1093,9 @@ function openChartBoard(series,auxiliary){
     card.classList.add('panel');charts.push(card);grid.append(card);
   });
   body.append(grid);
+  return dialog;
 }
-function chartPanel(series,auxiliary,scene){
+function chartPanel(series,auxiliary,scene,showBoard=openChartBoard){
   const choices=chartChoices(series,auxiliary);
   if(!choices.length)return ui('p','시계열이 기록되지 않았습니다.','hint');
   const panel=node('section',undefined,'panel chart-panel'),bar=node('div',undefined,'chart-toolbar'),tabs=node('div',undefined,'chart-select'),body=node('div',undefined,'chart-body');tabs.setAttribute('role','group');attribute(tabs,'aria-label',m('그래프 항목'));
@@ -1072,7 +1108,7 @@ function chartPanel(series,auxiliary,scene){
     if(Number.isFinite(scene?.seconds)&&c.points===target)plot.startAt?.(scene.seconds);
     body.replaceChildren(plot);if(panel.isConnected)pruneCharts();
   }
-  bar.append(tabs);if(choices.length>1)bar.append(button('모아보기',()=>openChartBoard(series,auxiliary),'text-button chart-expand'));
+  bar.append(tabs);if(choices.length>1)bar.append(button('모아보기',()=>showBoard(series,auxiliary),'text-button chart-expand'));
   panel.append(bar,body);return panel;
 }
 function videoTransport(videos){
