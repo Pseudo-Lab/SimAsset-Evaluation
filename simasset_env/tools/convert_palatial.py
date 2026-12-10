@@ -189,6 +189,19 @@ def convert(asset_dir: str | Path, asset_id: str, mass: str = "density") -> dict
         n_vis += is_vis
         n_col += not is_vis
         body.append(g)
+    # 시각용 geom 이 하나도 없으면(형상 하나가 시각·충돌을 겸하는 export) 충돌 geom 을 복사해 시각용(group 1)으로
+    # 붙입니다. 없으면 visual 영상(group 1)에 에셋이 안 보이고, 홈 검사의 구멍 찾기(visual geom 광선)도 비게 됩니다.
+    # 복사본은 contype/conaffinity 0 이라 충돌하지 않고, 아래 <inertial> 을 파일에 적으므로 질량·관성도 바뀌지 않습니다.
+    n_vis_copy = 0
+    if n_vis == 0:
+        for g in [c for c in body.findall("geom")]:
+            v = ET.fromstring(ET.tostring(g))
+            v.set("group", "1")
+            v.set("contype", "0")
+            v.set("conaffinity", "0")
+            v.attrib.pop("name", None)
+            body.append(v)
+            n_vis_copy += 1
     for c in list(wb):
         wb.remove(c)
     wb.append(body)
@@ -200,7 +213,8 @@ def convert(asset_dir: str | Path, asset_id: str, mass: str = "density") -> dict
 
     rec = dict(asset_id=asset_id, src=str(src), kind=kind, n_parts=len(parts), n_free_parts=n_free,
                n_fixed_top=n_fixed_top, n_col_geoms=n_col, n_vis_geoms=n_vis,
-               collision_from_visual_mesh=(n_vis == 0), removed_contact_excludes=n_excl)
+               collision_from_visual_mesh=(n_vis == 0), visual_copies=n_vis_copy,
+               removed_contact_excludes=n_excl)
     if kind == "original":
         M, com, q, w = _combine(massive)
         rec.update(mass_source="file <inertial> (부품 합산)")
