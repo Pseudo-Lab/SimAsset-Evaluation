@@ -45,6 +45,7 @@ function mockNode(tag,cls='',text){
     querySelectorAll(name){return this.children.flatMap(child=>[...(child.tag===name?[child]:[]),...child.querySelectorAll(name)]);},
     remove(){this.isConnected=false;},
     addEventListener(name,callback){events[name]=callback;},
+    removeEventListener(name,callback){if(events[name]===callback)delete events[name];},
     fire(name){return events[name]();},
     pause(){this.paused=true;},
     load(){},
@@ -57,7 +58,9 @@ test('rapid reselection draws only the current scene and a public hold clears th
   const file={artifact_id:'a',filename:'clip_visual.mp4',channel:'video',artifact_type:'video',
     references:[{seconds:.2,reasons:['drop:base']},{seconds:.9,reasons:['drop:base','stability']}]};
   const run={run_id:'run',test_type:'drop',condition:'base',seed:0,artifacts:[file]};
-  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run]};
+  const scenes=[{run_id:'run',seconds:.2,reviews:1,artifact_ids:['a'],reasons:['drop:base']},
+    {run_id:'run',seconds:.9,reviews:2,artifact_ids:['a'],reasons:['drop:base','stability']}];
+  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run],scenes};
   const detail={run_id:'run',variant_id:'v',asset_version:'h',test_type:'drop',config:{condition:'base'},
     seed:0,artifacts:[file]};
   const waiting=[],drawn=[],root=mockNode('root');
@@ -78,7 +81,8 @@ test('rapid reselection draws only the current scene and a public hold clears th
     button(text,invoke,cls){return Object.assign(mockNode('button',cls),{invoke});},
     sharedRunLabel:()=>'Drop test · Base pose · seed 0',sharedSceneTime:(_,seconds)=>seconds,
     reasonText:reasons=>reasons.join(', '),sharedArtifactLabel:()=>'Visual geometry',
-    conditionReason,m(){},attribute(){},pruneCharts(){},
+    conditionReason,m:(key,values)=>values?key.replace('{count}',values.count):key,join:(...parts)=>parts.join(''),
+    attribute(){},pruneCharts(){},
     AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
     renderSharedScene(stage,resolved){drawn.push(resolved.seconds);stage.append(mockNode('video'));},
   };
@@ -86,8 +90,9 @@ test('rapid reselection draws only the current scene and a public hold clears th
   render(root,row,publication,writer);
   const workspace=root.children[0];
   const [first,second]=workspace.querySelectorAll('button').filter(item=>item.cls==='shared-scene-choice');
-  assert.deepEqual(first.children[0].children.map(node=>node.text),['Drop test · Base pose · seed 0','Visual geometry',.2]);
-  assert.deepEqual(second.children[0].children.map(node=>node.text),['Drop test · Base pose · seed 0','stability','Visual geometry',.9]);
+  const texts=choice=>choice.children[0].children.flatMap(node=>node.children.length?node.children.map(child=>child.text):[node.text]);
+  assert.deepEqual(texts(first),['Drop test · Base pose · seed 0','1명','Visual geometry',.2]);
+  assert.deepEqual(texts(second),['Drop test · Base pose · seed 0','2명','stability','Visual geometry',.9]);
   assert.equal(first.children[0].children[1].title,file.filename);
   assert.equal(workspace.querySelectorAll('small').find(node=>node.text===run.run_id).text,run.run_id);
   const older=first.invoke(),newer=second.invoke();
@@ -115,8 +120,12 @@ test('the selected clip stays paused at the cited second and one decoder failure
     setText(element,value){element.text=value;},
   };
   const render=loadFunction('sharedSceneVideo',context);
-  const visual=render({filename:'clip_visual.mp4',artifact_id:'visual'},.67,false,()=>active,authorize);
-  const collision=render({filename:'clip_collision.mp4',artifact_id:'collision'},.67,true,()=>active,authorize);
+  const shown=[],failures=[];
+  const events={shown(){shown.push(1);},failed(){failures.push(1);}};
+  const visual=render({filename:'clip_visual.mp4',artifact_id:'visual'},.67,false,()=>active,authorize,events);
+  const collision=render({filename:'clip_collision.mp4',artifact_id:'collision'},.67,true,()=>active,authorize,events);
+  assert.equal(visual.video,visual.querySelectorAll('video')[0]);
+  assert.equal(visual.video.controls,false);
   const [first]=visual.querySelectorAll('video'),[second]=collision.querySelectorAll('video');
   assert.equal(first.src,'/api/artifacts/visual');
   assert.equal(second.src,'/api/artifacts/collision');
@@ -126,7 +135,9 @@ test('the selected clip stays paused at the cited second and one decoder failure
   assert.equal(first.paused,true);
   assert.equal(first.currentTime,.67);
   assert.equal(second.currentTime,.67);
+  assert.equal(shown.length,2);
   await first.fire('error');
+  assert.equal(failures.length,1);
   assert.equal(first.hidden,true);
   assert.equal(second.hidden,false);
   assert.equal(checks,3);
@@ -149,7 +160,8 @@ test('scene captions use localized short names and the player heading keeps the 
       m:key=>t(key,{},lang),testLabel,join:(...parts)=>parts.join(''),
       node:(tag,text,cls)=>mockNode(tag,cls,text),ui:(tag,text,cls)=>mockNode(tag,cls,text),
       sharedRunLabel:()=>heading,sharedSceneTime:()=>'Clip 0.6 s',
-      sharedSceneVideo:()=>mockNode('figure'),metricStrip:()=>mockNode('dl'),
+      sharedSceneVideo:()=>Object.assign(mockNode('figure'),{video:mockNode('video')}),metricStrip:()=>mockNode('dl'),
+      playerBar:()=>mockNode('div'),attribute(){},button:(text,invoke,cls)=>Object.assign(mockNode('button',cls,text),{invoke}),
     };
     const label=loadFunction('sharedArtifactLabel',context);
     assert.deepEqual([video,collision,series].map(label),labels);
@@ -173,7 +185,9 @@ function mountEvidence(channel='video'){
   const artifacts=files.map(file=>({...file,channel,artifact_type:channel==='video'?'video':'csv',
     references:[{seconds:.2,reasons:[]},{seconds:.9,reasons:[]}]}));
   const run={run_id:'run',test_type:'drop',condition:'base',seed:0,artifacts};
-  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run]};
+  const scenes=[.2,.9].map(seconds=>({run_id:'run',seconds,reviews:1,reasons:[],
+    artifact_ids:files.map(file=>file.artifact_id)}));
+  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run],scenes};
   const detail={run_id:'run',variant_id:'v',asset_version:'h',test_type:'drop',config:{condition:'base'},seed:0,artifacts};
   const pending=[];
   let dialog;
@@ -194,6 +208,7 @@ function mountEvidence(channel='video'){
     sharedRunLabel:()=>'',sharedSceneTime:()=>'',reasonText:()=>'',conditionReason,m:key=>key,
     join:(...parts)=>parts.join(''),attribute(){},pruneCharts(){},setText(node,value){node.text=value;},
     metricStrip:()=>mockNode('dl'),chart:()=>mockNode('div'),chartDomain:()=>({}),
+    playerBar:()=>mockNode('div','player-bar'),videoTransport:videos=>Object.assign(mockNode('div','compare-transport'),{videos,steps:{onKey(){}}}),
     chartChoices:series=>['first','second'].map(short=>({short,points:series.points})),
     openDialog(){
       dialog?.close();
@@ -342,4 +357,39 @@ test('scene chart board closes on reselection and on hold without closing anothe
   const outside=other.dialog();
   other.context.clearSharedEvidence();
   assert.equal(outside.open,true);
+});
+
+test('both clips of a scene share the run view player row, shown only after both are authorized',async()=>{
+  const {workspace,choose,pending,publication}=mountEvidence();
+  await choose(1);
+  const [transport]=workspace.querySelectorAll('div').filter(item=>item.cls==='compare-transport');
+  const videos=workspace.querySelectorAll('video');
+  assert.ok(transport.videos.length===2&&transport.videos.every((video,i)=>video===videos[i]));
+  assert.equal(transport.hidden,true);
+  const back=transport.children.find(item=>item.text==='기록 시점으로');
+  assert.ok(back);
+  const loaded=videos.map(video=>video.fire('loadedmetadata'));
+  pending.shift().resolve(publication);
+  await Promise.all(loaded);
+  assert.equal(transport.hidden,false);
+  videos.forEach(video=>{video.currentTime=0;});
+  back.invoke();
+  assert.deepEqual(videos.map(video=>video.currentTime),[.9,.9]);
+});
+
+test('a clip that fails before its companion appears still leaves the companion with controls',async()=>{
+  const {workspace,choose,pending,publication}=mountEvidence();
+  await choose(0);
+  const [transport]=workspace.querySelectorAll('div').filter(item=>item.cls==='compare-transport');
+  const [visual,collision]=workspace.querySelectorAll('video');
+  const failing=collision.fire('error');
+  const loaded=visual.fire('loadedmetadata');
+  while(pending.length)pending.shift().resolve(publication);
+  await Promise.all([failing,loaded]);
+  while(pending.length)pending.shift().resolve(publication);
+  await new Promise(setImmediate);
+  assert.equal(collision.hidden,true);
+  assert.equal(visual.hidden,false);
+  assert.equal(visual.controls,true);
+  assert.equal(transport.hidden,true);
 });

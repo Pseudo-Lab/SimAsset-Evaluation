@@ -404,14 +404,33 @@ def condition_reason(run):
 def shared_evidence(runs, reviews):
     reason_counts = Counter(reason for review in reviews for reason in review['reasons'])
     run_reason = {item['artifact_id']: condition_reason(run) for run in runs for item in run['artifacts']}
-    references = {}
+    pinned = {item['artifact_id']: (order, run, item) for order, run in enumerate(runs) for item in run['artifacts']}
+    references, cited, scenes = {}, Counter(), {}
     for review in reviews:
         points = {point['artifact_id']: point['seconds'] for point in review['evidence_points']}
+        counted = set()
         for artifact_id in review['evidence_ids']:
             # Evidence chosen under a condition reason belongs to that reason only.
             own = run_reason.get(artifact_id)
             reasons = {own} if own in review['reasons'] else set(review['reasons'])
-            references.setdefault(artifact_id, {}).setdefault(points.get(artifact_id), set()).update(reasons)
+            seconds = points.get(artifact_id)
+            references.setdefault(artifact_id, {}).setdefault(seconds, set()).update(reasons)
+            cited[artifact_id] += 1
+            if artifact_id not in pinned:
+                continue
+            order, run, item = pinned[artifact_id]
+            channel = evidence_channel(run, item)
+            if not channel:
+                continue  # meta.json, plot.png and the like stay in the fixed file list only
+            # Both clips of one run share a timeline, so the same second is one scene.
+            key = (run['run_id'], 'video' if channel == 'video' else artifact_id, seconds)
+            scene = scenes.setdefault(key, {'order': order, 'run_id': run['run_id'], 'seconds': seconds,
+                                            'artifacts': set(), 'reasons': set(), 'reviews': 0})
+            scene['artifacts'].add((item['filename'] != 'clip_visual.mp4', artifact_id))
+            scene['reasons'].update(reasons)
+            if key not in counted:
+                counted.add(key)
+                scene['reviews'] += 1
 
     def artifacts_for(run):
         for item in run['artifacts']:
@@ -419,6 +438,7 @@ def shared_evidence(runs, reviews):
             yield {
                 **{field: item[field] for field in ('artifact_id', 'filename', 'artifact_type')},
                 'channel': evidence_channel(run, item),
+                'cited': cited[item['artifact_id']],
                 'references': [{'seconds': seconds, 'reasons': sorted(reasons)}
                                for seconds, reasons in sorted(marks.items(), key=lambda mark: (
                                    mark[0] is not None, mark[0] if mark[0] is not None else 0))],
@@ -427,6 +447,15 @@ def shared_evidence(runs, reviews):
     return {
         'reasons': [{'reason': reason, 'count': count} for reason, count in sorted(reason_counts.items())],
         'without_structured_reason': sum(not review['reasons'] for review in reviews),
+        # Most-cited first; ties keep the pinned run order, then timed scenes by time.
+        'scenes': [
+            {'run_id': scene['run_id'], 'seconds': scene['seconds'], 'reviews': scene['reviews'],
+             'artifact_ids': [artifact_id for _, artifact_id in sorted(scene['artifacts'])],
+             'reasons': sorted(scene['reasons'])}
+            for scene in sorted(scenes.values(), key=lambda scene: (
+                -scene['reviews'], scene['order'], scene['seconds'] is None,
+                scene['seconds'] if scene['seconds'] is not None else 0))
+        ],
         'runs': [
             {**{field: run[field] for field in ('run_id', 'test_type', 'condition', 'seed', 'common_hash')},
              'artifacts': list(artifacts_for(run))}

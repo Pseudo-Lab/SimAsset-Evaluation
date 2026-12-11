@@ -13,9 +13,21 @@ const detail={run_id:run.run_id,variant_id:'variant',asset_version:'asset-hash',
   seed:run.seed,config:{condition:run.condition,common_hash:'ABCD'},artifacts:run.artifacts};
 const resolve=(address,fresh=publication,stored=detail)=>resolveSharedScene(publication,fresh,address,stored,'variant');
 
-test('the scene list shows only cited references and distinguishes zero from an unrecorded time',()=>{
-  const addresses=sharedSceneEntries([run]).map(entry=>entry.address);
-  assert.deepEqual(addresses.map(item=>[item.artifactId,item.seconds]),[['visual',0],['visual',1.2],['series',null]]);
+const scenes=[
+  {run_id:'run-1',seconds:1.2,reviews:3,artifact_ids:['visual','collision'],reasons:['drop:base']},
+  {run_id:'run-1',seconds:0,reviews:1,artifact_ids:['visual'],reasons:[]},
+  {run_id:'run-1',seconds:null,reviews:1,artifact_ids:['series'],reasons:[]},
+];
+
+test('the scene list follows the server scenes and distinguishes zero from an unrecorded time',()=>{
+  const entries=sharedSceneEntries({runs:[run],scenes});
+  assert.deepEqual(entries.map(entry=>[entry.artifacts.map(file=>file.artifact_id),entry.reviews]),
+    [[['visual','collision'],3],[['visual'],1],[['series'],1]]);
+  const addresses=entries.map(entry=>entry.address);
+  assert.deepEqual(addresses.map(item=>[item.artifactId,item.seconds]),[['visual',1.2],['visual',0],['series',null]]);
+  assert.deepEqual(sharedSceneEntries({runs:[run],scenes:[{...scenes[0],seconds:.75}]}),[]);
+  assert.deepEqual(sharedSceneEntries({runs:[run]}),[]);
+  addresses.unshift(addresses.splice(1,1)[0]);
   assert.equal(resolve(addresses[0]).seconds,0);
   assert.equal(resolve(addresses[2]).seconds,null);
   assert.equal(resolve(sharedSceneAddress(run,visual)).seconds,null);
