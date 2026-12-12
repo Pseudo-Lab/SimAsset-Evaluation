@@ -326,6 +326,8 @@ export const english = {
   '고른 검사·seed에 해당하는 실행이 없는 에셋: {assets}':'Assets with no runs for the chosen tests and seeds: {assets}',
   '공통규약 기록이 섞인 에셋: {assets}':'Assets with mixed common protocol records: {assets}',
   '팀 결론은 의견이 2개 이상일 때만 확정할 수 있습니다.':'A team decision needs at least two reviews.',
+  '여러 실행 묶음에서 같은 이름의 에셋을 골랐습니다: {assets}':'The same asset name was picked from more than one batch: {assets}',
+  '에셋마다 공통규약 기록이 다릅니다. 에셋끼리 비교할 때 주의해주세요.':'Assets carry different common protocol records. Take care when comparing assets.',
   '평가 운영':'Review operations',
   '운영 정보 새로고침':'Reload operations',
   '평가자 명단, 평가 회차 만들기, 회차 진행 현황을 관리합니다. 공용 로그인으로 누구나 바꿀 수 있으니 운영을 맡은 사람만 사용해주세요.':'Manage the reviewer roster, create review rounds and track their progress. Anyone with the shared login can change these, so only the person running reviews should use this page.',

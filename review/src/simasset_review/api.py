@@ -458,7 +458,9 @@ def create_app(settings: Settings | None = None):
         return read_operations(settings)
 
     @app.get('/api/ops/candidates')
-    def operations_candidates(namespace: str = Query(min_length=1, max_length=128)):
+    def operations_candidates(namespace: list[str] = Query(min_length=1, max_length=50)):
+        if any(not 1 <= len(name) <= 128 for name in namespace):
+            raise HTTPException(422, '실행 묶음 이름을 확인해주세요.')
         return round_candidates(settings, namespace)
 
     @app.post('/api/ops/rounds')
