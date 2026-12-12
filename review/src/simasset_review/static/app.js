@@ -627,12 +627,14 @@ function renderSharedEvidence(root,row,result,writer){
   const status=m('근거를 확인하고 있습니다.');
   const headers=session.headers(writer);
   const controls=[];
-  let poll=null,sceneDialog=null;
+  let poll=null,sceneDialog=null,stageCleanup=null;
   const inScope=()=>panel.isConnected&&view==='shared'&&sameSharedCase(row,sharedSelection)&&session.checkWriter(writer);
 
   function resetStage(){
     sceneDialog?.close();
     sceneDialog=null;
+    stageCleanup?.();
+    stageCleanup=null;
     for(const video of stage.querySelectorAll('video')){
       video.pause();
       video.removeAttribute('src');
@@ -675,12 +677,14 @@ function renderSharedEvidence(root,row,result,writer){
     target.append(open);
     controls.push(open);
   }
-  for(const {run,artifact,reference,address} of sharedSceneEntries(result.runs)){
+  for(const {run,artifact,artifacts,reference,reviews,reasons,address} of sharedSceneEntries(result)){
     const item=node('li'),label=node('span',undefined,'shared-scene-choice-text');
-    const additional=reference.reasons.filter(reason=>reason!==conditionReason(run));
-    const fileLabel=ui('span',sharedArtifactLabel(artifact));
-    fileLabel.title=artifact.filename;
-    label.append(ui('strong',sharedRunLabel(run)));
+    const additional=reasons.filter(reason=>reason!==conditionReason(run));
+    const fileLabel=node('span',join(...artifacts.flatMap((file,i)=>i?[' · ',sharedArtifactLabel(file)]:[sharedArtifactLabel(file)])));
+    fileLabel.title=artifacts.map(file=>file.filename).join(', ');
+    const heading=node('span',undefined,'shared-scene-choice-head');
+    heading.append(ui('strong',sharedRunLabel(run)),ui('span',m('{count}명',{count:reviews}),'shared-scene-count'));
+    label.append(heading);
     if(additional.length)label.append(ui('small',reasonText(additional)));
     label.append(fileLabel,ui('span',sharedSceneTime(artifact,reference.seconds),'shared-scene-time'));
     control(item,address,label);
@@ -706,8 +710,10 @@ function renderSharedEvidence(root,row,result,writer){
     const group=node('section',undefined,'shared-run'),items=node('ul',undefined,'shared-scene-entries');
     group.append(ui('h4',sharedRunLabel(run)),userText('small',run.run_id),items);
     for(const artifact of run.artifacts){
-      const item=node('li');
-      control(item,sharedSceneAddress(run,artifact),userText('span',artifact.filename));
+      const item=node('li'),label=node('span',undefined,'shared-scene-choice-text');
+      label.append(userText('span',artifact.filename));
+      if(artifact.cited)label.append(ui('span',m('{count}명 인용',{count:artifact.cited}),'shared-scene-count'));
+      control(item,sharedSceneAddress(run,artifact),label);
       items.append(item);
     }
     files.append(group);
@@ -766,7 +772,7 @@ function renderSharedEvidence(root,row,result,writer){
         dialog.addEventListener('close',()=>{if(sceneDialog===dialog)sceneDialog=null;},{once:true});
       }
       resetStage();
-      renderSharedScene(stage,resolved,detail,series,current,authorizeVideo,openSceneBoard);
+      stageCleanup=renderSharedScene(stage,resolved,detail,series,current,authorizeVideo,openSceneBoard);
     }catch(error){
       if(!current())return;
       if([403,404,409].includes(error.status)){invalidate();return;}
@@ -786,12 +792,43 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
   head.append(title,fileLabel);
   if(artifact.channel)head.append(ui('p',sharedSceneTime(artifact,seconds),'shared-scene-time'));
   stage.append(head);
+  let cleanup=null;
   if(artifact.channel==='video'){
     const videos=node('div',undefined,'shared-scene-videos');
-    videos.append(sharedSceneVideo(artifact,seconds,false,current,authorizeVideo));
-    if(peer)videos.append(sharedSceneVideo(peer,seconds,true,current,authorizeVideo));
-    stage.append(videos);
-    if(peer)stage.append(ui('p','두 영상은 같은 실행의 근거입니다. 각 영상의 재생 초로 확인해주세요.','hint'));
+    const events={shown,failed};
+    const clips=[sharedSceneVideo(artifact,seconds,false,current,authorizeVideo,events)];
+    if(peer)clips.push(sharedSceneVideo(peer,seconds,true,current,authorizeVideo,events));
+    const players=clips.map(clip=>clip.video);
+    // The same player row as the run view: one clip gets its own bar, two clips of one run play together.
+    const controls=players.length===2?videoTransport(players):playerBar(players[0]);
+    const onKey=players.length===2?controls.steps.onKey:controls.onKey;
+    if(players.length===1)players[0].addEventListener('click',controls.toggle);
+    controls.classList.add('shared-scene-player');
+    controls.hidden=true;
+    if(Number.isFinite(seconds)){
+      const back=button('기록 시점으로',()=>players.forEach(video=>{
+        video.pause();
+        if(seekSharedScene(video,seconds)!=='positioned')video.currentTime=0;
+      }),'text-button');
+      attribute(back,'title',m('영상 {seconds}초',{seconds}));
+      controls.append(back);
+    }
+    let broken=false;
+    function shown(){
+      if(!broken&&players.every(video=>!video.hidden))controls.hidden=false;
+      // After a decoder failure the other clip keeps the browser's own controls.
+      if(broken)players.filter(video=>!video.hidden).forEach(video=>{video.controls=true;});
+    }
+    function failed(){
+      broken=true;
+      controls.hidden=true;
+      shown();
+    }
+    videos.append(...clips);
+    stage.append(videos,controls);
+    stage.addEventListener('keydown',onKey);
+    cleanup=()=>{stage.removeEventListener('keydown',onKey);controls.dispose?.();};
+    if(peer)stage.append(ui('p','두 영상은 같은 실행의 근거라 아래 조작 줄로 함께 움직입니다.','hint'));
   }else{
     const link=ui('a','근거 열기');
     link.href='/api/artifacts/'+artifact.artifact_id;link.target='_blank';link.rel='noopener';
@@ -806,13 +843,15 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
   const measurements=node('details',undefined,'shared-scene-details');
   measurements.append(ui('summary','측정 항목'),metricStrip(detail));
   stage.append(measurements);
+  return cleanup;
 }
-function sharedSceneVideo(artifact,seconds,companion,current,authorizeVideo){
+function sharedSceneVideo(artifact,seconds,companion,current,authorizeVideo,{shown,failed:failedClip}){
   const frame=node('figure',undefined,'shared-scene-video');
   const title=sharedArtifactLabel(artifact);
   const name=node('figcaption',companion?join(title,' · ',m('같은 실행의 참고 영상')):title);
   const video=node('video'),message=node('p',undefined,'hint');
-  video.controls=true;
+  // Our player row sits below the clips, as in the run view.
+  video.controls=false;
   video.preload='metadata';
   video.playsInline=true;
   attribute(video,'aria-label',title);
@@ -831,11 +870,13 @@ function sharedSceneVideo(artifact,seconds,companion,current,authorizeVideo){
     }
     video.hidden=false;
     frame.append(link);
+    shown();
   },{once:true});
   video.addEventListener('error',async()=>{
     if(!current())return;
     failed=true;
     video.hidden=true;
+    failedClip();
     if(!await authorizeVideo()||!current())return;
     setText(message,m('영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.'));
     message.hidden=false;
@@ -843,6 +884,7 @@ function sharedSceneVideo(artifact,seconds,companion,current,authorizeVideo){
   },{once:true});
   video.src=link.href;
   frame.append(name,video,message);
+  frame.video=video;
   return frame;
 }
 function renderMyReviews(){

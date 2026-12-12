@@ -1,6 +1,9 @@
 // UI labels only. Authored judgments, names, filenames and source data are never translated.
 export const english = {
   '함께 볼 장면':'Scenes to review',
+  '{count}명':'{count} cited',
+  '{count}명 인용':'Cited by {count}',
+  '기록 시점으로':'Back to recorded time',
   '선택한 근거':'Selected evidence',
   '선택한 근거로 이동':'Jump to selected evidence',
   '근거 목록에서 장면이나 파일을 선택해주세요.':'Select a scene or file from the evidence list.',
@@ -10,7 +13,7 @@ export const english = {
   '시점 미기록':'No recorded time',
   '시계열':'Time series',
   '같은 실행의 참고 영상':'Reference clip from the same run',
-  '두 영상은 같은 실행의 근거입니다. 각 영상의 재생 초로 확인해주세요.':'Both clips come from the same run. Inspect each using its own playback time.',
+  '두 영상은 같은 실행의 근거라 아래 조작 줄로 함께 움직입니다.':'Both clips come from the same run and move together with the controls below.',
   '기록 시점이 이 영상 범위를 벗어납니다. 영상은 시작 위치에서 열립니다.':'The recorded time is outside this clip. The video opens at its start.',
   '팀 결론 확정':'Confirm team decision',
   '팀 결론':'Team decision',

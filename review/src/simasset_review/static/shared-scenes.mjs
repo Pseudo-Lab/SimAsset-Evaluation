@@ -4,10 +4,18 @@ export function sharedSceneAddress(run, artifact, reference) {
     seconds:reference?.seconds??null};
 }
 
-export function sharedSceneEntries(runs) {
-  return runs.flatMap(run=>run.artifacts.flatMap(artifact=>artifact.references.map(reference=>({
-    run,artifact,reference,address:sharedSceneAddress(run,artifact,reference),
-  }))));
+// One entry per scene the server grouped: both clips of a run at the same second are one scene.
+// The address opens the first cited file (the visual clip when it was cited).
+export function sharedSceneEntries(result) {
+  return (result.scenes??[]).flatMap(scene=>{
+    const run=result.runs.find(item=>item.run_id===scene.run_id);
+    const artifacts=scene.artifact_ids.map(id=>run?.artifacts.find(item=>item.artifact_id===id)).filter(Boolean);
+    const artifact=artifacts[0];
+    const reference=artifact?.references.find(item=>item.seconds===scene.seconds);
+    if(!run||!reference)return [];
+    return [{run,artifact,artifacts,reference,reviews:scene.reviews,reasons:scene.reasons,
+      address:sharedSceneAddress(run,artifact,reference)}];
+  });
 }
 
 const hash = value => (value ?? '').toLowerCase();

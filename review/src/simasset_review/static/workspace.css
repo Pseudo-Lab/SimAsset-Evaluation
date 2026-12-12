@@ -250,6 +250,9 @@
 .frame-step .step-button { min-width:34px; padding:3px 8px; font-size:11px; }
 .frame-readout { min-width:150px; text-align:center; color:var(--muted); font-size:10px; font-variant-numeric:tabular-nums; }
 .compare-transport .frame-step { padding:0; flex-shrink:0; }
+/* Keep the whole frame readout; the row wraps instead of squeezing it under the speed button. */
+.compare-transport { flex-wrap:wrap; row-gap:6px; }
+.compare-transport output.frame-readout { flex:0 0 auto; min-width:150px; }
 /* Our own player row under the clip; nothing overlays the frame. */
 .media-panel video { cursor:pointer; }
 .player-bar { display:flex; align-items:center; gap:6px; padding:6px 10px; border-top:1px solid var(--border); flex-shrink:0; }
