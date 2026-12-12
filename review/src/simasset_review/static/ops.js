@@ -22,7 +22,8 @@ async function request(path,options={}){
 function notice(text,error=false){const box=$('#ops-notice');box.hidden=!text;box.className=error?'warning':'ops-ok';setText(box,text||'');}
 const ask=key=>window.confirm(m(key)());
 
-let state={ready:false},draft=[],candidates=[],selected=new Set(),checked=null,builderState=null;
+let state={ready:false},draft=[],candidates=[],selected=new Set(),checked=null,builderState=null,batchChoice=null;
+const sameBatches=(a,b)=>a.length===b.length&&a.every(n=>b.includes(n));
 
 async function refresh(){
   try{state=await request('/api/ops');}
@@ -78,19 +79,27 @@ function renderRoster(){
 function renderBuilder(){
   const root=$('#builder');root.replaceChildren();
   if(!state.enabled){root.append(ui('p','회차를 열려면 먼저 평가자 명단을 적용해 공동 평가를 켜주세요.','hint'));return;}
-  const top=node('div',undefined,'ops-row'),pick=node('select');
-  state.namespaces.forEach(n=>{const o=node('option',`${n.namespace} · ${n.runs}`);o.value=n.namespace;pick.append(o);});
-  if(builderState?.namespace)pick.value=builderState.namespace;
-  top.append(field('실행 묶음',pick),button('대상 불러오기',()=>loadCandidates(pick.value)));
+  // Several batches can go into one round; the most recently imported one starts checked.
+  const known=state.namespaces.map(n=>n.namespace);
+  batchChoice=(batchChoice||builderState?.namespaces||known.slice(0,1)).filter(n=>known.includes(n));
+  const top=node('div',undefined,'ops-row'),picks=node('div',undefined,'ops-checks');
+  picks.append(ui('span','실행 묶음','ops-label'));
+  state.namespaces.forEach(n=>{
+    const c=check(n.namespace,batchChoice.includes(n.namespace),`${n.namespace} · ${n.runs}`);
+    c.querySelector('input').onchange=e=>{batchChoice=e.target.checked?[...batchChoice,n.namespace]:batchChoice.filter(x=>x!==n.namespace);renderBuilder();};
+    picks.append(c);
+  });
+  const load=button('대상 불러오기',()=>loadCandidates([...batchChoice]));load.disabled=!batchChoice.length;
+  top.append(picks,load);
   root.append(top);
-  if(builderState?.namespace===pick.value&&candidates.length)root.append(builderForm());
+  if(builderState&&sameBatches(builderState.namespaces,batchChoice)&&candidates.length)root.append(builderForm());
 }
-async function loadCandidates(namespace){
+async function loadCandidates(namespaces){
   try{
-    candidates=await request('/api/ops/candidates?namespace='+encodeURIComponent(namespace));
+    candidates=await request('/api/ops/candidates?'+namespaces.map(n=>'namespace='+encodeURIComponent(n)).join('&'));
     const {tests,seeds}=runChoices(candidates),active=state.reviewers.filter(r=>r.active).map(r=>r.reviewer_id);
     selected=defaultTargets(candidates);checked=null;
-    builderState={namespace,tests:new Set(tests),seeds:new Set(seeds),reviewers:new Set(active),perAsset:Math.min(2,active.length),roundId:'',rubric:'',search:''};
+    builderState={namespaces,tests:new Set(tests),seeds:new Set(seeds),reviewers:new Set(active),perAsset:Math.min(2,active.length),roundId:'',rubric:'',search:''};
     notice(m('에셋 {count}개를 불러왔습니다.',{count:candidates.length}));renderBuilder();
   }catch(error){notice(error.message,true);}
 }
@@ -104,7 +113,7 @@ function builderForm(){
   function drawList(){
     list.replaceChildren();const q=s.search.toLowerCase();
     candidates.filter(c=>!q||c.asset.toLowerCase().includes(q)).forEach(c=>{
-      const item=check(c.variant_id,selected.has(c.variant_id),`${c.asset} · ${c.runs.length}`);
+      const item=check(c.variant_id,selected.has(c.variant_id),s.namespaces.length>1?`${c.asset} · ${c.namespace} · ${c.runs.length}`:`${c.asset} · ${c.runs.length}`);
       item.querySelector('input').onchange=e=>{e.target.checked?selected.add(c.variant_id):selected.delete(c.variant_id);update();};
       list.append(item);
     });
@@ -141,7 +150,7 @@ function builderForm(){
   actions.append(checkButton,start,save);form.append(preview,actions);
   let current=null;
   function update(){
-    current=buildRound({roundId:s.roundId,namespace:s.namespace,rubric:s.rubric,candidates,selected,tests:[...s.tests],seeds:[...s.seeds],reviewers:[...s.reviewers],perAsset:s.perAsset});
+    current=buildRound({roundId:s.roundId,namespaces:s.namespaces,rubric:s.rubric,candidates,selected,tests:[...s.tests],seeds:[...s.seeds],reviewers:[...s.reviewers],perAsset:s.perAsset});
     const key=JSON.stringify(current.manifest);if(checked!==key)checked=null;
     preview.replaceChildren(ui('p','에셋 {targets}개 · 실행 {runs}건 고정',null,{targets:current.manifest.targets.length,runs:current.runs}));
     const names=Object.fromEntries(state.reviewers.map(r=>[r.reviewer_id,r.name]));
@@ -161,7 +170,7 @@ function builderForm(){
   async function openRound(){
     const key=JSON.stringify(current.manifest);if(checked!==key)return;
     if(!ask('회차를 시작하면 배정한 에셋의 기존 판정이 평가가 끝날 때까지 가려지고, 고른 실행이 근거로 고정됩니다. 시작할까요?'))return;
-    try{await request('/api/ops/rounds',{method:'POST',body:key});notice(m('{round} 회차를 시작했습니다. 열려 있는 검토 화면과 Grafana를 새로고침해주세요.',{round:s.roundId}));candidates=[];builderState=null;checked=null;refresh();}
+    try{await request('/api/ops/rounds',{method:'POST',body:key});notice(m('{round} 회차를 시작했습니다. 열려 있는 검토 화면과 Grafana를 새로고침해주세요.',{round:s.roundId}));candidates=[];builderState=null;batchChoice=null;checked=null;refresh();}
     catch(error){notice(error.message,true);}
   }
   function download(){

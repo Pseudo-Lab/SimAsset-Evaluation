@@ -218,10 +218,13 @@ async function refreshVisibility(){
 }
 function renderStats(){
   $('#stats').replaceChildren();
+  // Counts follow the chosen batch, like the asset list below.
+  const namespace=$('#namespace').value,runs=namespace?allRuns.filter(r=>r.source_namespace===namespace):allRuns;
+  const variants=new Set(runs.map(r=>r.variant_id));
   const counts=[
-    [allRuns.length,'저장된 실행'],[new Set(allRuns.map(r=>r.asset)).size,'에셋 이름'],
-    [allRuns.filter(r=>!r.judgments_hidden&&r.judgments>0).length,'판정된 실행'],
-    [[...assetJudgments.values()].filter(j=>!j.judgments_hidden&&j.outcome).length,'판정된 에셋'],
+    [runs.length,'저장된 실행'],[new Set(runs.map(r=>r.asset)).size,'에셋 이름'],
+    [runs.filter(r=>!r.judgments_hidden&&r.judgments>0).length,'판정된 실행'],
+    [[...assetJudgments.values()].filter(j=>variants.has(j.variant_id)&&!j.judgments_hidden&&j.outcome).length,'판정된 에셋'],
   ];
   for(const [value,label]of counts){
     const stat=node('div',undefined,'stat');stat.append(node('b',String(value)),ui('span',label));$('#stats').append(stat);
@@ -1684,7 +1687,8 @@ async function renderImports(){
   const labels={imported:'가져옴',duplicate:'중복',conflict:'충돌',invalid:'형식 오류'};
   rows.forEach(r=>{const article=node('article'),body=node('div');body.append(node('strong',r.source_namespace),ui('p',r.diagnostics.message||r.diagnostics.code||'파일 검증 완료'));article.append(badge(labels[r.status]||r.status,['conflict','invalid'].includes(r.status)?'error':''),body,node('small',date(r.created_at)));$('#imports').append(article);});
 }
-['#asset','#test','#version','#origin','#seed','#namespace'].forEach(id=>$(id).onchange=renderList);
+['#asset','#test','#version','#origin','#seed'].forEach(id=>$(id).onchange=renderList);
+$('#namespace').onchange=()=>{renderStats();renderList();};
 $('#search').oninput=renderList;$('#clear-filters').onclick=clearFilters;
 $('#refresh').onclick=refreshCurrentView;
 $('#run-queue').addEventListener('click',e=>{const b=e.target.closest('[data-queue]');if(b)setQueue(b.dataset.queue);});

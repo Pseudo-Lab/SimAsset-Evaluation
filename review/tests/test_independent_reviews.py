@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import shutil
 
 import pytest
 
@@ -250,3 +251,34 @@ def test_personal_review_checks_selected_stored_bytes(database, client, case, tm
     second = submit(client, path, reviewer, manifest, evidence_ids=[selected],
                     supersedes_review_id=first['review_id'])
     assert second['revision'] == 2
+
+
+def test_one_round_can_pin_runs_from_several_batches(database, client, bundle, case, namespace, tmp_path):
+    variant, path, run, manifest = case
+    other = 'other-'+namespace
+    second = tmp_path/'second'
+    shutil.copytree(bundle, second)
+    edit_meta(second/'meta.json', lambda data: data.update(fixture_case=other))
+    record = import_bundle(database, second, other, 'fixture')
+    assert record['status'] == 'imported', record
+    run2 = client.get('/api/runs/'+record['run_id']).json()
+    assert run2['variant_id'] != run['variant_id']
+    configure(database, ROSTER)
+    two = {**manifest, 'source_namespace':[namespace, other], 'targets':[
+        manifest['targets'][0],
+        {'variant_id':run2['variant_id'], 'asset_hash':run2['asset_version'], 'run_ids':[run2['run_id']], 'reviewers':[A,B]}]}
+    with pytest.raises(ValueError, match='두 번'):
+        RoundManifest.model_validate({**two, 'source_namespace':[namespace, namespace]})
+    with pytest.raises(ValueError, match='실행 묶음'):   # a run outside the listed batches is refused
+        open_round(database, {**two, 'source_namespace':[namespace, 'wrong-batch']})
+    open_round(database, two)
+    with database.connect() as conn:
+        label = conn.execute('SELECT source_namespace FROM asset_review_rounds WHERE round_id=%s',
+                             (manifest['round_id'],)).fetchone()['source_namespace']
+    assert label == f'{namespace}, {other}'
+    alice = choose(client)
+    # Both files accept opinions; the pinned runs are checked against their own batch.
+    submit(client, path, alice, manifest)
+    submit(client, '/api/variants/'+run2['variant_id']+'/personal-review', alice, manifest)
+    queue = client.get('/api/my-review-queue', headers=alice).json()
+    assert queue

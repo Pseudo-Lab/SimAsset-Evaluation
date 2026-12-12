@@ -47,16 +47,39 @@ class RoundManifest(BaseModel):
 
     schema_version: Literal[1]
     round_id: str = Field(pattern=ROUND_ID_PATTERN)
-    source_namespace: str = Field(min_length=1, max_length=128)
+    # One batch name, or a list when a round pins runs from several batches.
+    source_namespace: str | list[str]
     rubric_version: str = Field(min_length=1, max_length=100)
     targets: list[Target] = Field(min_length=1)
 
-    @field_validator('source_namespace', 'rubric_version')
+    @field_validator('source_namespace')
+    @classmethod
+    def batches(cls, value):
+        names = [value] if isinstance(value, str) else value
+        names = [name.strip() for name in names]
+        if not names or any(not 1 <= len(name) <= 128 for name in names):
+            raise ValueError('실행 묶음을 하나 이상, 각각 128자 이하로 지정해주세요.')
+        if len(set(names)) != len(names):
+            raise ValueError('같은 실행 묶음을 두 번 지정할 수 없습니다.')
+        if not all(name.isprintable() for name in names):
+            raise ValueError('실행 묶음과 평가 기준에 제어 문자를 쓸 수 없습니다.')
+        return names[0] if len(names) == 1 else names
+
+    @field_validator('rubric_version')
     @classmethod
     def printable(cls, value):
         if not value.isprintable():
             raise ValueError('실행 묶음과 평가 기준에 제어 문자를 쓸 수 없습니다.')
         return value
+
+    @property
+    def namespaces(self):
+        return [self.source_namespace] if isinstance(self.source_namespace, str) else self.source_namespace
+
+    @property
+    def namespace_label(self):
+        # Stored in the existing text column for display; checks use each run's own batch.
+        return ', '.join(self.namespaces)
 
     @field_validator('targets')
     @classmethod
@@ -115,7 +138,7 @@ def guard_legacy_judgments(conn, variant_id):
         raise ValueError('독립 평가 대상입니다. 기존 판정은 저장할 수 없습니다.')
 
 
-def frozen_runs(conn, variant_id, namespace, run_ids):
+def frozen_runs(conn, variant_id, namespaces, run_ids):
     """The exact imported results and artifact hashes that constitute the assignment."""
     runs = conn.execute('''SELECT r.run_id::text, r.source_run_id, r.source_namespace,
            r.seed, r.bundle_sha256, r.source_status, r.execution_status, r.harness_commit,
@@ -123,9 +146,9 @@ def frozen_runs(conn, variant_id, namespace, run_ids):
            c.config->>'common_version' AS common_version,
            nullif(lower(c.config->>'common_hash'), '') AS common_hash
         FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
-        WHERE c.variant_id=%s AND r.source_namespace=%s AND r.run_id=ANY(%s)
+        WHERE c.variant_id=%s AND r.source_namespace=ANY(%s) AND r.run_id=ANY(%s)
         ORDER BY p.test_type, condition, r.seed, r.run_id''',
-        (variant_id, namespace, run_ids)).fetchall()
+        (variant_id, list(namespaces), run_ids)).fetchall()
     artifacts = conn.execute('''SELECT run_id::text, artifact_id::text, filename, artifact_type, sha256
         FROM run_artifacts WHERE run_id=ANY(%s) ORDER BY run_id, filename''', (run_ids,)).fetchall()
     by_run = {run['run_id']: [] for run in runs}
@@ -163,11 +186,11 @@ def apply_round(settings, manifest, *, check_only=False):
         if not check_only:
             created = conn.execute("""INSERT INTO asset_review_rounds(round_id,source_namespace,rubric_version)
                 VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING round_id""",
-                (manifest.round_id, manifest.source_namespace, manifest.rubric_version)).fetchone()
+                (manifest.round_id, manifest.namespace_label, manifest.rubric_version)).fetchone()
             if not created:
                 raise ValueError('이미 사용한 회차 ID입니다. 새 회차 ID를 지정해주세요.')
         for target in manifest.targets:
-            runs = validate_round_target(conn, settings, manifest.source_namespace, target, check_only=check_only)
+            runs = validate_round_target(conn, settings, manifest.namespaces, target, check_only=check_only)
             if check_only:
                 continue
             conn.execute("""INSERT INTO asset_review_targets(round_id,variant_id,asset_hash,runs,recorder_id)
@@ -178,14 +201,14 @@ def apply_round(settings, manifest, *, check_only=False):
                              (manifest.round_id, target.variant_id, reviewer_id))
 
 
-def validate_round_target(conn, settings, namespace, target, *, check_only):
+def validate_round_target(conn, settings, namespaces, target, *, check_only):
     if active_round(conn, target.variant_id):
         raise ValueError(f'이미 진행 중인 에셋 파일입니다 ({target.variant_id}).')
     variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
                            (target.variant_id,)).fetchone()
     if not variant or variant['content_hash'] != target.asset_hash:
         raise ValueError(f'에셋 파일 ID 또는 해시를 확인해주세요 ({target.variant_id}).')
-    runs = frozen_runs(conn, target.variant_id, namespace, target.run_ids)
+    runs = frozen_runs(conn, target.variant_id, namespaces, target.run_ids)
     if len(runs) != len(target.run_ids):
         raise ValueError(f'실행이 지정한 에셋 파일 또는 실행 묶음에 속하지 않습니다 ({target.variant_id}).')
     try:
@@ -201,17 +224,20 @@ def validate_round_target(conn, settings, namespace, target, *, check_only):
     return runs
 
 
-def round_candidates(settings, namespace):
+def round_candidates(settings, namespaces):
     """List imported files and run IDs to copy into an operator-reviewed manifest."""
+    namespaces = [namespaces] if isinstance(namespaces, str) else list(namespaces)
     with settings.connect() as conn:
         return conn.execute("""SELECT v.variant_id::text, v.content_hash AS asset_hash, a.display_name AS asset,
+               min(r.source_namespace) AS namespace,
                jsonb_agg(jsonb_build_object('run_id',r.run_id,'test',p.test_type,'seed',r.seed,
                    'condition',c.config->>'condition','common_version',c.config->>'common_version',
                    'common_hash',c.config->>'common_hash') ORDER BY p.test_type,r.seed,r.run_id) AS runs
             FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
             JOIN asset_variants v USING(variant_id) JOIN assets a USING(asset_id)
-            WHERE r.source_namespace=%s AND v.content_hash IS NOT NULL
-            GROUP BY v.variant_id,a.display_name ORDER BY a.display_name,v.variant_id""", (namespace,)).fetchall()
+            WHERE r.source_namespace=ANY(%s) AND v.content_hash IS NOT NULL
+            GROUP BY v.variant_id,a.display_name ORDER BY a.display_name,min(r.source_namespace),v.variant_id""",
+            (namespaces,)).fetchall()
 
 
 def freeze_publication(conn, round_id, variant_id, *, allow_partial=False):
@@ -336,7 +362,9 @@ def check_frozen_run_metadata(conn, variant_id, target):
     check_common_protocol(runs)
     variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
                            (variant_id,)).fetchone()
-    current = frozen_runs(conn, variant_id, target['source_namespace'], [UUID(run['run_id']) for run in runs])
+    # Each pinned run records its own batch, so rounds over several batches check the same way.
+    batches = {run.get('source_namespace') for run in runs} - {None} or {target['source_namespace']}
+    current = frozen_runs(conn, variant_id, batches, [UUID(run['run_id']) for run in runs])
     if not variant or variant['content_hash'] != target['asset_hash'] or current != runs:
         raise ArtifactIntegrityError('고정된 근거가 변경되었거나 누락되었습니다. 회차를 확인해주세요.')
 

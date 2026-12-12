@@ -23,7 +23,7 @@ def main():
     operation=rounds.add_mutually_exclusive_group(required=True)
     operation.add_argument('--apply',type=Path,metavar='MANIFEST.json',help='새 회차를 열고 배정을 적용합니다.')
     operation.add_argument('--check',type=Path,metavar='MANIFEST.json',help='배정과 고정 파일을 쓰기 없이 검증합니다.')
-    operation.add_argument('--list-targets',metavar='NAMESPACE',help='등록된 에셋·실행 ID와 공통규약을 JSON으로 읽습니다.')
+    operation.add_argument('--list-targets',metavar='NAMESPACE',nargs='+',help='등록된 에셋·실행 ID와 공통규약을 JSON으로 읽습니다. 실행 묶음을 여러 개 줄 수 있습니다.')
     operation.add_argument('--close',metavar='ROUND_ID',help='회차 제출을 마감하고 판정 이력을 보존합니다.')
     operation.add_argument('--hold',metavar='ROUND_ID',help='회차 제출을 마감하고 공개를 보류합니다.')
     imp=sub.add_parser('import')

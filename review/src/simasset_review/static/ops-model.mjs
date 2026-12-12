@@ -27,7 +27,8 @@ export function spreadReviewers(count,reviewers,perAsset) {
   return out;
 }
 
-export function buildRound({roundId,namespace,rubric,candidates,selected,tests,seeds,reviewers,perAsset}) {
+// `namespaces` lists the batches the candidates came from; one batch keeps the plain string form.
+export function buildRound({roundId,namespaces,rubric,candidates,selected,tests,seeds,reviewers,perAsset}) {
   // Problems and warnings are [message key, params] pairs for i18n.
   const problems=[],chosen=candidates.filter(c=>selected.has(c.variant_id));
   const testSet=new Set(tests),seedSet=new Set(seeds.map(Number));
@@ -48,9 +49,17 @@ export function buildRound({roundId,namespace,rubric,candidates,selected,tests,s
   if(empty.length)problems.push(['고른 검사·seed에 해당하는 실행이 없는 에셋: {assets}',{assets:empty.join(', ')}]);
   if(mixed.length)problems.push(['공통규약 기록이 섞인 에셋: {assets}',{assets:mixed.join(', ')}]);
   const load={};targets.forEach(t=>t.reviewers.forEach(r=>{load[r]=(load[r]||0)+1;}));
-  const manifest={schema_version:1,round_id:roundId,source_namespace:namespace,rubric_version:(rubric||'').trim(),
+  const batches=[...new Set(namespaces)];
+  const manifest={schema_version:1,round_id:roundId,source_namespace:batches.length===1?batches[0]:batches,rubric_version:(rubric||'').trim(),
     targets:targets.map(({asset,...t})=>t)};
-  return {manifest,problems,load,runs:targets.reduce((n,t)=>n+t.run_ids.length,0),warnings:perAsset<2?[['팀 결론은 의견이 2개 이상일 때만 확정할 수 있습니다.']]:[]};
+  const warnings=perAsset<2?[['팀 결론은 의견이 2개 이상일 때만 확정할 수 있습니다.']]:[];
+  // Several batches can hold the same asset; picking both asks for the same file to be reviewed twice.
+  const seen=new Map();chosen.forEach(c=>seen.set(c.asset,(seen.get(c.asset)||0)+1));
+  const twice=[...seen].filter(([,n])=>n>1).map(([name])=>name);
+  if(twice.length)warnings.push(['여러 실행 묶음에서 같은 이름의 에셋을 골랐습니다: {assets}',{assets:twice.join(', ')}]);
+  const stamps=new Set(chosen.flatMap(c=>c.runs.filter(r=>testSet.has(r.test)&&seedSet.has(Number(r.seed))).map(r=>`${r.common_version||''}|${(r.common_hash||'').toLowerCase()}`)));
+  if(batches.length>1&&stamps.size>1)warnings.push(['에셋마다 공통규약 기록이 다릅니다. 에셋끼리 비교할 때 주의해주세요.']);
+  return {manifest,problems,load,runs:targets.reduce((n,t)=>n+t.run_ids.length,0),warnings};
 }
 
 export const roundState = r => r.publication_held?'held':r.closed_at?'closed':'open';

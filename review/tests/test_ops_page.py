@@ -29,6 +29,10 @@ def test_ops_page_applies_roster_opens_checks_and_closes_a_round(database, clien
 
     targets = client.get('/api/ops/candidates', params={'namespace': namespace}).json()
     assert [t['variant_id'] for t in targets] == [run['variant_id']]
+    assert targets[0]['namespace'] == namespace
+    both = client.get('/api/ops/candidates', params=[('namespace', namespace), ('namespace', 'missing-batch')])
+    assert [t['variant_id'] for t in both.json()] == [run['variant_id']]
+    assert client.get('/api/ops/candidates').status_code == 422
     manifest = {'schema_version': 1, 'round_id': namespace, 'source_namespace': namespace, 'rubric_version': 'ops-test',
                 'targets': [{'variant_id': run['variant_id'], 'asset_hash': run['asset_version'],
                              'run_ids': [run['run_id']], 'reviewers': [A, B], 'recorder_id': A}]}
