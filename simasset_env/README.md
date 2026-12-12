@@ -185,7 +185,7 @@ mjpython view_incline.py assets/samples/block_mu03.xml      # macOS 는 python �
 
 **떨어뜨리기 (drop)** `tests/drop.py`
 
-- 최저점이 바닥 0.1 m 위가 되게 똑바로 놓고 떨어뜨립니다. 안착 뒤 1 s 더, 최소 5 s 기록합니다.
+- 최저점이 바닥 1 m 위가 되게 놓고 떨어뜨립니다. condition 은 `base`(똑바로 선 자세)와 `tilt30`(30° 기울인 자세) 두 가지입니다. 안착 판정 1.5 s 뒤 끝냅니다(최소 기록 시간 없음, 상한 8 s).
 - 주요 지표: `peak_pen`, `rest_pen`, `slide_mm`, `settle_time_s` (첫 접촉부터), `bounce_height_mm`, `n_impacts`, `tilt_final_deg`, `toppled` (20° 초과)
 
 **스핀 (spin)** `tests/spin.py`
