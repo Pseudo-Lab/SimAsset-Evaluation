@@ -55,6 +55,7 @@ tests:
       # solref, solimp 는 common.contact 값을 씁니다
       friction: [1.0, 0.005, 0.0001]
     video:                        # [제안] 2026-11-24: 에셋을 옆에서 따라가는 카메라 (SimReady slope_drop 과 같은 방식)
+      fps: 60                     # 2026-12-10 리드 결정: 영상 60fps (빠른 움직임이 끊겨 보임). 검사별로 덮어써 common_hash 유지
       cam_follow: true
       cam_follow_dist_factor: 4.0   # 카메라 거리 = 바운딩박스 대각선 x 이 값 (최소 cam_min_dist_m)
       cam_follow_gain: 0.15         # 매 프레임 질량 중심 쪽으로 이만큼 따라감 (흔들림 완화)
@@ -87,6 +88,8 @@ tests:
       prev: [6.0, 7.0]
     baseline_mm_s: 0.1            # [제안] 상태 분류 기준선. 정상 기준 큐브의 노이즈 바닥을 재면 max(그 값, 0.1) 로 바꿉니다
     amp_split_mm: 0.1             # [제안] 접촉 떨림 / 흔들림 경계
+    video:
+      fps: 60                     # 2026-12-10 리드 결정: 영상 60fps (빠른 움직임이 끊겨 보임). 검사별로 덮어써 common_hash 유지
 
   drop:
     # 떨어뜨리기. 최저점 기준 1 m 낙하 [제안] 2026-11-24 리드 결정.
@@ -96,9 +99,10 @@ tests:
       base: 0.0
       tilt30: 30.0
     video:                        # 착지 지점을 보는 고정 카메라. 1 m 위에서 떨어지는 장면은 화면 위쪽에서 들어옵니다
+      fps: 60                     # 2026-12-10 리드 결정: 영상 60fps (빠른 움직임이 끊겨 보임). 검사별로 덮어써 common_hash 유지
       cam_landing_dist_factor: 3.0   # 카메라 거리 = 바운딩박스 대각선 x 이 값 (최소 cam_min_dist_m)
-    after_settle_s: 1.0           # [제안] 안착 판정 뒤 이만큼 더 기록하고 끝냄 (rest_pen 0.5 s 계산용)
-    min_time_s: 5.0               # [제안] 일찍 안착해도 최소 이만큼은 기록. 라벨링 영상 길이(5 s)에 맞춤
+    after_settle_s: 1.5           # 2026-12-10 리드 결정 (이전 1.0). 안착 판정 뒤 이만큼 더 기록하고 끝냄 (rest_pen 0.5 s 계산용)
+    min_time_s: 0.0               # 2026-12-10 리드 결정 (이전 5.0): 착지 후 정지 구간을 줄이려고 최소 시간 없앰
     topple_deg: 20.0              # [제안] 처음(똑바로 선) 자세 대비 이 각도 넘게 돌아간 채 끝나면 toppled=1. DSO 논문의 20° 경계와 같은 값
 
   spin:
@@ -111,6 +115,8 @@ tests:
     min_floor_clearance_m: 0.1    # [제안] 2026-11-24: 돌아도 바닥과 이만큼 떨어지도록, 큰 에셋이면 시작 높이를 올림
     axis_dev_flag_deg: 10.0       # [제안] 축 이탈이 이 각도를 처음 넘은 시각을 기록
     degenerate_pct: 2.0           # [제안] 두 주관성 모멘트 차이가 이 % 미만이면 축을 구분하지 않음 (구, 정육면체)
+    video:
+      fps: 60                     # 2026-12-10 리드 결정: 영상 60fps (빠른 움직임이 끊겨 보임). 검사별로 덮어써 common_hash 유지
 
   pick:
     # 집어 옮기기. 채병기님 구현(2026-11-20)을 v4 공통 코드로 옮김 (2026-12-01).
@@ -166,6 +172,8 @@ tests:
       slip_m: 0.005               # F4/F5 손 안에서 5 mm 넘게 미끄러짐
       inhand_rot_deg: 15.0        # F5 옮기는 동안 15° 넘게 돎
       place_tilt_deg: 20.0        # F6 놓은 뒤 처음 자세보다 20° 넘게 기울어짐
+    video:
+      fps: 60                     # 2026-12-10 리드 결정: 영상 60fps (빠른 움직임이 끊겨 보임). 검사별로 덮어써 common_hash 유지
 
   probe:
     # 홈 검사. 강민경 키트(probe_kit 2026-11-17, 규약 v3)를 v4 공통 코드로 옮김 (2026-12-07). 값은 모두 [제안]
@@ -191,6 +199,7 @@ tests:
     pass:
       inside_radius_scale: 1.0    # 공 중심이 (테두리 − r) 아래 + 입구 내접원 안이면 통과
     video:                        # 구멍 안의 공이 보이게 가까이에서 찍음 (키트: 대각선 x 1.5)
+      fps: 60                     # 2026-12-10 리드 결정: 영상 60fps (빠른 움직임이 끊겨 보임). 검사별로 덮어써 common_hash 유지
       cam_dist_factor: 1.5
       cam_elevation_deg_visual: 45      # 2026-12-03 합의: visual 은 위에서 45° (불투명이라 옆에서는 공이 안 보임)
       cam_elevation_deg_collision: 8    # 2026-12-03 합의: collision 은 옆에서 거의 수평 (8° 내려다봄)

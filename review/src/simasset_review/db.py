@@ -12,6 +12,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from .artifacts import video_fps
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
 from .independent_reviews import backfill_publications, guard_legacy_judgments, has_decision_schema, lock_asset, protected_variant_ids
 from .reviewers import Selection
@@ -196,8 +197,12 @@ def get_run(settings, run_id):
         run['metrics'] = conn.execute('''SELECT d.metric_id,d.metric_name,d.unit,m.metric_value,m.metric_text,
           m.valid,m.invalid_reason,m.raw_value,m.raw_unit FROM run_metrics m
           JOIN metric_definitions d USING(metric_id) WHERE run_id=%s ORDER BY d.metric_name''',(run_id,)).fetchall()
-        run['artifacts'] = conn.execute('''SELECT artifact_id,artifact_type,filename,sha256,size_bytes,mime_type
+        run['artifacts'] = conn.execute('''SELECT artifact_id,artifact_type,filename,sha256,size_bytes,mime_type,storage_uri
            FROM run_artifacts WHERE run_id=%s ORDER BY filename''',(run_id,)).fetchall()
+        for item in run['artifacts']:
+            storage_uri = item.pop('storage_uri')
+            if item['mime_type'] == 'video/mp4':
+                item['fps'] = video_fps(settings.state/'objects', storage_uri)
         run['asset_review'] = asset_review(conn, run['variant_id'])
         if (run['asset_review']['summary'] or {}).get('independent_review'):
             run.update(judgments=[], judgments_hidden=True)

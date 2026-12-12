@@ -73,3 +73,17 @@ test('frame stepping lands in the middle of each 30 fps frame and stays inside t
   assert.equal(frameTime(0,NaN),null);
   assert.equal(frameAt(1,0),null);
 });
+
+test('players step by each clip frame rate and fall back to 30 fps only when unknown',async()=>{
+  const {videoFps,setVideoFps,frameCount,frameAt,frameTime}=await import('../src/simasset_review/static/comparison.mjs');
+  const clip={dataset:{}};
+  assert.equal(videoFps(clip),30);
+  setVideoFps(clip,60);
+  assert.equal(videoFps(clip),60);
+  assert.equal(frameCount(8,videoFps(clip)),480);
+  assert.equal(frameAt(1.2,8,60),72);
+  assert.equal(frameTime(73,8,60),73.5/60);
+  setVideoFps(clip,null);
+  assert.equal(videoFps(clip),30);
+  assert.equal(videoFps(undefined),30);
+});

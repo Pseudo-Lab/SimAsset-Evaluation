@@ -49,8 +49,18 @@ export function seekClip(video,seconds) {
   if(position!==null)video.currentTime=position;
 }
 
-// Rendered clips use common.video.fps from simasset_env/common/config.yaml.
+// Clips are rendered at tests.<test>.video.fps in simasset_env/common/config.yaml: 30 before
+// 2026-12-10, 60 after. The server reads each MP4's rate into artifact.fps; the player keeps it
+// on video.dataset.fps, and 30 is only the fallback when the file could not be read.
 export const CLIP_FPS=30;
+export function videoFps(video) {
+  const fps=Number(video?.dataset?.fps);
+  return Number.isFinite(fps)&&fps>0?fps:CLIP_FPS;
+}
+export function setVideoFps(video,fps) {
+  if(Number.isFinite(fps)&&fps>0)video.dataset.fps=String(fps);
+  else delete video.dataset?.fps;
+}
 export function frameCount(duration,fps=CLIP_FPS) {
   return Number.isFinite(duration)&&duration>0?Math.max(1,Math.round(duration*fps)):0;
 }
