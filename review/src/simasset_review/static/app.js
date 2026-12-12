@@ -1,7 +1,7 @@
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
-import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip,CLIP_FPS,frameAt,frameCount,frameTime} from './comparison.mjs';
+import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip,frameAt,frameCount,frameTime,setVideoFps,videoFps} from './comparison.mjs';
 import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 import {MyReviewQueue,filterMyReviews,nextPendingReview,roundProgress,takeMyReviewPreference} from './my-review-queue.mjs';
 import {resolveSharedScene,seekSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest} from './shared-scenes.mjs';
@@ -796,8 +796,10 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
   if(artifact.channel==='video'){
     const videos=node('div',undefined,'shared-scene-videos');
     const events={shown,failed};
-    const clips=[sharedSceneVideo(artifact,seconds,false,current,authorizeVideo,events)];
-    if(peer)clips.push(sharedSceneVideo(peer,seconds,true,current,authorizeVideo,events));
+    // The frozen citation has no frame rate; the run detail reads it from the same stored file.
+    const rate=file=>({...file,fps:detail.artifacts?.find(item=>item.artifact_id===file.artifact_id)?.fps});
+    const clips=[sharedSceneVideo(rate(artifact),seconds,false,current,authorizeVideo,events)];
+    if(peer)clips.push(sharedSceneVideo(rate(peer),seconds,true,current,authorizeVideo,events));
     const players=clips.map(clip=>clip.video);
     // The same player row as the run view: one clip gets its own bar, two clips of one run play together.
     const controls=players.length===2?videoTransport(players):playerBar(players[0]);
@@ -850,6 +852,7 @@ function sharedSceneVideo(artifact,seconds,companion,current,authorizeVideo,{sho
   const title=sharedArtifactLabel(artifact);
   const name=node('figcaption',companion?join(title,' · ',m('같은 실행의 참고 영상')):title);
   const video=node('video'),message=node('p',undefined,'hint');
+  if(artifact.fps)setVideoFps(video,artifact.fps);
   // Our player row sits below the clips, as in the run view.
   video.controls=false;
   video.preload='metadata';
@@ -1001,6 +1004,7 @@ function mediaPanel(d,scene,{playerControls=true}={}){
     // Loading another source can discard the queued pause event.
     video.pause();bar.update();mediaError.hidden=true;
     video.defaultPlaybackRate=video.playbackRate;
+    setVideoFps(video,v.fps);
     video.src='/api/artifacts/'+v.artifact_id;
     video.onloadedmetadata=()=>{setText(duration,Number.isFinite(video.duration)?m('영상 {seconds}초',{seconds:format(video.duration,3)}):m('저장된 실행'));if(at>0)seekClip(video,at);bar.update();};
     tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
@@ -1025,22 +1029,22 @@ function playerBar(video){
   let raf=0;
   function toggle(){
     if(!video.paused){video.pause();return;}
-    const total=frameCount(video.duration);
-    if(video.ended||(total&&frameAt(video.currentTime,video.duration)>=total-1))video.currentTime=0;
+    const fps=videoFps(video),total=frameCount(video.duration,fps);
+    if(video.ended||(total&&frameAt(video.currentTime,video.duration,fps)>=total-1))video.currentTime=0;
     video.play().catch(()=>notice('영상을 재생하지 못했습니다. 원본 영상을 확인해주세요.',true));
   }
-  function step(delta){video.pause();const at=frameTime(frameAt(video.currentTime,video.duration)+delta,video.duration);if(at!==null)video.currentTime=at;}
+  function step(delta){video.pause();const fps=videoFps(video),at=frameTime(frameAt(video.currentTime,video.duration,fps)+delta,video.duration,fps);if(at!==null)video.currentTime=at;}
   function update(){
-    const total=frameCount(video.duration),frame=frameAt(video.currentTime,video.duration);
+    const fps=videoFps(video),total=frameCount(video.duration,fps),frame=frameAt(video.currentTime,video.duration,fps);
     [play,prev,next,slider,slow].forEach(x=>{x.disabled=!total;});
     setText(play,video.paused?'▷':'Ⅱ');attribute(play,'aria-label',m(video.paused?'영상 재생':'영상 일시정지'));attribute(play,'title',m(video.paused?'영상 재생':'영상 일시정지'));
     slow.textContent=video.playbackRate===1?'1×':'0.25×';slow.setAttribute('aria-pressed',String(video.playbackRate!==1));
     if(!total){setText(readout,'');slider.max=0;slider.value=0;return;}
     prev.disabled=frame<=0;next.disabled=frame>=total-1;slider.max=total-1;slider.value=frame;
-    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:(frame/CLIP_FPS).toFixed(3)}));
+    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:(frame/fps).toFixed(3)}));
   }
   function tick(){update();raf=video.paused?0:requestAnimationFrame(tick);}
-  slider.addEventListener('input',()=>{video.pause();const at=frameTime(Number(slider.value),video.duration);if(at!==null)video.currentTime=at;});
+  slider.addEventListener('input',()=>{video.pause();const at=frameTime(Number(slider.value),video.duration,videoFps(video));if(at!==null)video.currentTime=at;});
   video.addEventListener('play',()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);});
   for(const event of ['pause','ended','seeked','loadedmetadata','emptied','ratechange'])video.addEventListener(event,update);
   // Full screen has no bar of ours, so the browser's controls come back there.
@@ -1061,11 +1065,11 @@ function frameStepper(step,position){
   // The caller places the readout, so both players read: play · ◀ ▶ · slider · frame · speed.
   bar.append(prev,next);bar.readout=readout;
   bar.update=()=>{
-    const {time,duration}=position(),total=frameCount(duration),frame=frameAt(time,duration);
+    const {time,duration,fps}=position(),total=frameCount(duration,fps),frame=frameAt(time,duration,fps);
     prev.disabled=next.disabled=!total;
     if(!total){setText(readout,'');return;}
     prev.disabled=frame<=0;next.disabled=frame>=total-1;
-    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:(frame/CLIP_FPS).toFixed(3)}));
+    setText(readout,m('프레임 {frame} / {total} · {seconds} s',{frame:frame+1,total,seconds:(frame/fps).toFixed(3)}));
   };
   bar.onKey=e=>{
     if(e.altKey||e.ctrlKey||e.metaKey||e.target.closest('input,textarea,select'))return;
@@ -1178,10 +1182,12 @@ function videoTransport(videos){
   const events=['loadedmetadata','timeupdate','play','pause','ended','error','emptied'];
   videos.forEach(v=>events.forEach(event=>v.addEventListener(event,update)));
   const longest=()=>Math.max(...videos.map(v=>Number.isFinite(v.duration)?v.duration:0));
+  // A 30 fps clip next to a 60 fps one steps by the finer rate and holds each of its frames twice.
+  const finest=()=>Math.max(...videos.map(videoFps));
   const steps=frameStepper(delta=>{
-    const at=frameTime(frameAt(Number(slider.value),longest())+delta,longest());if(at===null)return;
+    const fps=finest(),at=frameTime(frameAt(Number(slider.value),longest(),fps)+delta,longest(),fps);if(at===null)return;
     videos.forEach(v=>{v.pause();const t=clipTime(at,v.duration);if(t!==null)v.currentTime=t;});slider.value=at;
-  },()=>({time:Number(slider.value),duration:longest()}));
+  },()=>({time:Number(slider.value),duration:longest(),fps:finest()}));
   videos.forEach(v=>['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.addEventListener(event,steps.update)));
   controls.steps=steps;
   controls.append(play,steps,timeLabel,steps.readout,slow,reset);update();

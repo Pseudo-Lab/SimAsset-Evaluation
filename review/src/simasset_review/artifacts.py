@@ -3,6 +3,7 @@ from functools import lru_cache
 import hashlib
 from os import fstat
 from pathlib import Path
+import struct
 from uuid import UUID
 
 
@@ -96,3 +97,79 @@ def recheck_verified_artifacts(conn, verified):
                 raise ArtifactIntegrityError('보관 파일이 변경됐습니다. 원본과 대조해야 합니다.')
     except (OSError, RuntimeError) as error:
         raise ArtifactIntegrityError('보관 파일을 찾을 수 없습니다.') from error
+
+
+_CONTAINERS = {b'moov', b'trak', b'mdia', b'minf', b'stbl'}
+
+
+def _boxes(stream, start, end):
+    """Yield (type, payload start, box end) for the MP4 boxes between start and end."""
+    position = start
+    while position + 8 <= end:
+        stream.seek(position)
+        header = stream.read(8)
+        if len(header) < 8:
+            return
+        size, kind = struct.unpack('>I4s', header)
+        head = 8
+        if size == 1:
+            size, head = struct.unpack('>Q', stream.read(8))[0], 16
+        elif size == 0:
+            size = end - position
+        if size < head or position + size > end:
+            return
+        yield kind, position + head, position + size
+        position += size
+
+
+def _video_track_fps(stream, start, end):
+    """Frames per second of one trak box when it is a video track."""
+    found = {}
+
+    def walk(first, last):
+        for kind, body, stop in _boxes(stream, first, last):
+            if kind in _CONTAINERS:
+                walk(body, stop)
+            elif kind in (b'hdlr', b'mdhd', b'stts'):
+                stream.seek(body)
+                found[kind] = stream.read(min(stop - body, 64 if kind != b'stts' else 8 + 8 * 4096))
+    walk(start, end)
+    hdlr, mdhd, stts = found.get(b'hdlr'), found.get(b'mdhd'), found.get(b'stts')
+    if not hdlr or hdlr[8:12] != b'vide' or not mdhd or not stts:
+        return None
+    timescale = struct.unpack('>I', mdhd[20:24] if mdhd[0] == 1 else mdhd[12:16])[0]
+    entries = struct.unpack('>I', stts[4:8])[0]
+    frames = ticks = 0
+    for index in range(min(entries, (len(stts) - 8) // 8)):
+        count, delta = struct.unpack('>II', stts[8 + 8 * index:16 + 8 * index])
+        frames += count
+        ticks += count * delta
+    return timescale * frames / ticks if timescale and ticks else None
+
+
+@lru_cache(maxsize=4096)
+def _cached_fps(path, signature):
+    with open(path, 'rb') as stream:
+        end = stream.seek(0, 2)
+        for kind, body, stop in _boxes(stream, 0, end):
+            if kind == b'moov':
+                for track, first, last in _boxes(stream, body, stop):
+                    fps = _video_track_fps(stream, first, last) if track == b'trak' else None
+                    if fps and 1 <= fps <= 1000:
+                        return round(fps, 3)
+    return None
+
+
+def video_fps(objects, storage_uri):
+    """Frame rate of a stored MP4, read from its video track; None when it cannot be read.
+
+    Clips are rendered at the per-test video.fps (30 before 2026-12-10, 60 after), and meta.json
+    does not record it, so the review screen takes the rate from the file itself.
+    """
+    try:
+        path = Path(storage_uri).resolve(strict=True)
+        if not path.is_relative_to(objects.resolve()) or not path.is_file():
+            return None
+        return _cached_fps(str(path), fingerprint(path.stat()))
+    except (OSError, RuntimeError, struct.error, ValueError):
+        return None
