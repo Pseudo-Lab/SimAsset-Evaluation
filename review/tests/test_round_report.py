@@ -175,12 +175,71 @@ def test_final_team_decision_checks_for_required_evidence(snapshot, outcome, exp
         decision['details']['evidence'] = []
     report = build_report(snapshot)
     [case] = report['cases']
-    assert (case['team_state'], case['team_outcome']) == ('finalized', outcome)
+    assert (case['team_state'], case['team_outcome']) == (
+        ('unknown', None) if expected_issue else ('finalized', outcome))
+    assert report['summary']['team_outcomes'][outcome] == (0 if expected_issue else 1)
+    assert report['recheck'] == {'one_fail': [], 'two_fail': []}
     issues = [row for row in report['quality'] if row['code'] == 'team_evidence_missing']
     assert len(issues) == int(expected_issue)
     if expected_issue:
         assert issues[0]['variant_id'] == case['variant_id']
         assert issues[0]['team_outcome'] == outcome
+
+
+@pytest.mark.parametrize(('closed_fields', 'expected_state'), [
+    ({'closed_at': None}, 'unknown'),
+    ({}, 'finalized'),
+    ({'closed_at': '2026-01-01T00:00:00Z'}, 'finalized'),
+])
+def test_team_finalization_distinguishes_open_round_from_omitted_close_time(snapshot, closed_fields, expected_state):
+    case = snapshot['cases'][2]
+    team = case['team_decision']
+    team.pop('closed_at')
+    team.update(closed_fields)
+    snapshot['cases'] = [case]
+    report = build_report(snapshot)
+    [row] = report['cases']
+    assert row['team_state'] == expected_state
+    [proof] = report['evidence']
+    assert ('closed_at' in proof['team']) == bool(closed_fields)
+    assert report['summary']['team_outcomes']['inconclusive'] == int(expected_state == 'finalized')
+    assert any(item['code'] == 'team_decision_before_close' for item in report['quality']) == (
+        expected_state == 'unknown')
+
+
+@pytest.mark.parametrize(('counts', 'status', 'valid'), [
+    ((1, 1, 1), 'mixed', True), ((1, 1, 1), 'hold', False), ((1, 1, 0), 'agreement', False),
+    ((0, 2, 1), 'hold', True), ((2, 0, 1), 'different_reasons', False), ((0, 0, 2), 'hold', True),
+    ((2, 0, 0), 'agreement', True), ((0, 2, 0), 'different_reasons', True), ((0, 2, 0), 'mixed', False),
+])
+def test_status_follows_public_outcome_precedence(snapshot, counts, status, valid):
+    case = snapshot['cases'][3]
+    snapshot['cases'] = [case]
+    case['shared_review'].update(status=status, outcomes=dict(zip(('pass', 'fail', 'inconclusive'), counts)),
+                                 without_structured_reason=sum(counts))
+    if valid:
+        assert build_report(snapshot)['cases'][0]['status'] == status
+    else:
+        with pytest.raises(ValueError, match='public status does not match'):
+            build_report(snapshot)
+
+
+@pytest.mark.parametrize(('first_hash', 'second_hash', 'excluded'), [
+    ('abc', 'ABC', False), (None, None, False), ('abc', 'def', True), (None, 'abc', True),
+])
+def test_protocol_hashes_are_checked_within_each_public_case(snapshot, first_hash, second_hash, excluded):
+    case = snapshot['cases'][3]
+    snapshot['cases'] = [case, snapshot['cases'][4]]
+    [run] = case['shared_review']['runs']
+    run['common_hash'] = first_hash
+    case['shared_review']['runs'].append(dict(run, run_id='00000000-0000-0000-0000-000000001010',
+                                             common_hash=second_hash, artifacts=[], seed=1))
+    report = build_report(snapshot)
+    assert report['excluded'] == ({'mixed_common_protocol': 1} if excluded else {})
+    assert report['summary']['public_cases'] == (1 if excluded else 2)
+    assert report['summary']['frozen_opinions'] == (2 if excluded else 4)
+    assert all(not excluded or row['variant_id'] != case['variant_id']
+               for rows in (report['cases'], report['evidence'], report['quality']) for row in rows)
 
 
 def test_quality_distinguishes_access_file_and_integrity_checks(snapshot):
@@ -210,3 +269,15 @@ def test_cli_reads_without_loading_database_settings_and_rejects_invalid_input(m
         cli.main()
     captured = capsys.readouterr()
     assert captured.out == '' and 'PRIVATE_INVALID_VALUE' not in captured.err
+
+
+def test_cli_does_not_emit_a_partial_report_on_conflicting_public_status(snapshot, monkeypatch, capsys, tmp_path):
+    snapshot['cases'][0]['shared_review']['status'] = 'agreement'
+    path = tmp_path / 'conflict.json'
+    path.write_text(json.dumps(snapshot), encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['simasset-review', 'round-report', str(path)])
+    with pytest.raises(SystemExit, match='2'):
+        cli.main()
+    captured = capsys.readouterr()
+    assert captured.out == ''
+    assert 'public status does not match the frozen outcome distribution' in captured.err

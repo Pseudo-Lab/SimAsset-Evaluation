@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, FiniteFloat, StrictInt, StringConstraints
 
-from .independent_reviews import OUTCOMES
+from .independent_reviews import OUTCOMES, MixedCommonProtocol, check_common_protocol
 
 PublicStatus = Literal['mixed', 'hold', 'different_reasons', 'agreement']
 PrivateStatus = Literal['evaluating', 'awaiting_more', 'evidence_required']
@@ -138,15 +138,17 @@ class Snapshot(BaseModel):
     run_details: list[RunDetail] = Field(default_factory=list)
 
 
-def team_record(case, comparison, artifacts):
+def team_record(case, comparison, artifacts, issue):
     if case.team_decision is None:
         return {'state': 'unknown'}
     team = TeamState.model_validate(case.team_decision)
     if not team.available or 'decision' not in team.model_fields_set:
         return {'state': 'unknown'}
-    closed_at = team.closed_at.isoformat() if team.closed_at else None
+    closure = {}
+    if 'closed_at' in team.model_fields_set:
+        closure['closed_at'] = team.closed_at.isoformat() if team.closed_at else None
     if team.decision is None:
-        return {'state': 'discussion_continues' if team.discussions else 'unconfirmed', 'closed_at': closed_at}
+        return {'state': 'discussion_continues' if team.discussions else 'unconfirmed'} | closure
 
     decision = team.decision
     details = decision.details
@@ -154,14 +156,21 @@ def team_record(case, comparison, artifacts):
         raise ValueError('team-decision round or asset version does not match shared-review')
     if any(item.artifact_id not in artifacts for item in details.evidence):
         raise ValueError('team-decision evidence is outside the public fixed runs')
+    before_close = 'closed_at' in closure and team.closed_at is None
+    missing_evidence = decision.outcome != 'pass' and not details.evidence
+    if before_close:
+        issue('team_decision_before_close', team_outcome=decision.outcome)
+    if missing_evidence:
+        issue('team_evidence_missing', team_outcome=decision.outcome)
+    if before_close or missing_evidence:
+        return {'state': 'unknown'} | closure
     return {
         'state': 'finalized',
-        'closed_at': closed_at,
         'outcome': decision.outcome,
         'reason': case.team_reason,
         'evidence': [item.model_dump(mode='json') | {'run_id': str(artifacts[item.artifact_id])}
                      for item in details.evidence],
-    }
+    } | closure
 
 
 def settle_jitter(metrics):
@@ -191,9 +200,10 @@ def run_context(run, detail, case, comparison, issue):
     if detail is None:
         issue('run_detail_unavailable', run_id=run_id)
         return {'source_namespace': None, 'execution_status': None, 'jitter': jitter}
-    expected = (case.variant_id, comparison.asset_hash, run.test_type, run.condition, run.seed, run.common_hash or '')
+    expected = (case.variant_id, comparison.asset_hash, run.test_type, run.condition,
+                run.seed, (run.common_hash or '').strip().lower())
     observed = (detail.variant_id, detail.asset_version, detail.test_type, detail.config.condition,
-                detail.seed, (detail.config.common_hash or '').lower())
+                detail.seed, (detail.config.common_hash or '').strip().lower())
     if observed != expected:
         raise ValueError('run detail does not match the public fixed run')
     if detail.execution_status != 'completed':
@@ -211,6 +221,14 @@ def public_case(case, comparison, key, details):
     if (total < 2 or comparison.without_structured_reason > total
             or any(not 0 < reason.count <= total for reason in comparison.reasons)):
         raise ValueError('invalid public opinion totals')
+    if outcomes['pass'] and outcomes['fail']:
+        allowed_statuses = ('mixed',)
+    elif outcomes['inconclusive']:
+        allowed_statuses = ('hold',)
+    else:
+        allowed_statuses = ('agreement', 'different_reasons')
+    if comparison.status not in allowed_statuses:
+        raise ValueError('public status does not match the frozen outcome distribution')
     quality = []
 
     def issue(code, **location):
@@ -241,9 +259,7 @@ def public_case(case, comparison, key, details):
         issue('no_fixed_runs')
     if not any(artifact.cited for run in comparison.runs for artifact in run.artifacts):
         issue('no_cited_evidence')
-    team = team_record(case, comparison, artifact_runs)
-    if team.get('outcome') in ('fail', 'inconclusive') and not team['evidence']:
-        issue('team_evidence_missing', team_outcome=team['outcome'])
+    team = team_record(case, comparison, artifact_runs, issue)
     row = key | {
         'asset': comparison.asset, 'rubric_version': comparison.rubric_version,
         'status': comparison.status, 'outcomes': outcomes, 'frozen_opinions': total,
@@ -267,7 +283,13 @@ def project_case(case, details):
         exclusion = 'mixed_common_protocol' if (
             header.status == 'evidence_required' and issue == 'mixed_common_protocol') else header.status
         return key, exclusion
-    return key, public_case(case, PublicComparison.model_validate(case.shared_review), key, details)
+    comparison = PublicComparison.model_validate(case.shared_review)
+    try:
+        # The public response exposes the hash, while the server also knows the version.
+        check_common_protocol(run.model_dump(include={'common_hash'}) for run in comparison.runs)
+    except MixedCommonProtocol:
+        return key, 'mixed_common_protocol'
+    return key, public_case(case, comparison, key, details)
 
 
 def round_totals(rows):
