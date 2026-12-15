@@ -587,12 +587,14 @@ SHARED_FAILS = """(SELECT count(*) FILTER (WHERE opinion.outcome='fail') FROM pe
     WHERE opinion.round_id=t.round_id AND opinion.variant_id=t.variant_id AND opinion.review_id=ANY(p.review_ids))"""
 SHARED_PUBLIC = 'NOT r.publication_held AND cardinality(p.review_ids)>=2'
 SHARED_ORDER = ' ORDER BY r.opened_at DESC,t.round_id,asset.display_name,t.variant_id'
-SHARED_SORTS = {
-    'default': SHARED_ORDER,
-    'fail_ratio': (f' ORDER BY CASE WHEN {SHARED_PUBLIC} THEN {SHARED_FAILS}::float/cardinality(p.review_ids) END'
-                   f' DESC NULLS LAST, CASE WHEN {SHARED_PUBLIC} THEN {SHARED_FAILS} END DESC NULLS LAST,'
-                   + SHARED_ORDER.removeprefix(' ORDER BY ')),
-}
+def fail_ratio_order(direction):
+    return (f' ORDER BY CASE WHEN {SHARED_PUBLIC} THEN {SHARED_FAILS}::float/cardinality(p.review_ids) END'
+            f' {direction} NULLS LAST, CASE WHEN {SHARED_PUBLIC} THEN {SHARED_FAILS} END {direction} NULLS LAST,'
+            + SHARED_ORDER.removeprefix(' ORDER BY '))
+
+
+SHARED_SORTS = {'default': SHARED_ORDER, 'fail_ratio': fail_ratio_order('DESC'),
+                'fail_ratio_asc': fail_ratio_order('ASC')}
 
 
 def read_shared_queue(settings, selection, offset, limit, sort='default'):

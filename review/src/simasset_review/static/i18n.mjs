@@ -91,7 +91,7 @@ export const english = {
   '공동 검토 목록':'Shared review queue',
   '함께 검토':'Review together',
   '평가자별 의견':'Opinions by reviewer', '회차를 마감한 뒤에는 고정된 의견을 평가자 이름과 함께 공유합니다.':'After the round is closed, the frozen opinions are shared with reviewer names.',
-  '정렬':'Sort', '기본 순서':'Default order', '불통과 비율 높은 순':'Highest fail ratio first', '불통과 {fail}/{total}':'Fail {fail}/{total}',
+  '정렬':'Sort', '기본 순서':'Default order', '불통과 비율 높은 순':'Highest fail ratio first', '불통과 비율 낮은 순':'Lowest fail ratio first', '불통과 {fail}/{total}':'Fail {fail}/{total}',
   '독립 평가':'Independent review', '판정 가림':'Assessments hidden',
   '독립 평가 대상입니다. 기존 판정은 저장할 수 없습니다.':'This file is part of independent review. Legacy assessments cannot be saved.',
   '독립 평가 DB를 먼저 초기화해주세요.':'Initialize the independent review database first.',

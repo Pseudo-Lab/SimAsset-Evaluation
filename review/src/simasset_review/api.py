@@ -370,7 +370,7 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/shared-review-queue')
     def shared_review_queue(request: Request, offset: int = Query(default=0, ge=0),
                             limit: int = Query(default=12, ge=0, le=24),
-                            sort: str = Query(default='default', pattern='^(default|fail_ratio)$')):
+                            sort: str = Query(default='default', pattern='^(default|fail_ratio|fail_ratio_asc)$')):
         return read_shared_queue(settings, selection(request), offset, limit, sort)
 
     @app.get('/api/variants/{variant_id}/shared-review')
