@@ -554,18 +554,32 @@ def read_shared_cases(settings, selection, scope, params, *, limit, cached=False
     return cases, bool(rows), len(rows) > limit
 
 
-def read_shared_queue(settings, selection, offset, limit):
+# Outcome counts of the frozen opinions, only once the comparison is public.
+# Unpublished, held and single-opinion cases sort after every public case.
+SHARED_FAILS = """(SELECT count(*) FILTER (WHERE opinion.outcome='fail') FROM personal_asset_reviews opinion
+    WHERE opinion.round_id=t.round_id AND opinion.variant_id=t.variant_id AND opinion.review_id=ANY(p.review_ids))"""
+SHARED_PUBLIC = 'NOT r.publication_held AND cardinality(p.review_ids)>=2'
+SHARED_ORDER = ' ORDER BY r.opened_at DESC,t.round_id,asset.display_name,t.variant_id'
+SHARED_SORTS = {
+    'default': SHARED_ORDER,
+    'fail_ratio': (f' ORDER BY CASE WHEN {SHARED_PUBLIC} THEN {SHARED_FAILS}::float/cardinality(p.review_ids) END'
+                   f' DESC NULLS LAST, CASE WHEN {SHARED_PUBLIC} THEN {SHARED_FAILS} END DESC NULLS LAST,'
+                   + SHARED_ORDER.removeprefix(' ORDER BY ')),
+}
+
+
+def read_shared_queue(settings, selection, offset, limit, sort='default'):
     if not limit:
         with settings.connect() as conn:
             reviewer = shared_reviewer(conn, selection)
             available = has_publication_schema(conn) and conn.execute(
                 'SELECT 1 ' + SHARED_TARGETS + ' LIMIT 1', (reviewer,)).fetchone()
         return {'available': bool(available), 'files': [], 'has_more': False}
-    scope = ' ORDER BY r.opened_at DESC,t.round_id,asset.display_name,t.variant_id OFFSET %s LIMIT %s'
+    scope = SHARED_SORTS[sort] + ' OFFSET %s LIMIT %s'
     cases, available, has_more = read_shared_cases(
         settings, selection, scope, (offset, limit+1), limit=limit, cached=True)
     files = [{key: target[key] for key in ('round_id', 'variant_id', 'asset', 'asset_hash')} |
-             {'status': result['status']} for target, result in cases]
+             {key: result[key] for key in ('status', 'outcomes') if key in result} for target, result in cases]
     return {'available': available, 'files': files, 'has_more': has_more}
 
 

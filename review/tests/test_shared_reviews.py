@@ -410,3 +410,40 @@ def test_delayed_shared_reads_use_committed_scope_and_publication(
         assert response.status_code == 200 and result['status'] == 'mixed'
         assert result['outcomes'] == {'pass': 1, 'fail': 1, 'inconclusive': 0}
         assert result['runs']
+
+
+def test_queue_sorts_public_cases_by_fail_ratio(database, client, bundle, case, selected, namespace, tmp_path):
+    variant, personal, run, manifest = case
+    other = 'other-' + namespace
+    second = shutil.copytree(bundle, tmp_path / 'second')
+    edit_meta(second / 'meta.json', lambda data: data.update(fixture_case=other))
+    record = import_bundle(database, second, other, 'fixture')
+    run2 = client.get('/api/runs/' + record['run_id']).json()
+    reviewers = [*manifest['targets'][0]['reviewers'], C]
+    manifest = {**manifest, 'source_namespace': [namespace, other], 'targets': [
+        {**manifest['targets'][0], 'reviewers': reviewers},
+        {'variant_id': run2['variant_id'], 'asset_hash': run2['asset_version'],
+         'run_ids': [run2['run_id']], 'reviewers': reviewers}]}
+    open_round(database, manifest)
+    personal2 = '/api/variants/' + run2['variant_id'] + '/personal-review'
+    for key, outcome in zip(selected, ['pass', 'pass', 'fail']):
+        submit(client, personal, key, manifest, outcome=outcome, reasons=['motion'] if outcome == 'fail' else [])
+    for key, outcome in zip(selected[:2], ['fail', 'fail']):
+        submit(client, personal2, key, manifest, outcome=outcome, reasons=['motion'])
+
+    def order(sort):
+        files = queue(client, selected[0], limit=24, sort=sort).json()['files']
+        return [(row['variant_id'], row['status'], row.get('outcomes')) for row in files]
+
+    # The second file is not public yet: it keeps no counts and sorts after every public case.
+    assert order('fail_ratio') == [
+        (run['variant_id'], 'mixed', {'pass': 2, 'fail': 1, 'inconclusive': 0}),
+        (run2['variant_id'], 'evaluating', None)]
+    submit(client, personal2, selected[2], manifest, outcome='pass')
+    assert order('fail_ratio') == [
+        (run2['variant_id'], 'mixed', {'pass': 1, 'fail': 2, 'inconclusive': 0}),
+        (run['variant_id'], 'mixed', {'pass': 2, 'fail': 1, 'inconclusive': 0})]
+    assert sorted(order('default')) == sorted(order('fail_ratio'))
+    assert queue(client, selected[0], limit=1, sort='fail_ratio').json()['files'][0]['variant_id'] == run2['variant_id']
+    assert queue(client, selected[0], limit=1, offset=1, sort='fail_ratio').json()['files'][0]['variant_id'] == run['variant_id']
+    assert queue(client, selected[0], sort='names').status_code == 422
