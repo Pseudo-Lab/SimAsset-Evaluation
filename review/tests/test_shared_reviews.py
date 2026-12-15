@@ -6,6 +6,8 @@ from pathlib import Path
 import shutil
 from threading import Event
 
+from psycopg.types.json import Jsonb
+
 import pytest
 
 from conftest import disposable_database, edit_csv, edit_meta
@@ -104,14 +106,25 @@ def test_timeseries_only_different_reasons_and_frozen_scene(database, client, se
     assert sorted((o['reviewer_id'], o['outcome'], o['reasons'], o['memo']) for o in opinions) == sorted([
         (A, 'pass', ['motion'], '개인 메모 A'), (B, 'pass', ['stability'], '개인 메모 B')])
     assert {o['reviewer_name'] for o in opinions} == {ROSTER[A], ROSTER[B]}
+    assert all(opinion['evidence_points'] == [{'run_id': run['run_id'], **point}] for opinion in opinions)
     summary = detail(client, variant, manifest, alice, 'review-publication').text
     assert '개인 메모' not in summary and ROSTER[A] not in summary
     assert queue(client, alice, limit=0).json()['available']
     assert queue(client, alice, limit=1).json()['files'][0]['status'] == 'different_reasons'
     assert not queue(client, alice, limit=1, offset=1).json()['files']
-    open_round(database, {**manifest, 'round_id': manifest['round_id']+'-later'})
+    later = {**manifest, 'round_id': manifest['round_id']+'-later'}
+    open_round(database, later)
     assert detail(client, variant, manifest, alice).status_code == 404
     assert detail(client, variant, manifest, alice, 'review-publication').json() == {'state': 'waiting'}
+    submit(client, personal, alice, later, evidence_ids=[ref],
+           evidence_points=[{'artifact_id': ref, 'seconds': 0}])
+    submit(client, personal, bob, later)
+    close_round(database, later['round_id'])
+    next_opinions = detail(client, variant, later, alice).json()['opinions']
+    assert {item['reviewer_id']: item['evidence_points'] for item in next_opinions} == {
+        A: [{'run_id': run['run_id'], 'artifact_id': ref, 'seconds': 0}], B: [],
+    }
+    assert detail(client, variant, manifest, alice).json()['opinions'] == opinions
 
 
 @pytest.mark.parametrize(('entries', 'close', 'status'), [
@@ -255,6 +268,96 @@ def run_manifest(database, client, bundle, namespace, tmp_path):
         }
         return '/api/variants/'+first['variant_id'], manifest, runs
     return make
+
+
+def test_closed_opinions_keep_separate_points_for_the_same_run(database, client, selected, run_manifest):
+    variant, manifest, [run] = run_manifest([('v4.4', 'aaaaaaaa')])
+    manifest['targets'][0]['reviewers'].append(C)
+    open_round(database, manifest)
+    video = next(item['artifact_id'] for item in run['artifacts'] if item['artifact_type'] == 'video')
+    config = next(item['artifact_id'] for item in run['artifacts'] if item['artifact_type'] == 'config_snapshot')
+    path = variant + '/personal-review'
+    alice, bob, carol = selected
+    submit(client, path, alice, manifest, outcome='fail', reasons=['motion'], evidence_ids=[video, config],
+           evidence_points=[{'artifact_id': video, 'seconds': 0}])
+    submit(client, path, bob, manifest, evidence_ids=[video],
+           evidence_points=[{'artifact_id': video, 'seconds': 1.25}])
+    submit(client, path, carol, manifest, memo='영상 1.25초 메모만')
+    open_result = detail(client, variant, manifest, alice).json()
+    assert 'opinions' not in open_result
+    close_round(database, manifest['round_id'])
+
+    closed = detail(client, variant, manifest, bob).json()
+    opinions = closed.pop('opinions')
+    assert [opinion['reviewer_id'] for opinion in opinions][0] == A
+    assert closed == open_result
+    by_author = {opinion['reviewer_id']: opinion['evidence_points'] for opinion in opinions}
+    assert {point['artifact_id']: (point['run_id'], point['seconds']) for point in by_author[A]} == {
+        video: (run['run_id'], 0), config: (run['run_id'], None)}
+    assert by_author[B] == [{'run_id': run['run_id'], 'artifact_id': video, 'seconds': 1.25}]
+    assert by_author[C] == []
+    assert 'evidence_points' not in queue(client, alice).text
+    assert 'evidence_points' not in detail(client, variant, manifest, alice, 'review-publication').text
+
+
+@pytest.mark.parametrize('invalid', ['unselected', 'unfrozen', 'unsupported', 'duplicate', 'negative'])
+def test_closed_opinion_does_not_link_mismatched_stored_refs(database, client, selected, run_manifest, invalid):
+    variant, manifest, (run, other) = run_manifest([('v4.4', 'aaaaaaaa'), ('v4.4', 'aaaaaaaa')])
+    manifest['targets'][0]['run_ids'] = [run['run_id']]
+    open_round(database, manifest)
+    video = next(item['artifact_id'] for item in run['artifacts'] if item['artifact_type'] == 'video')
+    config = next(item['artifact_id'] for item in run['artifacts'] if item['artifact_type'] == 'config_snapshot')
+    unfrozen = next(item['artifact_id'] for item in other['artifacts'] if item['artifact_type'] == 'video')
+    alice, bob, _ = selected
+    personal = variant + '/personal-review'
+    saved = submit(client, personal, alice, manifest, evidence_ids=[video])
+    submit(client, personal, bob, manifest, evidence_ids=[video],
+           evidence_points=[{'artifact_id': video, 'seconds': .55}])
+    close_round(database, manifest['round_id'])
+    ids, points = {
+        'unselected': ([], [{'artifact_id': video, 'seconds': 1}]),
+        'unfrozen': ([unfrozen], [{'artifact_id': unfrozen, 'seconds': 1}]),
+        'unsupported': ([config], [{'artifact_id': config, 'seconds': 1}]),
+        'duplicate': ([video], [{'artifact_id': video, 'seconds': 1}, {'artifact_id': video, 'seconds': 2}]),
+        'negative': ([video], [{'artifact_id': video, 'seconds': -1}]),
+    }[invalid]
+    with database.connect() as conn:
+        conn.execute('UPDATE personal_asset_reviews SET evidence_ids=%s,evidence_points=%s WHERE review_id=%s',
+                     (Jsonb(ids), Jsonb(points), saved['review_id']))
+    result = detail(client, variant, manifest, alice).json()
+    assert {opinion['reviewer_id']: opinion['evidence_points'] for opinion in result['opinions']} == {
+        A: [], B: [{'run_id': run['run_id'], 'artifact_id': video, 'seconds': .55}],
+    }
+
+
+@pytest.mark.parametrize('change', ['remove', 'corrupt', 'mismatch'])
+def test_closed_opinions_recheck_files_after_hashing(database, client, selected, run_manifest, monkeypatch, change):
+    variant, manifest, [run] = run_manifest([('v4.4', 'aaaaaaaa')])
+    open_round(database, manifest)
+    video = next(item['artifact_id'] for item in run['artifacts'] if item['artifact_type'] == 'video')
+    for reviewer in selected[:2]:
+        submit(client, variant + '/personal-review', reviewer, manifest, evidence_ids=[video],
+               evidence_points=[{'artifact_id': video, 'seconds': 1}])
+    close_round(database, manifest['round_id'])
+    assert 'opinions' in detail(client, variant, manifest, selected[0]).json()
+    original = independent_reviews.verify_frozen_artifacts
+
+    def change_after_hashing(*args, **kwargs):
+        verified = original(*args, **kwargs)
+        _, path, _ = verified[video]
+        if change == 'remove':
+            path.unlink()
+        elif change == 'corrupt':
+            path.write_bytes(b'changed after hashing')
+        else:
+            with database.connect() as conn:
+                conn.execute('UPDATE run_artifacts SET sha256=%s WHERE artifact_id=%s', ('0'*64, video))
+        return verified
+
+    monkeypatch.setattr(independent_reviews, 'verify_frozen_artifacts', change_after_hashing)
+    result = detail(client, variant, manifest, selected[0]).json()
+    assert result['status'] == 'evidence_required'
+    assert not {'opinions', 'runs', 'scenes', 'outcomes'} & result.keys()
 
 
 @pytest.mark.parametrize('submissions', [1, 2, 3])
@@ -413,7 +516,7 @@ def test_delayed_shared_reads_use_committed_scope_and_publication(
         assert set(result) == {'detail'}
     elif change == 'hold':
         assert response.status_code == 200 and result['status'] == 'awaiting_more'
-        assert not {'outcomes', 'reasons', 'runs'} & result.keys()
+        assert not {'outcomes', 'reasons', 'runs', 'opinions'} & result.keys()
     else:
         assert response.status_code == 200 and result['status'] == 'mixed'
         assert result['outcomes'] == {'pass': 1, 'fail': 1, 'inconclusive': 0}

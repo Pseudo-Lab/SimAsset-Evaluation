@@ -7,13 +7,14 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .artifacts import ArtifactIntegrityError, verify_frozen_artifacts
+from .artifacts import ArtifactIntegrityError, recheck_verified_artifacts, verify_frozen_artifacts
 from .bundle import uid
 from .reviewers import InvalidSession, enabled
 
 ROUND_ID_PATTERN = r'^[a-z0-9][a-z0-9_-]{0,63}$'
 TIMESERIES_CHANNELS = {'timeseries.csv': 'asset', 'timeseries_probe.csv': 'probe', 'timeseries_pick.csv': 'pick'}
 OUTCOMES = ('pass', 'fail', 'inconclusive')
+MAX_EVIDENCE_SECONDS = 86400
 
 
 class ReviewUnavailable(Exception):
@@ -408,10 +409,14 @@ SHARED_FIELDS = """t.variant_id,t.round_id,r.source_namespace,r.rubric_version,r
     r.publication_held,t.asset_hash,t.runs,p.review_ids,asset.display_name AS asset"""
 
 
-def check_shared_evidence(conn, settings, target, *, cached):
+def check_shared_evidence(conn, settings, target, *, cached, recheck=False):
     try:
         check_frozen_run_metadata(conn, target['variant_id'], target)
-        verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=cached)
+        files = verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=cached)
+        if recheck:
+            # Files or their associations can change while the other fixed files are hashed.
+            check_frozen_run_metadata(conn, target['variant_id'], target)
+            recheck_verified_artifacts(conn, files)
     except MixedCommonProtocol:
         return {'status': 'evidence_required', 'evidence_issue': 'mixed_common_protocol'}
     except ArtifactIntegrityError:
@@ -438,7 +443,7 @@ def shared_result(target, evidence_issue, *, include_evidence):
         status = 'agreement'
     result = {'status': status, 'outcomes': {outcome: counts[outcome] for outcome in OUTCOMES}}
     if include_evidence:
-        result.update(shared_evidence(target['runs'], reviews))
+        result.update(shared_evidence(target['runs'], reviews, closed=bool(target['closed_at'])))
     return result
 
 
@@ -456,25 +461,45 @@ def condition_reason(run):
     return f"{run['test_type']}:{run.get('condition') or ''}"
 
 
-def shared_evidence(runs, reviews):
+def submitted_evidence(review, pinned):
+    """Resolve only this frozen opinion's selected files and valid recorded points."""
+    selected, points = review['evidence_ids'], review['evidence_points']
+    if not isinstance(selected, list) or not isinstance(points, list):
+        return
+    times = {}
+    for point in points:
+        if not isinstance(point, dict) or not isinstance(point.get('artifact_id'), str):
+            return
+        artifact_id = point['artifact_id']
+        # Ambiguous or malformed times must not become untimed links.
+        times[artifact_id] = None if artifact_id in times else point.get('seconds')
+    for artifact_id in dict.fromkeys(item for item in selected if isinstance(item, str) and item in pinned):
+        _, run, artifact = pinned[artifact_id]
+        seconds = times.get(artifact_id)
+        channel = evidence_channel(run, artifact)
+        if artifact_id in times and (not channel or type(seconds) not in (int, float)
+                                     or not 0 <= seconds <= MAX_EVIDENCE_SECONDS):
+            continue
+        yield artifact_id, seconds, channel
+
+
+def shared_evidence(runs, reviews, *, closed=False):
     reason_counts = Counter(reason for review in reviews for reason in review['reasons'])
     run_reason = {item['artifact_id']: condition_reason(run) for run in runs for item in run['artifacts']}
     pinned = {item['artifact_id']: (order, run, item) for order, run in enumerate(runs) for item in run['artifacts']}
-    references, cited, scenes = {}, Counter(), {}
+    references, cited, scenes, opinions = {}, Counter(), {}, []
     for review in reviews:
-        points = {point['artifact_id']: point['seconds'] for point in review['evidence_points']}
         counted = set()
-        for artifact_id in review['evidence_ids']:
+        evidence_points = []
+        for artifact_id, seconds, channel in submitted_evidence(review, pinned):
+            order, run, item = pinned[artifact_id]
+            if closed:
+                evidence_points.append({'run_id': run['run_id'], 'artifact_id': artifact_id, 'seconds': seconds})
             # Evidence chosen under a condition reason belongs to that reason only.
             own = run_reason.get(artifact_id)
             reasons = {own} if own in review['reasons'] else set(review['reasons'])
-            seconds = points.get(artifact_id)
             references.setdefault(artifact_id, {}).setdefault(seconds, set()).update(reasons)
             cited[artifact_id] += 1
-            if artifact_id not in pinned:
-                continue
-            order, run, item = pinned[artifact_id]
-            channel = evidence_channel(run, item)
             if not channel:
                 continue  # meta.json, plot.png and the like stay in the fixed file list only
             # Both clips of one run share a timeline, so the same second is one scene.
@@ -486,6 +511,9 @@ def shared_evidence(runs, reviews):
             if key not in counted:
                 counted.add(key)
                 scene['reviews'] += 1
+        if closed:
+            opinions.append({**review['author'], 'outcome': review['outcome'], 'reasons': review['reasons'],
+                             'evidence_points': evidence_points})
 
     def artifacts_for(run):
         for item in run['artifacts']:
@@ -500,6 +528,7 @@ def shared_evidence(runs, reviews):
             }
 
     return {
+        **({'opinions': opinions} if closed else {}),
         'reasons': [{'reason': reason, 'count': count} for reason, count in sorted(reason_counts.items())],
         'without_structured_reason': sum(not review['reasons'] for review in reviews),
         # Most-cited first; ties keep the pinned run order, then timed scenes by time.
@@ -532,12 +561,21 @@ def frozen_evidence(target):
 def read_shared_cases(settings, selection, scope, params, *, limit, cached=False, include_evidence=False):
     # Read publication state and its immutable opinions in the same final SQL snapshot.
     opinion_fields = "'outcome',opinion.outcome,'reasons',opinion.reasons"
+    opinion_join, opinion_order = '', ''
     if include_evidence:
         opinion_fields += """,'evidence_ids',opinion.evidence_ids,
-            'evidence_points',coalesce(to_jsonb(opinion)->'evidence_points','[]')"""
-    publication = """, CASE WHEN NOT r.publication_held AND p.review_ids IS NOT NULL THEN (
-        SELECT jsonb_agg(jsonb_build_object(""" + opinion_fields + """))
-        FROM personal_asset_reviews opinion
+            'evidence_points',coalesce(to_jsonb(opinion)->'evidence_points','[]'),
+            'author',CASE WHEN r.closed_at IS NOT NULL THEN
+                jsonb_build_object('reviewer_id',opinion.reviewer_id,'reviewer_name',rv.name,'memo',opinion.memo)
+            END"""
+        opinion_join = ' JOIN reviewers rv ON rv.reviewer_id=opinion.reviewer_id'
+        opinion_order = """ ORDER BY
+            CASE WHEN r.closed_at IS NOT NULL THEN
+                CASE opinion.outcome WHEN 'fail' THEN 0 WHEN 'inconclusive' THEN 1 ELSE 2 END END,
+            CASE WHEN r.closed_at IS NOT NULL THEN rv.name END"""
+    publication = f""", CASE WHEN NOT r.publication_held AND p.review_ids IS NOT NULL THEN (
+        SELECT jsonb_agg(jsonb_build_object({opinion_fields}){opinion_order})
+        FROM personal_asset_reviews opinion{opinion_join}
         WHERE opinion.round_id=t.round_id AND opinion.variant_id=t.variant_id
           AND opinion.review_id=ANY(p.review_ids)) END AS reviews """
     query = SHARED_TARGETS + scope
@@ -565,7 +603,7 @@ def read_shared_cases(settings, selection, scope, params, *, limit, cached=False
         for _ in range(2):
             for target in rows[:limit]:
                 if not verified(target):
-                    issue = check_shared_evidence(conn, settings, target, cached=cached)
+                    issue = check_shared_evidence(conn, settings, target, cached=cached, recheck=include_evidence)
                     checked[target['round_id'], target['variant_id']] = frozen_evidence(target), issue
             with conn.transaction():
                 if shared_reviewer(conn, selection) != reviewer:
@@ -640,25 +678,10 @@ def read_shared_detail(settings, variant_id, round_id, selection, *, summary=Fal
         limit=1, include_evidence=not summary)
     if cases:
         target, result = cases[0]
-        if target['closed_at'] and not summary and 'outcomes' in result:
-            result['opinions'] = closed_opinions(settings, target)
         return {key: target[key] for key in ('round_id', 'asset', 'asset_hash', 'rubric_version')} | result
     if summary:
         return {'status': 'evaluating'}
     raise ReviewUnavailable
-
-
-def closed_opinions(settings, target):
-    """After the operator closes a round, the frozen opinions are shared with their authors."""
-    with settings.connect() as conn:
-        return conn.execute('''SELECT o.reviewer_id, rv.name AS reviewer_name, o.outcome, o.reasons, o.memo
-            FROM asset_review_publications p
-            JOIN personal_asset_reviews o ON o.round_id=p.round_id AND o.variant_id=p.variant_id
-                 AND o.review_id=ANY(p.review_ids)
-            JOIN reviewers rv ON rv.reviewer_id=o.reviewer_id
-            WHERE p.round_id=%s AND p.variant_id=%s
-            ORDER BY CASE o.outcome WHEN 'fail' THEN 0 WHEN 'inconclusive' THEN 1 ELSE 2 END, rv.name''',
-            (target['round_id'], target['variant_id'])).fetchall()
 
 
 def read_publication(settings, variant_id, round_id, selection):
