@@ -29,7 +29,7 @@
 <div id="run-controls" hidden><div class="filters run-filters"><label>에셋<select id="asset"><option value="">전체 에셋</option></select></label><label>검사<select id="test"><option value="">전체 검사</option></select></label><label>seed<select id="seed"><option value="">전체</option></select></label></div>
 <details class="extra-filters"><summary>추가 필터 <span id="filter-count"></span></summary><div class="filters"><label>에셋 버전<select id="version"><option value="">전체 버전</option></select></label><label>자료 구분<select id="origin"><option value="">모든 자료</option><option value="team_shared">팀 공유 결과</option><option value="local_reproduction">로컬 재현 결과</option><option value="fixture">기능 시험 데이터</option></select></label></div></details>
 <div id="run-queue" class="queue-filter" role="group" aria-label="실행 목록 범위"><button data-queue="all" aria-pressed="true">전체</button><button data-queue="unreviewed" aria-pressed="false">판정 없음</button><button data-queue="error" aria-pressed="false">오류</button></div></div>
-<div id="shared-controls" hidden><label>정렬<select id="shared-sort"><option value="default">기본 순서</option><option value="fail_ratio">불통과 비율 높은 순</option><option value="fail_ratio_asc">불통과 비율 낮은 순</option></select></label></div>
+<div id="shared-controls" hidden><label>정렬<select id="shared-sort"><option value="default">기본 순서</option><option value="fail_ratio">불통과 비율 높은 순</option><option value="fail_ratio_asc">불통과 비율 낮은 순</option></select></label><label>팀 결론<select id="shared-decision"><option value="all">전체</option><option value="undecided">팀 결론 전</option><option value="decided">팀 결론 확정됨</option></select></label><label>이름 검색<input type="search" id="shared-search" placeholder="에셋 이름 검색" autocomplete="off" maxlength="200"></label></div>
 <div id="my-review-controls" hidden>
   <label>평가 회차<select id="my-review-round"></select></label>
   <label>제출 상태<select id="my-review-state"><option value="all">전체</option><option value="pending">미제출</option><option value="submitted">제출 완료</option></select></label>
@@ -39,6 +39,7 @@
 <div id="run-list" aria-live="polite"><p class="list-empty">실행을 불러오는 중입니다.</p></div>
 <div class="sidebar-footer"><button id="clear-filters" class="text-button">필터 초기화</button></div>
 </aside>
+<div id="list-resizer" role="separator" aria-orientation="vertical" aria-label="목록 너비 조절" tabindex="0" title="끌어서 목록 너비 조절 · 두 번 누르면 기본 너비"></div>
 <section id="detail" aria-label="선택한 실행 검토" tabindex="-1"><div class="empty"><div class="empty-symbol" aria-hidden="true">◇</div><h2>결과를 불러오고 있습니다.</h2><p>저장된 영상과 측정값을 확인합니다.</p></div></section>
 </div>
 <details class="imports"><summary>가져오기 기록 <span id="import-count"></span></summary><div id="imports"></div></details>
