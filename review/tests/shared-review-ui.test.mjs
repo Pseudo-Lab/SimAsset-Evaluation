@@ -184,7 +184,7 @@ function mountEvidence(channel='video',opinions){
     ?[{artifact_id:'visual',filename:'clip_visual.mp4'},{artifact_id:'collision',filename:'clip_collision.mp4'}]
     :[{artifact_id:'series',filename:'timeseries.csv'}];
   const artifacts=files.map(file=>({...file,channel,artifact_type:channel==='video'?'video':'csv',
-    references:[{seconds:0,reasons:[]},{seconds:.2,reasons:[]},{seconds:.9,reasons:[]}]}));
+    references:[{seconds:null,reasons:[]},{seconds:0,reasons:[]},{seconds:.2,reasons:[]},{seconds:.9,reasons:[]}]}));
   const run={run_id:'run',test_type:'drop',condition:'base',seed:0,artifacts};
   const scenes=[.2,.9].map(seconds=>({run_id:'run',seconds,reviews:1,reasons:[],
     artifact_ids:files.map(file=>file.artifact_id)}));
@@ -507,4 +507,65 @@ test('late media and polling respect withdrawal of named opinions even if aggreg
   assert.equal(workspace.isConnected,false);
   assert.equal(video.hidden,true);
   assert.equal(video.currentTime,0);
+});
+
+
+for(const [kind,evidence] of [['no selected evidence',[]],['no evidence field in the legacy API',undefined]]){
+  test(`named opinions clear when only anonymous publication remains (${kind})`,async()=>{
+    const {workspace,context,pending,publication}=mountEvidence('video',[
+      citedOpinion('one',evidence),citedOpinion('two',evidence),
+    ]);
+    assert.equal(authorButtons(workspace,0).length,0);
+    assert.equal(authorButtons(workspace,1).length,0);
+
+    const unchanged=context.sharedEvidence.revalidate();
+    assert.equal(pending[0].path,'shared-review');
+    pending.shift().resolve(structuredClone(publication));
+    await unchanged;
+    assert.equal(workspace.isConnected,true);
+
+    const reopened=context.sharedEvidence.revalidate();
+    assert.equal(pending[0].path,'shared-review');
+    const {opinions,...anonymous}=publication;
+    pending.shift().resolve(anonymous);
+    await reopened;
+    assert.equal(workspace.isConnected,false);
+  });
+}
+
+for(const [field,value] of [
+  ['reviewer_id','another'],['reviewer_name','renamed'],['outcome','fail'],
+  ['reasons',['motion']],['memo','new text'],
+]){
+  test(`a changed public opinion field (${field}) clears the stale opinion`,async()=>{
+    const {workspace,context,pending,publication}=mountEvidence('video',[citedOpinion('a',[])]);
+    const check=context.sharedEvidence.revalidate();
+    assert.equal(pending[0].path,'shared-review');
+    pending.shift().resolve({...publication,opinions:[{...publication.opinions[0],[field]:value}]});
+    await check;
+    assert.equal(workspace.isConnected,false);
+  });
+}
+
+test('an untimed opinion still requires its file to have an untimed public reference',async()=>{
+  const point={run_id:'run',artifact_id:'visual',seconds:null};
+  const {workspace,openChoice,publication}=mountEvidence('video',[citedOpinion('a',[point])]);
+  const fresh=structuredClone(publication);
+  fresh.runs[0].artifacts[0].references=fresh.runs[0].artifacts[0].references.filter(ref=>ref.seconds!==null);
+  await openChoice(authorButtons(workspace,0)[0],fresh);
+  assert.equal(workspace.isConnected,false);
+  assert.equal(workspace.querySelectorAll('video').length,0);
+});
+
+
+test('polling removes an untimed opinion link whose public reference disappeared',async()=>{
+  const point={run_id:'run',artifact_id:'visual',seconds:null};
+  const {workspace,context,pending,publication}=mountEvidence('video',[citedOpinion('a',[point])]);
+  const fresh=structuredClone(publication);
+  fresh.runs[0].artifacts[0].references=fresh.runs[0].artifacts[0].references.filter(ref=>ref.seconds!==null);
+  const check=context.sharedEvidence.revalidate();
+  assert.equal(pending[0].path,'shared-review');
+  pending.shift().resolve(fresh);
+  await check;
+  assert.equal(workspace.isConnected,false);
 });
