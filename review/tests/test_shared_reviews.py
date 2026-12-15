@@ -451,6 +451,7 @@ def test_queue_sorts_public_cases_by_fail_ratio(database, client, bundle, case, 
     assert order('fail_ratio') == [
         (run2['variant_id'], 'mixed', {'pass': 1, 'fail': 2, 'inconclusive': 0}),
         (run['variant_id'], 'mixed', {'pass': 2, 'fail': 1, 'inconclusive': 0})]
+    assert order('fail_ratio_asc') == order('fail_ratio')[::-1]
     assert sorted(order('default')) == sorted(order('fail_ratio'))
     assert queue(client, selected[0], limit=1, sort='fail_ratio').json()['files'][0]['variant_id'] == run2['variant_id']
     assert queue(client, selected[0], limit=1, offset=1, sort='fail_ratio').json()['files'][0]['variant_id'] == run['variant_id']
