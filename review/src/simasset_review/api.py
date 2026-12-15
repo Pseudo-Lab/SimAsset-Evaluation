@@ -24,7 +24,7 @@ from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
 from .decisions import DecisionForbidden, decision_state, record_team_review
 from .independent_reviews import (
-    ROUND_ID_PATTERN, ReviewUnavailable, RoundManifest, apply_round, close_round, read_my_review_queue, round_candidates,
+    ROUND_ID_PATTERN, ReviewUnavailable, RoundManifest, apply_round, close_round, reopen_round, read_my_review_queue, round_candidates,
     read_personal_review, read_publication, read_shared_detail, read_shared_queue, save_personal_review,
 )
 from .ops import read_operations
@@ -473,9 +473,12 @@ def create_app(settings: Settings | None = None):
         return {'round_id': manifest.round_id, 'targets': len(manifest.targets), 'checked': check}
 
     @app.post('/api/ops/rounds/{round_id}/{action}')
-    def operations_close(round_id: str, action: Literal['close', 'hold']):
+    def operations_close(round_id: str, action: Literal['close', 'hold', 'reopen']):
         try:
-            close_round(settings, round_id, hold=action == 'hold')
+            if action == 'reopen':
+                reopen_round(settings, round_id)
+            else:
+                close_round(settings, round_id, hold=action == 'hold')
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         return read_operations(settings)

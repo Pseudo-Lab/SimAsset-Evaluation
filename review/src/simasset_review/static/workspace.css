@@ -221,6 +221,7 @@
 .shared-findings { margin:8px 0; padding-inline-start:20px; }
 .shared-findings p { margin:4px 0 8px; }
 .shared-findings li { overflow-wrap:anywhere; margin:6px 0; }
+.shared-opinions p { white-space:pre-wrap; }
 .shared-findings li > button,.shared-findings li > a { margin-inline-start:8px; }
 .shared-reference,.shared-paging { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
 .shared-reference { margin-block:4px; }

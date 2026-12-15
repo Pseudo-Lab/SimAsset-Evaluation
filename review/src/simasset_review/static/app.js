@@ -426,7 +426,7 @@ async function showSharedReview(row,focus=false){
       ui('p',m('에셋 해시 {version}',{version:result.asset_hash}),'hint'));
     if(decision.available)identity.append(
       ui('p',decision.closed_at?m('운영자 마감 · {when}',{when:date(decision.closed_at)}):'운영자 마감 대기','hint'),
-      ui('p',decision.recorder_name?m('기록 담당 {reviewer}',{reviewer:decision.recorder_name}):'기록 담당 미지정','hint'));
+      ui('p','배정자 누구나 팀 결론을 기록할 수 있습니다.','hint'));
     const actions=node('div',undefined,'shared-heading-actions');
     actions.append(badge(result.outcomes&&decision.decision?'확정된 팀 결론':sharedLabels[result.status]));
     if(decision.available)actions.append(button('팀 결론으로 이동',()=>root.querySelector('.team-decision')?.focus()));
@@ -711,6 +711,18 @@ function renderSharedEvidence(root,row,result,writer){
   if(result.reasons.length)findings.append(ui('h4','사유별 확인 항목'),reasons);
   if(result.without_structured_reason)findings.append(ui('p','선택형 사유가 없는 의견이 있습니다. 실행의 조건, 영상 또는 측정값을 확인하세요.','hint'));
   if(result.outcomes.inconclusive)findings.append(ui('p','보류된 건은 자료가 부족했는지, 기준이 모호했는지, 재실험이 필요한지 확인하세요.','hint'));
+  if(result.opinions?.length){
+    const opinions=node('ul',undefined,'shared-findings shared-opinions');
+    for(const opinion of result.opinions){
+      const item=node('li'),head=node('span',undefined,'run-top');
+      head.append(userText('strong',opinion.reviewer_name),badge(outcomes[opinion.outcome],opinion.outcome));
+      item.append(head);
+      if(opinion.reasons?.length)item.append(node('p',reasonText(opinion.reasons),'history-reasons'));
+      if(opinion.memo)item.append(userText('p',opinion.memo));
+      opinions.append(item);
+    }
+    findings.append(ui('h4','평가자별 의견'),ui('p','회차를 마감한 뒤에는 고정된 의견을 평가자 이름과 함께 공유합니다.','hint'),opinions);
+  }
 
   const files=node('details',undefined,'panel shared-scene-details');
   files.append(ui('summary','회차에 고정된 실행과 근거'));

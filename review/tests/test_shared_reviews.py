@@ -14,7 +14,7 @@ from simasset_review.db import import_bundle, initialize
 from simasset_review.independent_reviews import close_round
 from simasset_review.reviewers import configure
 from test_independent_reviews import C, case, open_round, submit
-from test_reviewer_session import B, BROWSER, ROSTER, TOKEN, choose, client
+from test_reviewer_session import A, B, BROWSER, ROSTER, TOKEN, choose, client
 
 
 @pytest.fixture
@@ -97,7 +97,15 @@ def test_timeseries_only_different_reasons_and_frozen_scene(database, client, se
     history = client.get(personal, headers=alice).json()['assignment']['history']
     assert [item['evidence_points'][0]['seconds'] for item in history] == [0.004, 0.002]
     close_round(database, manifest['round_id'])
-    assert detail(client, variant, manifest, alice).json() == result
+    closed = detail(client, variant, manifest, alice).json()
+    opinions = closed.pop('opinions')
+    assert closed == result
+    # After the close the frozen opinions (not later corrections) are shared with their authors.
+    assert sorted((o['reviewer_id'], o['outcome'], o['reasons'], o['memo']) for o in opinions) == sorted([
+        (A, 'pass', ['motion'], '개인 메모 A'), (B, 'pass', ['stability'], '개인 메모 B')])
+    assert {o['reviewer_name'] for o in opinions} == {ROSTER[A], ROSTER[B]}
+    summary = detail(client, variant, manifest, alice, 'review-publication').text
+    assert '개인 메모' not in summary and ROSTER[A] not in summary
     assert queue(client, alice, limit=0).json()['available']
     assert queue(client, alice, limit=1).json()['files'][0]['status'] == 'different_reasons'
     assert not queue(client, alice, limit=1, offset=1).json()['files']
@@ -447,3 +455,34 @@ def test_queue_sorts_public_cases_by_fail_ratio(database, client, bundle, case, 
     assert queue(client, selected[0], limit=1, sort='fail_ratio').json()['files'][0]['variant_id'] == run2['variant_id']
     assert queue(client, selected[0], limit=1, offset=1, sort='fail_ratio').json()['files'][0]['variant_id'] == run['variant_id']
     assert queue(client, selected[0], sort='names').status_code == 422
+
+
+def test_reopen_withdraws_comparisons_opened_by_the_close(database, client, case, selected):
+    variant, personal, run, manifest = case
+    manifest = {**manifest, 'targets': [{**manifest['targets'][0],
+                                         'reviewers': [*manifest['targets'][0]['reviewers'], C]}]}
+    open_round(database, manifest)
+    for key in selected[:2]:
+        submit(client, personal, key, manifest)
+    with pytest.raises(ValueError):
+        independent_reviews.reopen_round(database, manifest['round_id'])   # still open
+
+    close_round(database, manifest['round_id'])
+    assert 'opinions' in detail(client, variant, manifest, selected[0]).json()
+    independent_reviews.reopen_round(database, manifest['round_id'])
+    reopened = detail(client, variant, manifest, selected[0]).json()
+    assert 'outcomes' not in reopened and 'opinions' not in reopened
+    submit(client, personal, selected[2], manifest, outcome='fail', reasons=['motion'])
+    assert detail(client, variant, manifest, selected[0]).json()['outcomes'] == {'pass': 2, 'fail': 1, 'inconclusive': 0}
+
+    # A full comparison survives another reopen; a saved discussion blocks it.
+    close_round(database, manifest['round_id'])
+    independent_reviews.reopen_round(database, manifest['round_id'])
+    assert detail(client, variant, manifest, selected[0]).json()['outcomes']['fail'] == 1
+    close_round(database, manifest['round_id'])
+    with database.connect() as conn:
+        conn.execute('''INSERT INTO asset_review_discussions
+            (discussion_id,round_id,variant_id,recorder_id,recorder_name,note)
+            VALUES (gen_random_uuid(),%s,%s,%s,%s,'논의')''', (manifest['round_id'], run['variant_id'], A, ROSTER[A]))
+    with pytest.raises(ValueError, match='논의'):
+        independent_reviews.reopen_round(database, manifest['round_id'])
