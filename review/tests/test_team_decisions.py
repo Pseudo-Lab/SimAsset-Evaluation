@@ -404,3 +404,35 @@ def test_team_record_rejects_blank_text_without_writing(database, client, case, 
             (SELECT count(*) FROM asset_review_decisions) AS decisions,
             (SELECT count(*) FROM asset_review_discussions) AS discussions""").fetchone()
     assert counts == {'judgments': 0, 'decisions': 0, 'discussions': 0}
+
+
+def test_pass_needs_no_key_evidence_and_queue_filters_decided(database, client, case, selected):
+    variant, personal, run, initial = case
+    alice, bob, _ = selected
+    manifest = recorder_manifest(initial)
+    open_round(database, manifest)
+    submit(client, personal, alice, manifest)
+    submit(client, personal, bob, manifest, outcome='inconclusive', reasons=['motion'])
+    close_round(database, manifest['round_id'])
+    ready = state(client, variant, manifest, bob)
+    save(client, variant, bob, payload(manifest, ready, outcome='fail'), 422)   # fail still cites evidence
+    save(client, variant, bob, payload(manifest, ready, outcome='inconclusive'), 422)
+
+    def queue(**params):
+        response = client.get('/api/shared-review-queue', headers=alice, params={'limit': 24, **params})
+        assert response.status_code == 200, response.text
+        return response.json()['files']
+
+    [row] = queue()
+    assert row['decided'] is False and row['outcomes'] == {'pass': 1, 'fail': 0, 'inconclusive': 1}
+    assert queue(decision='undecided') == [row] and queue(decision='decided') == []
+    saved = save(client, variant, bob, payload(manifest, ready))   # pass without key evidence
+    assert client.get(variant).json()['summary']['judgment_id'] == saved['judgment_id']
+    assert state(client, variant, manifest, alice)['decision']['details']['evidence'] == []
+    [row] = queue(decision='decided')
+    assert row['decided'] is True and queue(decision='undecided') == []
+
+    name = row['asset']
+    assert queue(q=name[2:-2].upper()) == [row]
+    assert queue(q='%') == [] and queue(q='no-such-asset') == []
+    assert client.get('/api/shared-review-queue', headers=alice, params={'decision': 'some'}).status_code == 422

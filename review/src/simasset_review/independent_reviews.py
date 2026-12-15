@@ -597,18 +597,40 @@ SHARED_SORTS = {'default': SHARED_ORDER, 'fail_ratio': fail_ratio_order('DESC'),
                 'fail_ratio_asc': fail_ratio_order('ASC')}
 
 
-def read_shared_queue(settings, selection, offset, limit, sort='default'):
+SHARED_DECIDED = '''EXISTS (SELECT 1 FROM asset_review_decisions decided
+    WHERE decided.round_id=t.round_id AND decided.variant_id=t.variant_id)'''
+
+
+def read_shared_queue(settings, selection, offset, limit, sort='default', search='', decision='all'):
     if not limit:
         with settings.connect() as conn:
             reviewer = shared_reviewer(conn, selection)
             available = has_publication_schema(conn) and conn.execute(
                 'SELECT 1 ' + SHARED_TARGETS + ' LIMIT 1', (reviewer,)).fetchone()
         return {'available': bool(available), 'files': [], 'has_more': False}
-    scope = SHARED_SORTS[sort] + ' OFFSET %s LIMIT %s'
+    with settings.connect() as conn:
+        decisions = has_decision_schema(conn)
+    where, params = '', []
+    if decision != 'all':
+        if not decisions and decision == 'decided':
+            where = ' AND false'
+        elif decisions:
+            where = (' AND ' if decision == 'decided' else ' AND NOT ') + SHARED_DECIDED
+    if search:
+        where += ' AND strpos(lower(asset.display_name), lower(%s))>0'
+        params.append(search)
+    scope = where + SHARED_SORTS[sort] + ' OFFSET %s LIMIT %s'
     cases, available, has_more = read_shared_cases(
-        settings, selection, scope, (offset, limit+1), limit=limit, cached=True)
+        settings, selection, scope, (*params, offset, limit+1), limit=limit, cached=True)
+    decided = set()
+    if decisions and cases:
+        with settings.connect() as conn:
+            decided = {(row['round_id'], row['variant_id']) for row in conn.execute(
+                'SELECT round_id,variant_id FROM asset_review_decisions WHERE variant_id=ANY(%s)',
+                ([target['variant_id'] for target, _ in cases],)).fetchall()}
     files = [{key: target[key] for key in ('round_id', 'variant_id', 'asset', 'asset_hash')} |
-             {key: result[key] for key in ('status', 'outcomes') if key in result} for target, result in cases]
+             {key: result[key] for key in ('status', 'outcomes') if key in result} |
+             {'decided': (target['round_id'], target['variant_id']) in decided} for target, result in cases]
     return {'available': available, 'files': files, 'has_more': has_more}
 
 

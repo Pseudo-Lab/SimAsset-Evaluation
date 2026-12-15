@@ -207,7 +207,8 @@ class TeamReview(BaseModel):
         if self.action == 'continue':
             if self.confirmed or self.outcome or self.evidence_ids or self.evidence_points or any(followup):
                 raise ValueError('논의 계속에는 팀 판정이나 후속 확인을 저장할 수 없습니다.')
-        elif not self.confirmed or not self.outcome or not self.evidence_ids:
+        elif not self.confirmed or not self.outcome or (self.outcome != 'pass' and not self.evidence_ids):
+            # A pass may be confirmed without key evidence; fail and hold must cite it.
             raise ValueError('팀 결론과 핵심 근거를 선택하고 확정에 동의해주세요.')
         elif self.outcome == 'inconclusive' and not all(followup):
             raise ValueError('팀 보류에는 다음 확인, 담당, 재확인일이 필요합니다.')
@@ -370,8 +371,10 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/shared-review-queue')
     def shared_review_queue(request: Request, offset: int = Query(default=0, ge=0),
                             limit: int = Query(default=12, ge=0, le=24),
-                            sort: str = Query(default='default', pattern='^(default|fail_ratio|fail_ratio_asc)$')):
-        return read_shared_queue(settings, selection(request), offset, limit, sort)
+                            sort: str = Query(default='default', pattern='^(default|fail_ratio|fail_ratio_asc)$'),
+                            q: str = Query(default='', max_length=200),
+                            decision: str = Query(default='all', pattern='^(all|undecided|decided)$')):
+        return read_shared_queue(settings, selection(request), offset, limit, sort, q.strip(), decision)
 
     @app.get('/api/variants/{variant_id}/shared-review')
     def shared_review(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):

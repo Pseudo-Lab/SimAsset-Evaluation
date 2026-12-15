@@ -268,3 +268,14 @@
   .player-bar { flex-wrap:wrap; }
   .player-bar input[type=range] { order:9; flex-basis:100%; }
 }
+
+/* Draggable list edge (desktop layout only). */
+.workspace { position:relative; }
+#list-resizer { display:none; }
+@media(min-width:1024px) {
+  .workspace.list-resized { grid-template-columns:var(--list-width) minmax(0,1fr); }
+  #list-resizer { display:block; position:absolute; top:0; bottom:0; width:8px; margin-left:-4px; cursor:col-resize; z-index:2; touch-action:none; }
+  #list-resizer:hover,#list-resizer:focus-visible,.resizing-list #list-resizer { background:color-mix(in srgb,currentColor 18%,transparent); }
+  .resizing-list { cursor:col-resize; user-select:none; }
+}
+#shared-controls input[type=search] { width:100%; min-width:0; }
