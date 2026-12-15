@@ -459,7 +459,7 @@
           "metric_name": "jitter",
           "metric_value": 0,
           "valid": true,
-          "unit": "mm/s"
+          "unit": "m/s"
         }
       ]
     }

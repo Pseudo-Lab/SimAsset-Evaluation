@@ -1,6 +1,7 @@
 """Build an offline report from a single snapshot of the shared-review API."""
 
 from collections import Counter
+from math import inf
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
@@ -90,7 +91,7 @@ class DecisionDetails(BaseModel):
     kind: Literal['team_decision']
     round_id: Nonempty
     asset_hash: Nonempty
-    evidence: list[TeamEvidence]
+    evidence: list[TeamEvidence] = Field(default_factory=list)
 
 
 class Decision(BaseModel):
@@ -163,30 +164,44 @@ def team_record(case, comparison, artifacts):
     }
 
 
+def settle_jitter(metrics):
+    jitter = [metric for metric in metrics if metric.get('metric_name') == 'jitter']
+    if not jitter:
+        return {'state': 'not_reported'}
+    if len(jitter) != 1:
+        return {'state': 'invalid'}
+    [metric] = jitter
+    value = metric.get('metric_value')
+    if metric.get('valid') is False and value is None and metric.get('invalid_reason') == 'source_missing_or_undefined':
+        return {'state': 'not_reported'}
+    if metric.get('valid') is not True or type(value) not in (float, int):
+        return {'state': 'invalid'}
+    unit = metric.get('unit')
+    if unit not in ('m/s', 'mm/s'):
+        return {'state': 'invalid_unit'}
+    millimeters_per_second = value * 1000 if unit == 'm/s' else value
+    if not -inf < millimeters_per_second < inf:
+        return {'state': 'invalid'}
+    return {'state': 'observed', 'value': millimeters_per_second, 'unit': 'mm/s'}
+
+
 def run_context(run, detail, case, comparison, issue):
+    jitter = {'state': 'not_applicable'} if run.test_type != 'settle' else {'state': 'unavailable'}
+    run_id = str(run.run_id)
     if detail is None:
-        issue('run_detail_unavailable', run_id=str(run.run_id))
-        return {'source_namespace': None, 'execution_status': None, 'jitter': {'state': 'unavailable'}}
+        issue('run_detail_unavailable', run_id=run_id)
+        return {'source_namespace': None, 'execution_status': None, 'jitter': jitter}
     expected = (case.variant_id, comparison.asset_hash, run.test_type, run.condition, run.seed, run.common_hash or '')
     observed = (detail.variant_id, detail.asset_version, detail.test_type, detail.config.condition,
                 detail.seed, (detail.config.common_hash or '').lower())
     if observed != expected:
         raise ValueError('run detail does not match the public fixed run')
     if detail.execution_status != 'completed':
-        issue('execution_' + detail.execution_status, run_id=str(run.run_id))
-        jitter = {'state': 'not_run'}
-    else:
-        metrics = [metric for metric in detail.metrics if metric.get('metric_name') == 'jitter']
-        if not metrics:
-            jitter = {'state': 'not_reported'}
-        elif len(metrics) == 1 and metrics[0].get('valid') is True and metrics[0].get('unit') == 'mm/s':
-            value = metrics[0].get('metric_value')
-            jitter = {'state': 'observed', 'value': value, 'unit': 'mm/s'} if (
-                type(value) in (float, int) and -float('inf') < value < float('inf')) else {'state': 'invalid'}
-        else:
-            jitter = {'state': 'invalid'}
-        if jitter['state'] != 'observed':
-            issue('jitter_' + jitter['state'], run_id=str(run.run_id))
+        issue('execution_' + detail.execution_status, run_id=run_id)
+    if run.test_type == 'settle':
+        jitter = settle_jitter(detail.metrics) if detail.execution_status == 'completed' else {'state': 'not_run'}
+        if jitter['state'] in ('not_reported', 'invalid', 'invalid_unit'):
+            issue('jitter_' + jitter['state'], run_id=run_id)
     return {'source_namespace': detail.source_namespace, 'execution_status': detail.execution_status, 'jitter': jitter}
 
 
@@ -227,6 +242,8 @@ def public_case(case, comparison, key, details):
     if not any(artifact.cited for run in comparison.runs for artifact in run.artifacts):
         issue('no_cited_evidence')
     team = team_record(case, comparison, artifact_runs)
+    if team.get('outcome') in ('fail', 'inconclusive') and not team['evidence']:
+        issue('team_evidence_missing', team_outcome=team['outcome'])
     row = key | {
         'asset': comparison.asset, 'rubric_version': comparison.rubric_version,
         'status': comparison.status, 'outcomes': outcomes, 'frozen_opinions': total,

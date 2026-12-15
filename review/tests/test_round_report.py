@@ -112,7 +112,11 @@ def test_missing_team_state_is_not_guessed_and_team_decision_must_match_case(sna
 @pytest.mark.parametrize(('status', 'metric', 'expected'), [
     ('error', {}, 'not_run'), ('skipped', {}, 'not_run'),
     ('completed', {}, 'not_reported'),
-    ('completed', {'metric_name': 'jitter', 'valid': True, 'unit': 'm/s', 'metric_value': 0}, 'invalid'),
+    ('completed', {'metric_name': 'jitter', 'valid': True, 'unit': 'm/s²', 'metric_value': 0}, 'invalid_unit'),
+    ('completed', {'metric_name': 'jitter', 'valid': True, 'unit': 'm/s', 'metric_value': '0'}, 'invalid'),
+    ('completed', {'metric_name': 'jitter', 'valid': True, 'unit': 'm/s', 'metric_value': 1e308}, 'invalid'),
+    ('completed', {'metric_name': 'jitter', 'valid': False, 'unit': 'm/s', 'metric_value': None,
+                   'invalid_reason': 'source_missing_or_undefined'}, 'not_reported'),
     ('completed', {'metric_name': 'jitter', 'valid': False, 'unit': 'mm/s', 'metric_value': None}, 'invalid'),
 ])
 def test_run_errors_and_missing_or_invalid_jitter_are_not_zero(snapshot, status, metric, expected):
@@ -122,9 +126,61 @@ def test_run_errors_and_missing_or_invalid_jitter_are_not_zero(snapshot, status,
     [run] = report['evidence'][0]['runs']
     assert run['jitter'] == {'state': expected}
     assert run['execution_status'] == status
+    expected_code = f'jitter_{expected}' if status == 'completed' else f'execution_{status}'
+    assert any(issue['code'] == expected_code and issue['run_id'] == run['run_id'] for issue in report['quality'])
     detail['seed'] = 42
     with pytest.raises(ValueError, match='run detail does not match'):
         build_report(snapshot)
+
+
+@pytest.mark.parametrize(('unit', 'value', 'expected'), [
+    ('m/s', 0.00125, 1.25), ('m/s', 0, 0),
+    ('mm/s', 1.25, 1.25), ('mm/s', 0, 0),
+])
+def test_settle_jitter_uses_api_metric_value_and_normalizes_its_unit(snapshot, unit, value, expected):
+    metric = snapshot['run_details'][0]['metrics'][0]
+    metric.update(unit=unit, metric_value=value, raw_unit='mm/s', raw_value='99')
+    report = build_report(snapshot)
+    [run] = report['evidence'][0]['runs']
+    assert run['jitter'] == {'state': 'observed', 'value': expected, 'unit': 'mm/s'}
+    assert not any(item['code'].startswith('jitter_') for item in report['quality'])
+
+
+@pytest.mark.parametrize('execution_status', [None, 'completed', 'error', 'skipped'])
+def test_other_tests_do_not_measure_settle_jitter(snapshot, execution_status):
+    for case in (snapshot['cases'][0], snapshot['cases'][-1]):
+        case['shared_review']['runs'][0]['test_type'] = 'drop'
+    if execution_status is None:
+        snapshot['run_details'] = []
+    else:
+        snapshot['run_details'][0].update(test_type='drop', execution_status=execution_status, metrics=[])
+    report = build_report(snapshot)
+    [run] = report['evidence'][0]['runs']
+    assert run['jitter'] == {'state': 'not_applicable'}
+    assert not any(item['code'].startswith('jitter_') for item in report['quality'])
+
+
+@pytest.mark.parametrize(('outcome', 'expected_issue'), [('fail', True), ('inconclusive', True), ('pass', False)])
+@pytest.mark.parametrize('omit_evidence', [False, True])
+def test_final_team_decision_checks_for_required_evidence(snapshot, outcome, expected_issue, omit_evidence):
+    final_case = snapshot['cases'][2]
+    decision = final_case['team_decision']['decision']
+    decision['outcome'] = outcome
+    snapshot['cases'] = [final_case]
+    assert not any(item['code'] == 'team_evidence_missing' for item in build_report(snapshot)['quality'])
+
+    if omit_evidence:
+        decision['details'].pop('evidence')
+    else:
+        decision['details']['evidence'] = []
+    report = build_report(snapshot)
+    [case] = report['cases']
+    assert (case['team_state'], case['team_outcome']) == ('finalized', outcome)
+    issues = [row for row in report['quality'] if row['code'] == 'team_evidence_missing']
+    assert len(issues) == int(expected_issue)
+    if expected_issue:
+        assert issues[0]['variant_id'] == case['variant_id']
+        assert issues[0]['team_outcome'] == outcome
 
 
 def test_quality_distinguishes_access_file_and_integrity_checks(snapshot):
