@@ -48,6 +48,7 @@ function mockNode(tag,cls='',text){
     removeEventListener(name,callback){if(events[name]===callback)delete events[name];},
     fire(name){return events[name]();},
     pause(){this.paused=true;},
+    focus(){this.focused=true;},
     load(){},
     get childElementCount(){return this.children.length;},
   };
@@ -177,17 +178,17 @@ test('scene captions use localized short names and the player heading keeps the 
 });
 
 
-function mountEvidence(channel='video'){
+function mountEvidence(channel='video',opinions){
   const root=mockNode('root'),row={round_id:'r',variant_id:'v'};
   const files=channel==='video'
     ?[{artifact_id:'visual',filename:'clip_visual.mp4'},{artifact_id:'collision',filename:'clip_collision.mp4'}]
     :[{artifact_id:'series',filename:'timeseries.csv'}];
   const artifacts=files.map(file=>({...file,channel,artifact_type:channel==='video'?'video':'csv',
-    references:[{seconds:.2,reasons:[]},{seconds:.9,reasons:[]}]}));
+    references:[{seconds:0,reasons:[]},{seconds:.2,reasons:[]},{seconds:.9,reasons:[]}]}));
   const run={run_id:'run',test_type:'drop',condition:'base',seed:0,artifacts};
   const scenes=[.2,.9].map(seconds=>({run_id:'run',seconds,reviews:1,reasons:[],
     artifact_ids:files.map(file=>file.artifact_id)}));
-  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run],scenes};
+  const publication={round_id:'r',asset_hash:'h',outcomes:{pass:2},reasons:[],runs:[run],scenes,opinions};
   const detail={run_id:'run',variant_id:'v',asset_version:'h',test_type:'drop',config:{condition:'base'},seed:0,artifacts};
   const pending=[];
   let dialog;
@@ -205,9 +206,12 @@ function mountEvidence(channel='video'){
     node:(tag,text,cls)=>mockNode(tag,cls,text),ui:(tag,text,cls)=>mockNode(tag,cls,text),
     userText:(tag,text)=>mockNode(tag,'',text),
     button(text,invoke,cls){return Object.assign(mockNode('button',cls,text),{invoke});},
-    sharedRunLabel:()=>'',sharedSceneTime:()=>'',reasonText:()=>'',conditionReason,m:key=>key,
+    sharedRunLabel:()=>'',sharedSceneTime:(_,seconds)=>seconds,reasonText:()=>'',conditionReason,m:key=>key,
+    outcomes:{pass:'Pass'},badge:()=>mockNode('span'),
     join:(...parts)=>parts.join(''),attribute(){},pruneCharts(){},setText(node,value){node.text=value;},
-    metricStrip:()=>mockNode('dl'),chart:()=>mockNode('div'),chartDomain:()=>({}),
+    metricStrip:()=>mockNode('dl'),chart:()=>Object.assign(mockNode('div','chart'),{
+      startAt(seconds){this.start=seconds;},
+    }),chartDomain:()=>({}),
     playerBar:()=>mockNode('div','player-bar'),videoTransport:videos=>Object.assign(mockNode('div','compare-transport'),{videos,steps:{onKey(){}}}),
     chartChoices:series=>['first','second'].map(short=>({short,points:series.points})),
     openDialog(){
@@ -225,15 +229,17 @@ function mountEvidence(channel='video'){
     context[name]=loadFunction(name,context);
   loadFunction('renderSharedEvidence',context)(root,row,publication,{});
   const workspace=root.children[0];
-  const choose=async index=>{
-    const selected=workspace.querySelectorAll('button').filter(item=>item.cls==='shared-scene-choice')[index].invoke();
+  const openChoice=async (button,fresh=publication)=>{
+    const selected=button.invoke();
     await new Promise(setImmediate);
     const check=pending.shift();
     assert.equal(check.path,'shared-review');
-    check.resolve(publication);
+    check.resolve(fresh);
     await selected;
   };
-  return {context,workspace,choose,publication,pending,dialog:()=>dialog};
+  const choose=index=>openChoice(workspace.querySelectorAll('button')
+    .filter(item=>item.cls==='shared-scene-choice')[index]);
+  return {context,workspace,choose,openChoice,publication,pending,dialog:()=>dialog};
 }
 
 test('held publication blocks metadata from seeking or exposing a video',async()=>{
@@ -392,4 +398,113 @@ test('a clip that fails before its companion appears still leaves the companion 
   assert.equal(visual.hidden,false);
   assert.equal(visual.controls,true);
   assert.equal(transport.hidden,true);
+});
+
+
+function citedOpinion(id,points){
+  return {reviewer_id:id,reviewer_name:id,outcome:'pass',memo:'Video 0.2 s',evidence_points:points};
+}
+
+function authorButtons(workspace,index){
+  const group=workspace.querySelectorAll('ul').find(item=>item.cls==='shared-findings shared-opinions');
+  return group.children[index].querySelectorAll('button');
+}
+
+test('each public opinion opens its own exact file and recorded second',async()=>{
+  const point=(artifact_id,seconds)=>({run_id:'run',artifact_id,seconds});
+  const {workspace,openChoice,pending,publication}=mountEvidence('video',[
+    citedOpinion('a',[point('collision',0)]),citedOpinion('b',[point('collision',.9)]),
+  ]);
+  const stage=workspace.children[1];
+  for(const [index,seconds] of [0,.9].entries()){
+    const [button]=authorButtons(workspace,index);
+    await openChoice(button);
+    assert.equal(stage.focused,true);
+    assert.equal(button.attributes['aria-pressed'],'true');
+    const videos=stage.querySelectorAll('video');
+    assert.deepEqual(videos.map(video=>video.src),['/api/artifacts/collision']);
+    const [video]=videos;
+    video.currentTime=.4;
+    const loaded=video.fire('loadedmetadata');
+    pending.shift().resolve(publication);
+    await loaded;
+    assert.equal(video.currentTime,seconds);
+    assert.equal(video.paused,true);
+  }
+  assert.equal(authorButtons(workspace,0)[0].attributes['aria-pressed'],'false');
+});
+
+test('an untimed opinion opens only its file and legacy opinions have no inferred links',async()=>{
+  const {workspace,openChoice,pending,publication}=mountEvidence('video',[
+    citedOpinion('untimed',[{run_id:'run',artifact_id:'visual',seconds:null}]),
+    citedOpinion('legacy',undefined),
+    citedOpinion('unmatched',[{run_id:'other-run',artifact_id:'visual',seconds:.2},
+      {run_id:'run',artifact_id:'missing-file',seconds:.2},{run_id:'run',artifact_id:'visual',seconds:.7}]),
+  ]);
+  assert.equal(authorButtons(workspace,1).length,0);
+  assert.equal(authorButtons(workspace,2).length,0);
+  const [untimed]=authorButtons(workspace,0);
+  await openChoice(untimed);
+  const stage=workspace.children[1],videos=stage.querySelectorAll('video');
+  assert.deepEqual(videos.map(video=>video.src),['/api/artifacts/visual']);
+  const [video]=videos;
+  video.currentTime=.4;
+  const loaded=video.fire('loadedmetadata');
+  pending.shift().resolve(publication);
+  await loaded;
+  assert.equal(video.hidden,false);
+  assert.equal(video.currentTime,.4);
+  assert.ok(!stage.querySelectorAll('button').some(button=>button.text==='기록 시점으로'));
+});
+
+test('an opinion with a series citation selects the recorded simulation time',async()=>{
+  const {workspace,openChoice}=mountEvidence('asset',[
+    citedOpinion('a',[{run_id:'run',artifact_id:'series',seconds:.2}]),
+  ]);
+  await openChoice(authorButtons(workspace,0)[0]);
+  const stage=workspace.children[1];
+  const [plot]=stage.querySelectorAll('div').filter(item=>item.cls==='chart');
+  assert.equal(plot.start,.2);
+  assert.equal(stage.querySelectorAll('a')[0].href,'/api/artifacts/series');
+});
+
+test('the same aggregate point from a different author cannot authorize an opinion jump',async()=>{
+  const point={run_id:'run',artifact_id:'visual',seconds:.2};
+  const {workspace,openChoice,publication}=mountEvidence('video',[citedOpinion('a',[point])]);
+  const [button]=authorButtons(workspace,0);
+  await openChoice(button,{...publication,opinions:[citedOpinion('b',[point])]});
+  assert.equal(workspace.isConnected,false);
+  assert.equal(workspace.querySelectorAll('video').length,0);
+});
+
+test('media readiness checks the author again after the initial selection was allowed',async()=>{
+  const point={run_id:'run',artifact_id:'visual',seconds:.9};
+  const {workspace,openChoice,pending,publication}=mountEvidence('video',[citedOpinion('a',[point])]);
+  await openChoice(authorButtons(workspace,0)[0]);
+  const [video]=workspace.querySelectorAll('video');
+  const loaded=video.fire('loadedmetadata');
+  pending.shift().resolve({...publication,opinions:[citedOpinion('other',[point])]});
+  await loaded;
+  assert.equal(workspace.isConnected,false);
+  assert.equal(video.currentTime,0);
+  assert.equal(video.hidden,true);
+});
+
+test('late media and polling respect withdrawal of named opinions even if aggregates remain public',async()=>{
+  const point={run_id:'run',artifact_id:'visual',seconds:.2};
+  const {workspace,context,openChoice,pending,publication}=mountEvidence('video',[citedOpinion('a',[point])]);
+  await openChoice(authorButtons(workspace,0)[0]);
+  const [video]=workspace.querySelectorAll('video');
+  const loaded=video.fire('loadedmetadata');
+  const metadataCheck=pending.shift();
+  const poll=context.sharedEvidence.revalidate();
+  assert.equal(pending[0].path,'shared-review');
+  pending.shift().resolve({...publication,opinions:undefined});
+  await poll;
+  assert.equal(metadataCheck.signal.aborted,true);
+  metadataCheck.resolve(publication);
+  await loaded;
+  assert.equal(workspace.isConnected,false);
+  assert.equal(video.hidden,true);
+  assert.equal(video.currentTime,0);
 });
