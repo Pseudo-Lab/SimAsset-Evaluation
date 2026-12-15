@@ -18,7 +18,7 @@ let allRuns=[],active=/^#[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice
 let activeAsset=/^#asset-[0-9a-f-]{36}$/.test(location.hash)?location.hash.slice(7):null;
 let loading=0,refreshTicket=0,queue='all',assetQueue='target',detailSection='metrics',noticeTimer,assetJudgments=new Map(),activeVariant=null;
 let generalView=(()=>{try{return localStorage.getItem('simasset-list-view')==='runs'?'runs':'assets';}catch{return 'assets';}})();
-let view=generalView,myRoundId='',myFilter='all';
+let view=generalView,myRoundId='',myFilter='all',sharedSort='default';
 const myQueue=new MyReviewQueue();
 const sharedLabels={evidence_required:'근거 확인 필요',evaluating:'평가 중',awaiting_more:'추가 평가 대기',
   mixed:'함께 검토',hold:'확인할 점이 있어요',different_reasons:'관찰 내용 공유',agreement:'합의 후보'};
@@ -279,6 +279,7 @@ function setView(value){
   $('#asset-controls').hidden=value!=='assets';
   $('#run-controls').hidden=value!=='runs';
   $('#my-review-controls').hidden=!mine;
+  $('#shared-controls').hidden=!shared;
   $('#global-search').hidden=$('.sidebar-footer').hidden=$('#stats').hidden=mine||shared;
   setText($('#list-title'),m(mine?'내 평가 목록':shared?'공동 검토 목록':value==='assets'?'에셋 목록':'실행 목록'));
   renderList();
@@ -344,6 +345,9 @@ async function refreshSharedAvailability(){
 function sharedPath(row,resource='shared-review'){
   return '/api/variants/'+row.variant_id+'/'+resource+'?'+new URLSearchParams({round_id:row.round_id});
 }
+function sharedFailCount(outcomes){
+  return {fail:outcomes.fail??0,total:Object.values(outcomes).reduce((sum,count)=>sum+count,0)};
+}
 function sameSharedCase(a,b){return a?.variant_id===b?.variant_id && a?.round_id===b?.round_id;}
 function enterSharedView(row){
   loading++;refreshTicket++;activeDialog?.close();
@@ -363,7 +367,7 @@ async function refreshSharedPage(offset,row){
   const list=$('#run-list');
   list.setAttribute('aria-busy','true');
   try{
-    const path='/api/shared-review-queue?'+new URLSearchParams({offset,limit:sharedPageSize});
+    const path='/api/shared-review-queue?'+new URLSearchParams({offset,limit:sharedPageSize,sort:sharedSort});
     const page=await request(path,{headers:session.headers(writer)});
     if(view!=='shared'||ticket!==sharedTicket||!session.checkWriter(writer))return;
     if(offset&&!page.files.length)return refreshSharedPage(Math.max(0,offset-sharedPageSize),row);
@@ -388,6 +392,7 @@ function renderSharedQueue(){
     item.setAttribute('aria-current',String(current));
     const name=node('span',undefined,'run-top');
     name.append(userText('strong',row.asset),badge(sharedLabels[row.status]));
+    if(row.outcomes)name.append(badge(()=>t('불통과 {fail}/{total}',sharedFailCount(row.outcomes)),'shared-fail-count'));
     item.append(name,node('small',join(row.round_id,' · ',versionText(row.asset_hash)),'my-review-hash'));
     list.append(item);
   }
@@ -1706,6 +1711,7 @@ $('#my-review-round').onchange=event=>{
   myRoundId=event.target.value;renderMyReviews();openFirstMyReview();
 };
 $('#my-review-state').onchange=event=>{myFilter=event.target.value;renderMyReviews();};
+$('#shared-sort').onchange=event=>{sharedSort=event.target.value;refreshSharedPage(0);};
 $('#my-review-next').onclick=()=>{
   const next=nextPendingReview(selectedReviewRound(),activeVariant);
   if(!next)return;
