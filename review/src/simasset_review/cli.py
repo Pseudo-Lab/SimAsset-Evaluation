@@ -8,7 +8,7 @@ from .db import Settings, initialize, import_bundle
 from .batch import audit, discover
 from .bundle import InvalidBundle
 from .reviewers import configure, read_roster
-from .independent_reviews import apply_round, close_round, read_round, round_candidates
+from .independent_reviews import apply_round, close_round, read_round, reopen_round, round_candidates
 
 
 def main():
@@ -26,6 +26,7 @@ def main():
     operation.add_argument('--list-targets',metavar='NAMESPACE',nargs='+',help='등록된 에셋·실행 ID와 공통규약을 JSON으로 읽습니다. 실행 묶음을 여러 개 줄 수 있습니다.')
     operation.add_argument('--close',metavar='ROUND_ID',help='회차 제출을 마감하고 판정 이력을 보존합니다.')
     operation.add_argument('--hold',metavar='ROUND_ID',help='회차 제출을 마감하고 공개를 보류합니다.')
+    operation.add_argument('--reopen',metavar='ROUND_ID',help='마감한 회차를 다시 열어 개인 의견을 받습니다.')
     imp=sub.add_parser('import')
     imp.add_argument('paths',nargs='+',type=Path)
     imp.add_argument('--namespace',required=True)
@@ -66,6 +67,9 @@ def main():
                 print(f'개인 평가 {operation} · {manifest.round_id} · 에셋 {len(manifest.targets)}개')
             elif args.list_targets is not None:
                 print(json.dumps(round_candidates(settings,args.list_targets),ensure_ascii=False,indent=2))
+            elif args.reopen:
+                reopen_round(settings, args.reopen)
+                print(f'개인 평가 회차 다시 열기 · {args.reopen}')
             else:
                 round_id = args.hold or args.close
                 close_round(settings, round_id, hold=args.hold is not None)

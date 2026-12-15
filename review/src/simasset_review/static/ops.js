@@ -194,6 +194,7 @@ function renderRounds(){
     const status=node('td');status.append(node('span',m(stateLabel[now]),'badge '+(now==='open'?'pass':now==='held'?'inconclusive':'')));
     const people=r.reviewers.map(p=>`${names[p.reviewer_id]||p.reviewer_id} ${p.submitted}/${p.assigned}`).join(' · ');
     if(now==='open')actions.append(button('마감',()=>closeRound(r.round_id,'close','마감하면 더 이상 개인 의견을 받지 않고, 의견이 2개 이상인 에셋은 비교가 공개됩니다. 마감할까요?')));
+    if(now==='closed')actions.append(button('다시 열기',()=>closeRound(r.round_id,'reopen','다시 열면 개인 의견을 다시 받습니다. 마감 때 일부 의견만으로 공개된 비교는 다시 가려지고, 배정자 전원이 내면 다시 공개됩니다. 팀 결론이나 논의가 저장된 회차는 다시 열 수 없습니다. 다시 열까요?')));
     if(now!=='held')actions.append(button('보류',()=>closeRound(r.round_id,'hold','보류하면 이 회차의 제출과 비교 공개, 새 팀 결론이 멈춥니다. 보류할까요?')));
     tr.append(node('td',r.round_id,'mono'),node('td',`${r.source_namespace} · ${r.rubric_version}`),node('td',dateText(r.opened_at)),status,
       node('td',String(r.targets)),node('td',`${r.submitted} / ${r.assignments}`),node('td',`${r.published} · ${r.decided}`),node('td',people,'ops-people'),actions);
@@ -203,7 +204,7 @@ function renderRounds(){
 }
 async function closeRound(roundId,action,question){
   if(!ask(question))return;
-  try{state=await request(`/api/ops/rounds/${encodeURIComponent(roundId)}/${action}`,{method:'POST'});notice(m(action==='close'?'{round} 회차를 마감했습니다.':'{round} 회차를 보류했습니다.',{round:roundId}));renderRounds();}
+  try{state=await request(`/api/ops/rounds/${encodeURIComponent(roundId)}/${action}`,{method:'POST'});notice(m({close:'{round} 회차를 마감했습니다.',hold:'{round} 회차를 보류했습니다.',reopen:'{round} 회차를 다시 열었습니다.'}[action],{round:roundId}));renderRounds();}
   catch(error){notice(error.message,true);}
 }
 

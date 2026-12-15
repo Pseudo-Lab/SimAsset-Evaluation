@@ -95,10 +95,10 @@ def test_explicit_team_decision_and_re_review(database, client, case):
     ready = state(client, variant, manifest, alice)
     assert ready['can_record'] and ready['recorder_name'] == ROSTER[A]
     assert ready['latest_judgment_id'] == legacy_id
+    # Any assignee may record once the round is closed.
     peer = state(client, variant, manifest, bob)
-    assert not peer['can_record'] and peer['followup_reviewers'] == []
+    assert peer['can_record'] and {r['reviewer_id'] for r in peer['followup_reviewers']} == {A, B}
     value = payload(manifest, ready, evidence_ids=[fixed])
-    save(client, variant, bob, value, 403)
     save(client, variant, third_headers, value, 404)
     save(client, variant, {**alice, 'Origin':'https://example.invalid'}, value, 403)
     save(client, variant, alice, {**value, 'confirmed':False}, 422)
@@ -340,7 +340,8 @@ def test_sa05_schema_upgrade_preserves_rounds_views_and_legacy_history(tmp_path,
             assert state(api,variant,manifest,alice)=={'available':False}
             initialize(settings)
             initialize(settings)
-            assert not state(api,variant,manifest,alice)['can_record']
+            # Rounds without a recorder are now recordable by any assignee.
+            assert state(api,variant,manifest,alice)['can_record']
             assert api.get(variant+'/personal-review',headers=alice).json()['assignment']['history'][0]['review_id']==first['review_id']
             with settings.connect() as conn:
                 new_columns = tuple(conn.execute('SELECT * FROM v_asset_judgments LIMIT 0').description)

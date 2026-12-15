@@ -287,6 +287,33 @@ def close_round(settings, round_id, *, hold=False):
                 freeze_publication(conn, round_id, target['variant_id'], allow_partial=True)
 
 
+def reopen_round(settings, round_id):
+    """Undo a close: accept opinions again and withdraw comparisons the close opened early."""
+    with settings.connect() as conn:
+        if not has_publication_schema(conn):
+            raise ValueError('먼저 simasset-review init-db를 실행해주세요.')
+        row = conn.execute('''UPDATE asset_review_rounds SET closed_at=NULL
+            WHERE round_id=%s AND closed_at IS NOT NULL AND NOT publication_held RETURNING round_id''',
+            (round_id,)).fetchone()
+        if not row:
+            raise ValueError('다시 열 수 있는 마감된 회차를 찾을 수 없습니다. 보류한 회차는 다시 열 수 없습니다.')
+        if conn.execute('''SELECT 1 FROM asset_review_decisions WHERE round_id=%s UNION ALL
+            SELECT 1 FROM asset_review_discussions WHERE round_id=%s LIMIT 1''', (round_id, round_id)).fetchone():
+            raise ValueError('팀 결론이나 논의가 저장된 회차는 다시 열 수 없습니다.')
+        if conn.execute('''SELECT 1 FROM asset_review_targets t
+            JOIN asset_review_rounds r USING(round_id)
+            JOIN asset_review_targets other ON other.variant_id=t.variant_id AND other.round_id<>t.round_id
+            JOIN asset_review_rounds o ON o.round_id=other.round_id
+            WHERE t.round_id=%s AND (o.closed_at IS NULL OR o.opened_at>r.opened_at) LIMIT 1''',
+            (round_id,)).fetchone():
+            raise ValueError('같은 에셋에 진행 중이거나 더 나중의 회차가 있어 다시 열 수 없습니다.')
+        # Comparisons with every assignee's opinion would have opened anyway; partial ones came from the close.
+        conn.execute('''DELETE FROM asset_review_publications p USING asset_review_targets t
+            WHERE p.round_id=%s AND t.round_id=p.round_id AND t.variant_id=p.variant_id
+              AND cardinality(p.review_ids)<(SELECT count(*) FROM asset_review_assignments a
+                  WHERE a.round_id=t.round_id AND a.variant_id=t.variant_id)''', (round_id,))
+
+
 def assigned(conn, variant_id, round_id, reviewer_id):
     return conn.execute('''SELECT 1 FROM asset_review_assignments
         WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s''',
@@ -589,10 +616,25 @@ def read_shared_detail(settings, variant_id, round_id, selection, *, summary=Fal
         limit=1, include_evidence=not summary)
     if cases:
         target, result = cases[0]
+        if target['closed_at'] and not summary and 'outcomes' in result:
+            result['opinions'] = closed_opinions(settings, target)
         return {key: target[key] for key in ('round_id', 'asset', 'asset_hash', 'rubric_version')} | result
     if summary:
         return {'status': 'evaluating'}
     raise ReviewUnavailable
+
+
+def closed_opinions(settings, target):
+    """After the operator closes a round, the frozen opinions are shared with their authors."""
+    with settings.connect() as conn:
+        return conn.execute('''SELECT o.reviewer_id, rv.name AS reviewer_name, o.outcome, o.reasons, o.memo
+            FROM asset_review_publications p
+            JOIN personal_asset_reviews o ON o.round_id=p.round_id AND o.variant_id=p.variant_id
+                 AND o.review_id=ANY(p.review_ids)
+            JOIN reviewers rv ON rv.reviewer_id=o.reviewer_id
+            WHERE p.round_id=%s AND p.variant_id=%s
+            ORDER BY CASE o.outcome WHEN 'fail' THEN 0 WHEN 'inconclusive' THEN 1 ELSE 2 END, rv.name''',
+            (target['round_id'], target['variant_id'])).fetchall()
 
 
 def read_publication(settings, variant_id, round_id, selection):

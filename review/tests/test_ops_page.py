@@ -53,9 +53,15 @@ def test_ops_page_applies_roster_opens_checks_and_closes_a_round(database, clien
     assert closed.status_code == 200
     assert next(r for r in closed.json()['rounds'] if r['round_id'] == namespace)['closed_at']
     assert client.post(f'/api/ops/rounds/{namespace}/close').status_code == 409
+    reopened = client.post(f'/api/ops/rounds/{namespace}/reopen')
+    assert reopened.status_code == 200
+    assert next(r for r in reopened.json()['rounds'] if r['round_id'] == namespace)['closed_at'] is None
+    assert client.post(f'/api/ops/rounds/{namespace}/reopen').status_code == 409
+    assert client.post(f'/api/ops/rounds/{namespace}/close').status_code == 200
     held = client.post(f'/api/ops/rounds/{namespace}/hold').json()
     assert next(r for r in held['rounds'] if r['round_id'] == namespace)['publication_held'] is True
-    assert client.post(f'/api/ops/rounds/{namespace}/reopen').status_code == 422
+    assert client.post(f'/api/ops/rounds/{namespace}/reopen').status_code == 409   # held
+    assert client.post(f'/api/ops/rounds/{namespace}/delete').status_code == 422
     assert client.post(f'/api/ops/rounds/{namespace}/hold', headers={'Origin': 'https://example.org'}).status_code == 403
 
     off = client.put('/api/ops/reviewers', json={'enabled': False})

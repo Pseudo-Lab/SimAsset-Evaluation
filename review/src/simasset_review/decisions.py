@@ -11,7 +11,7 @@ from .independent_reviews import (
 
 
 class DecisionForbidden(Exception):
-    """The current reviewer was not assigned to record this target."""
+    """Kept for the API's error mapping; assignees are checked in decision_target."""
 
 
 def decision_target(conn, variant_id, round_id, reviewer_id, *, lock=False):
@@ -51,8 +51,8 @@ def decision_state(settings, variant_id, round_id, selection):
         if not target:
             raise ReviewUnavailable
         ready = bool(target['closed_at'] and not target['publication_held'] and target['review_ids'])
-        can_record = bool(ready and target['latest_round'] and not target['judgment_id']
-                          and target['recorder_active'] and target['recorder_id'] == reviewer_id)
+        # Any assignee of the closed round may record; the first confirmation wins.
+        can_record = bool(ready and target['latest_round'] and not target['judgment_id'])
         if can_record:
             try:
                 check_frozen_run_metadata(conn, variant_id, target)
@@ -104,8 +104,6 @@ def writable_target(conn, variant_id, selection, data, *, lock=False):
     target = decision_target(conn, variant_id, data.round_id, reviewer_id, lock=lock)
     if not target:
         raise ReviewUnavailable
-    if target['recorder_id'] != reviewer_id or not target['recorder_active']:
-        raise DecisionForbidden
     if not target['latest_round'] or not target['closed_at'] or target['publication_held']:
         raise ValueError('현재 회차가 마감되고 공개된 뒤에만 팀 결론을 기록할 수 있습니다.')
     if target['judgment_id']:
