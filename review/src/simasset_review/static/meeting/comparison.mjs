@@ -251,8 +251,32 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       }
     });
     video.onplay = video.onpause = video.onended = ifCurrent(() => updatePane(pane));
+    // A cold progressive download can clamp a metadata-time seek to zero.
+    // Keep the requested scene until its frame is available, then retry once.
+    video.oncanplaythrough = video.onseeked = video.onplaying = ifCurrent(() => {
+      if (pane.pendingTime == null || video.seeking || pane.duration === null) return;
+      const target = pane.pendingTime;
+      if (Math.abs(video.currentTime - target) > 0.001 && video.paused) {
+        if (!pane.retried && video.readyState < 4) {
+          video.preload = 'auto';
+          return;
+        }
+        if (!pane.retried) {
+          pane.retried = true;
+          video.currentTime = target;
+          return;
+        }
+        pane.pendingTime = null;
+        pane.time = video.currentTime;
+        updatePane(pane, '지정 시각으로 이동하지 못했습니다. 재생 위치를 확인해주세요.');
+        return;
+      }
+      pane.pendingTime = null;
+      pane.time = video.currentTime;
+      updatePane(pane);
+    });
     video.ontimeupdate = ifCurrent(() => {
-      if (pane.duration !== null) {
+      if (pane.duration !== null && pane.pendingTime == null && !video.seeking) {
         pane.time = video.currentTime;
         updatePane(pane);
       }
@@ -269,7 +293,11 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     const video = pane.video;
     if (!video) return;
     pane.video = null;
-    video.onloadedmetadata =
+    pane.pendingTime = null;
+    video.oncanplaythrough =
+      video.onplaying =
+      video.onseeked =
+      video.onloadedmetadata =
       video.onplay =
       video.onpause =
       video.onended =
@@ -285,7 +313,14 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     if (!pane.video || pane.duration === null || !Number.isFinite(time)) return;
     if (pause) pane.video.pause();
     pane.time = Math.min(pane.duration, Math.max(0, time));
+    pane.retried = false;
+    pane.pendingTime = pane.time;
     pane.video.currentTime = pane.time;
+    if (!pane.video.seeking && Math.abs(pane.video.currentTime - pane.time) <= 0.001) {
+      pane.pendingTime = null;
+    } else if (!pane.video.seekable.length) {
+      pane.video.preload = 'auto';
+    }
     updatePane(pane);
   }
   function updatePane(pane, message) {
@@ -600,6 +635,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     area.remove();
   }
   function getTimes() {
+    if (panes.some((pane) => pane.pendingTime != null)) return [];
     return panes
       .filter((pane) => pane.duration !== null && pane.channel >= 0)
       .map((pane) => ({ slot: pane.slot, channel: pane.channel, seconds: pane.time }));
