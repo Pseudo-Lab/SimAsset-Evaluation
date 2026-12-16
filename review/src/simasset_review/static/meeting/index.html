@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>SimAsset · 함께 검토</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./desk.css" />
+    <link rel="stylesheet" href="./workspace.css" />
+    <link rel="stylesheet" href="./meeting.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 32 36"
+          width="27"
+          height="31"
+          fill="none"
+          stroke="var(--green)"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        >
+          <path d="m16 2 14 8v16l-14 8L2 26V10Z" />
+          <path d="m2 10 14 8 14-8M16 18v16M9 6l14 8" /></svg
+        >SimAsset
+      </div>
+      <strong>함께 검토</strong>
+      <div class="spacer"></div>
+      <span id="round"></span> <button id="theme" class="icon"></button
+      ><button id="exit">비교 화면 닫기</button>
+    </header>
+    <div id="desk" class="reading">
+      <button id="shade" aria-label="목록 닫기" tabindex="-1"></button>
+      <aside id="rail">
+        <div class="head">
+          <h2>검토 목록</h2>
+          <span id="count"></span>
+          <div class="spacer"></div>
+          <button class="icon" id="collapse" title="목록 접기" aria-label="목록 접기"></button>
+        </div>
+        <div class="filters">
+          <input type="search" aria-label="에셋 검색" id="query" placeholder="에셋 검색" />
+        </div>
+        <div class="order"><span>공개 에셋</span><button id="order">불통과 / 제출 ↑</button></div>
+        <div id="list"></div>
+      </aside>
+      <main>
+        <div id="heading"></div>
+        <div id="work">
+          <section id="center">
+            <div id="picker"></div>
+            <div id="compareBar" hidden>
+              <div class="tabs">
+                <button id="same" aria-pressed="true">같은 시점</button
+                ><button id="dual" aria-pressed="false" disabled>두 시점 비교</button>
+              </div>
+              <b id="resultText"></b>
+            </div>
+            <div id="single">
+              <div id="stage"></div>
+              <div id="cues"></div>
+              <div id="chart"></div>
+            </div>
+            <div id="comparison" hidden></div>
+          </section>
+          <section id="info"></section>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="./desk.mjs"></script>
+  </body>
+</html>
