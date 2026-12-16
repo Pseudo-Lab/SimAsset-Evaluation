@@ -17,6 +17,8 @@ export const english = {
   '기록 시점이 이 영상 범위를 벗어납니다. 영상은 시작 위치에서 열립니다.':'The recorded time is outside this clip. The video opens at its start.',
   '팀 결론 확정':'Confirm team decision',
   '팀 결론':'Team decision',
+  '비교 화면 열기':'Open comparison (Korean)',
+  '공동 평가 비교':'Shared review comparison',
   '팀 결론으로 이동':'Jump to team decision',
   '운영자 마감 · {when}':'Closed by the operator · {when}',
   '운영자 마감 대기':'Awaiting operator close',

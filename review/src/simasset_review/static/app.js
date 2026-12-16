@@ -1,3 +1,4 @@
+import {formDraft} from './meeting/discussion.mjs';
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
@@ -431,6 +432,7 @@ async function showSharedReview(row,focus=false){
     const actions=node('div',undefined,'shared-heading-actions');
     actions.append(badge(result.outcomes&&decision.decision?'확정된 팀 결론':sharedLabels[result.status]));
     if(decision.available)actions.append(button('팀 결론으로 이동',()=>root.querySelector('.team-decision')?.focus()));
+    if(result.outcomes)actions.append(button('비교 화면 열기',()=>openDesk(row,writer)));
     head.append(identity,actions);root.append(head);
     if(result.outcomes)renderSharedEvidence(root,row,result,writer);
     else if(result.evidence_issue==='mixed_common_protocol')
@@ -600,7 +602,59 @@ function teamDecisionForm(row,result,state,writer){
   };
   return form;
 }
+// Keep the current form and reviewer in this tab. The frame only receives read functions.
+let comparisonDialog;
+function openDesk(row,writer){
+  const valid=()=>view==='shared'&&sameSharedCase(row,sharedSelection)&&session.checkWriter(writer);
+  if(!valid()||comparisonDialog)return;
+  const dialog=document.createElement('dialog');
+  const frame=document.createElement('iframe');
+  dialog.className='comparison-dialog';
+  frame.title=t('공동 평가 비교');
+  frame.src=new URL('./meeting/index.html',import.meta.url);
+  const close=()=>{dialog.close();dialog.remove();if(comparisonDialog===dialog)comparisonDialog=null;};
+  frame.onload=()=>{
+    if(!dialog.open||!valid()||!frame.contentWindow.startDesk){close();return;}
+    const options=signal=>({headers:session.headers(writer),signal,cache:'no-store'});
+    const check=()=>{if(!dialog.open||!valid())throw Error('inactive');};
+    frame.contentWindow.startDesk({
+      row,close,dark:document.documentElement.dataset.theme==='dark',
+      draft(item){
+        const prev=teamDrafts.get('team:'+item.round_id+':'+item.variant_id);
+        return {text:prev?.reason??'',selection:prev?.action==='confirm'&&prev.outcome?prev.outcome:'continue'};
+      },
+      async transfer(item,draft){
+        check();
+        const key='team:'+item.round_id+':'+item.variant_id;
+        teamDrafts.set(key,formDraft(teamDrafts.get(key),draft.text,draft.selection));
+        dirtyRuns.add(key);
+        close();
+        await showSharedReview(item,true);
+        if(sameSharedCase(item,sharedSelection))$('#detail').querySelector('.team-decision-form textarea')?.focus();
+      },
+      async queue(offset,signal){
+        check();
+        return request('/api/shared-review-queue?limit=24&offset='+offset,options(signal));
+      },
+      async read(item,signal){
+        check();
+        const [shared,state]=await Promise.all([
+          request(sharedPath(item),options(signal)),
+          request(teamDecisionPath(item),options(signal))
+        ]);
+        check();
+        return {shared,decision:state.decision,canRecord:state.available&&state.can_record};
+      }
+    });
+  };
+  dialog.addEventListener('close',close,{once:true});
+  dialog.append(frame);
+  document.body.append(dialog);
+  comparisonDialog=dialog;
+  dialog.showModal();
+}
 function clearSharedEvidence(){
+  comparisonDialog?.close();
   sharedEvidence?.dispose();
   sharedEvidence=null;
 }

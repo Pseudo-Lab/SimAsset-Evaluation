@@ -279,3 +279,6 @@
   .resizing-list { cursor:col-resize; user-select:none; }
 }
 #shared-controls input[type=search] { width:100%; min-width:0; }
+
+.comparison-dialog { width:100vw; max-width:none; height:100dvh; max-height:none; margin:0; padding:0; border:0; }
+.comparison-dialog iframe { display:block; border:0; width:100%; height:100%; }
