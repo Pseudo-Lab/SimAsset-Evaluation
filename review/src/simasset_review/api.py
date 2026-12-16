@@ -24,7 +24,7 @@ from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
 from .decisions import DecisionForbidden, decision_state, record_team_review
 from .independent_reviews import (
-    ROUND_ID_PATTERN, ReviewUnavailable, RoundManifest, apply_round, close_round, reopen_round, read_my_review_queue, round_candidates,
+    MAX_EVIDENCE_SECONDS, ROUND_ID_PATTERN, ReviewUnavailable, RoundManifest, apply_round, close_round, reopen_round, read_my_review_queue, round_candidates,
     read_personal_review, read_publication, read_shared_detail, read_shared_queue, save_personal_review,
 )
 from .ops import read_operations
@@ -151,7 +151,7 @@ class RosterChange(BaseModel):
 class EvidencePoint(BaseModel):
     model_config = ConfigDict(extra='forbid')
     artifact_id: UUID
-    seconds: float = Field(ge=0, le=86400, allow_inf_nan=False)
+    seconds: float = Field(ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False)
 
 
 class PersonalReview(VerdictFields):

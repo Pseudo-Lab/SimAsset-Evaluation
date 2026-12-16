@@ -636,7 +636,7 @@ function renderSharedEvidence(root,row,result,writer){
   const requests=new SharedSceneRequest();
   const status=m('근거를 확인하고 있습니다.');
   const headers=session.headers(writer);
-  const controls=[];
+  const controls=[],opinionAddresses=[],shownOpinions=result.opinions??[];
   let poll=null,sceneDialog=null,stageCleanup=null;
   const inScope=()=>panel.isConnected&&view==='shared'&&sameSharedCase(row,sharedSelection)&&session.checkWriter(writer);
 
@@ -664,14 +664,43 @@ function renderSharedEvidence(root,row,result,writer){
     clearSharedEvidence();
     showSharedReview(row);
   }
+  function sameOpinion(shown,fresh){
+    return shown.reviewer_id&&fresh?.reviewer_id===shown.reviewer_id
+      &&fresh.reviewer_name===shown.reviewer_name&&fresh.outcome===shown.outcome
+      &&(fresh.memo??'')===(shown.memo??'')
+      &&JSON.stringify(fresh.reasons??[])===JSON.stringify(shown.reasons??[]);
+  }
+  function hasOpinionEvidence(comparison,address){
+    const shown=shownOpinions.find(item=>item.reviewer_id===address.reviewerId);
+    const opinion=comparison?.opinions?.find(item=>item.reviewer_id===address.reviewerId);
+    if(!shown||!sameOpinion(shown,opinion)||!Array.isArray(opinion.evidence_points))return false;
+    const run=comparison.runs?.find(run=>run.run_id===address.runId);
+    const artifact=run?.artifacts.find(file=>file.artifact_id===address.artifactId);
+    return artifact?.references.some(reference=>reference.seconds===address.seconds)
+      &&opinion.evidence_points.some(point=>
+        point?.run_id===address.runId&&point.artifact_id===address.artifactId&&point.seconds===address.seconds);
+  }
+  function hasShownOpinions(comparison){
+    const fresh=comparison?.opinions;
+    return fresh?.length===shownOpinions.length
+      &&shownOpinions.every(shown=>sameOpinion(shown,fresh.find(item=>item.reviewer_id===shown.reviewer_id)));
+  }
   async function revalidate(){
     if(!inScope()||poll)return;
     const check=new AbortController();
     poll=check;
     try{
-      const publication=await request(sharedPath(row,'review-publication'),
+      // A reopened round can keep its anonymous distribution while hiding named opinions.
+      const checkOpinions=shownOpinions.length>0;
+      const publication=await request(sharedPath(row,checkOpinions?'shared-review':'review-publication'),
         {headers,signal:check.signal});
-      if(inScope()&&!check.signal.aborted&&publication.state!=='published')invalidate();
+      if(!inScope()||check.signal.aborted)return;
+      const stillPublic=checkOpinions
+        ?publication?.outcomes&&publication.round_id===result.round_id&&publication.asset_hash===result.asset_hash
+          &&hasShownOpinions(publication)
+          &&opinionAddresses.every(address=>hasOpinionEvidence(publication,address))
+        :publication.state==='published';
+      if(!stillPublic)invalidate();
     }catch{
       if(inScope()&&!check.signal.aborted)invalidate();
     }finally{
@@ -713,14 +742,35 @@ function renderSharedEvidence(root,row,result,writer){
   if(result.reasons.length)findings.append(ui('h4','사유별 확인 항목'),reasons);
   if(result.without_structured_reason)findings.append(ui('p','선택형 사유가 없는 의견이 있습니다. 실행의 조건, 영상 또는 측정값을 확인하세요.','hint'));
   if(result.outcomes.inconclusive)findings.append(ui('p','보류된 건은 자료가 부족했는지, 기준이 모호했는지, 재실험이 필요한지 확인하세요.','hint'));
-  if(result.opinions?.length){
+  if(shownOpinions.length){
     const opinions=node('ul',undefined,'shared-findings shared-opinions');
-    for(const opinion of result.opinions){
+    for(const opinion of shownOpinions){
       const item=node('li'),head=node('span',undefined,'run-top');
       head.append(userText('strong',opinion.reviewer_name),badge(outcomes[opinion.outcome],opinion.outcome));
       item.append(head);
       if(opinion.reasons?.length)item.append(node('p',reasonText(opinion.reasons),'history-reasons'));
       if(opinion.memo)item.append(userText('p',opinion.memo));
+      const evidence=node('div',undefined,'shared-scene-entries');
+      if(opinion.reviewer_id&&Array.isArray(opinion.evidence_points)){
+        for(const point of opinion.evidence_points){
+          const run=result.runs.find(run=>run.run_id===point?.run_id);
+          const artifact=run?.artifacts.find(file=>file.artifact_id===point.artifact_id);
+          if(!artifact)continue;
+          const {seconds}=point;
+          if(seconds!==null&&(!artifact.channel||!Number.isFinite(seconds)||seconds<0))continue;
+          if(!artifact.references.some(reference=>reference.seconds===seconds))continue;
+          const address={...sharedSceneAddress(run,artifact,point),
+            reviewerId:opinion.reviewer_id};
+          const label=node('span',undefined,'shared-scene-choice-text');
+          const fileLabel=ui('span',sharedArtifactLabel(artifact));
+          fileLabel.title=artifact.filename;
+          label.append(ui('strong',sharedRunLabel(run)),fileLabel);
+          if(artifact.channel)label.append(ui('span',sharedSceneTime(artifact,seconds),'shared-scene-time'));
+          control(evidence,address,label);
+          opinionAddresses.push(address);
+        }
+      }
+      if(evidence.childElementCount)item.append(evidence);
       opinions.append(item);
     }
     findings.append(ui('h4','평가자별 의견'),ui('p','회차를 마감한 뒤에는 고정된 의견을 평가자 이름과 함께 공유합니다.','hint'),opinions);
@@ -751,6 +801,7 @@ function renderSharedEvidence(root,row,result,writer){
     stage.setAttribute('aria-busy','true');
     const waiting=ui('p',status,'hint');waiting.setAttribute('role','status');
     stage.append(waiting);
+    if(address.reviewerId)stage.focus();
     try{
       const artifact=result.runs.find(run=>run.run_id===address.runId)?.artifacts
         .find(file=>file.artifact_id===address.artifactId);
@@ -764,7 +815,12 @@ function renderSharedEvidence(root,row,result,writer){
       if(!current())return;
       async function resolveCurrentScene(){
         const fresh=await request(sharedPath(row),{headers,signal});
-        return current()?resolveSharedScene(result,fresh,address,detail,row.variant_id):null;
+        if(!current()||(shownOpinions.length&&!hasShownOpinions(fresh))
+            ||(address.reviewerId&&!hasOpinionEvidence(fresh,address)))return null;
+        const scene=resolveSharedScene(result,fresh,address,detail,row.variant_id);
+        // A named citation opens the exact file selected by that reviewer.
+        if(scene&&address.reviewerId)scene.peer=undefined;
+        return scene;
       }
       const resolved=await resolveCurrentScene();
       if(!current())return;
