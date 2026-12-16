@@ -117,6 +117,25 @@ python run_incline.py my_asset.xml --material glass       # materials.yaml 값�
 
 영상 만들기에서 OpenGL 오류가 나면 `--no-video` 로 먼저 수치만 확인하세요. (macOS 영상 렌더링은 아직 실제로 확인하지 못했습니다.)
 
+### 집어 옮기기 검사에 측면 영상 추가하기
+
+집게가 닫힐 때 손가락과 물체가 닿는 부분을 옆에서 보려면 `simasset_env` 폴더에서 다음처럼 실행합니다. 기존 영상을 돌려 보는 기능은 없으므로 검사할 때 옵션을 지정합니다.
+
+```bash
+python run_test.py pick assets/samples/block_mu05.xml --seeds 1 --out results-check --pick-side-out side-check
+```
+
+- 두 폴더 모두 아직 없는 이름을 쓰고, 한쪽을 다른 폴더 안에 두지 마세요. 영상이 기록되는 시드에만 측면 카메라를 추가합니다. 옵션을 생략하면 기존 방식대로 실행합니다.
+- `results-check`에는 표준 결과를, `side-check`에는 같은 하위 경로로 `clip_side.mp4`와 `manifest.json`을 저장합니다. 예를 들어 RG6는 `side-check/pick/block_mu05/file_rg6_160_seed0/`에서 확인합니다. 측면 폴더는 표준 결과 등록 대상에서 제외하세요.
+- 측면 영상은 물체 중심을 따라가며 집게 위치에 맞춰 거리를 조정합니다. 들린 높이는 시계열로 확인합니다. 녹화 중에는 렌더링 시간과 디스크 사용량이 늘어납니다.
+
+같은 컴퓨터에서 옵션을 끈 결과와 비교하려면 아래 명령을 실행합니다. 검사 도구는 `ffprobe`가 필요합니다. 표준 CSV 3개와 영상 2개가 같은지, 명세에 기록한 파일 해시와 측면 영상의 프레임별 재생 시각이 맞는지 검사합니다.
+
+```bash
+python run_test.py pick assets/samples/block_mu05.xml --seeds 1 --out control-check
+python tools/check_pick_side.py control-check results-check side-check
+```
+
 ## 3. 결과 보기
 
 `results/incline/index.html` 은 서버 없이 브라우저로 여는 파일입니다.

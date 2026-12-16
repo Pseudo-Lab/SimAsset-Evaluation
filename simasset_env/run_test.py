@@ -43,9 +43,11 @@ def main():
     ap.add_argument("assets", nargs="+")
     ap.add_argument("--seeds", type=int, default=None, help="seed 개수 (기본 config n_seeds)")
     ap.add_argument("--material", default="file")
-    ap.add_argument("--out", default=str(ROOT / "results"))
+    ap.add_argument("--out", help="표준 결과 폴더 (기본 simasset_env/results)")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--video-seeds", type=int, nargs="*", default=None)
+    ap.add_argument("--pick-side-out", type=Path, metavar="NEW_DIR",
+                    help="pick 영상 seed의 clip_side.mp4와 manifest.json 저장. 별도의 새 --out 폴더 필요")
     ap.add_argument("--allow-version-mismatch", action="store_true",
                     help="config 의 mujoco_version 과 다른 버전으로 일부러 돌릴 때")
     args = ap.parse_args()
@@ -61,14 +63,38 @@ def main():
     n_seeds = args.seeds or cfg["n_seeds"]
     vseeds = set(args.video_seeds if args.video_seeds is not None else cfg["video"]["seeds"])
     run = importlib.import_module(f"tests.{args.test}").run
+    out_root = Path(args.out or ROOT / "results")
+    side_root = args.pick_side_out
+    if side_root is not None:
+        if args.test != "pick" or args.no_video or not vseeds.intersection(range(n_seeds)):
+            ap.error("--pick-side-out에는 영상을 만드는 pick seed가 하나 이상 필요합니다.")
+        if args.out is None:
+            ap.error("--pick-side-out에는 새 표준 결과 폴더를 --out으로 지정해야 합니다.")
+        if args.material == "" or Path(args.material).name != args.material:
+            ap.error("--material은 경로 대신 재질 이름이어야 합니다.")
+        from tests._base import asset_id_of
+        if len({asset_id_of(asset) for asset in args.assets}) != len(args.assets):
+            ap.error("같은 에셋 ID를 가진 입력이 둘 이상입니다.")
+        out_root, side_root = out_root.resolve(), side_root.resolve()
+        if out_root.is_relative_to(side_root) or side_root.is_relative_to(out_root):
+            ap.error("--out과 --pick-side-out은 서로 포함되지 않는 폴더여야 합니다.")
+        if out_root.exists() or side_root.exists():
+            ap.error("--out과 --pick-side-out은 모두 아직 존재하지 않는 폴더여야 합니다.")
+        try:
+            out_root.mkdir(parents=True, exist_ok=False)
+            side_root.mkdir(parents=True, exist_ok=False)
+        except OSError as exc:
+            ap.error(f"새 출력 폴더를 만들 수 없습니다. {exc}")
 
     t_all = time.time()
     n = 0
     for asset in args.assets:
         for seed in range(n_seeds):
             t0 = time.time()
+            video = not args.no_video and seed in vseeds
+            side_options = {"side_root": side_root} if side_root is not None and video else {}
             res = run(asset, cfg, seed, material=args.material, materials=materials,
-                      out_root=args.out, video=(not args.no_video and seed in vseeds))
+                      out_root=out_root, video=video, **side_options)
             for r in (res if isinstance(res, list) else [res]):
                 n += 1
                 cells = []
@@ -79,7 +105,7 @@ def main():
                       f"{'  '.join(cells)} ({time.time() - t0:.1f}s)", flush=True)
 
     from report import build_report  # noqa: E402
-    html = build_report(Path(args.out) / args.test, args.test)
+    html = build_report(out_root / args.test, args.test)
     print(f"\n{n} runs, {time.time() - t_all:.0f}s. 리포트: {html}")
 
 
