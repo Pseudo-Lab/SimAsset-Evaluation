@@ -192,6 +192,55 @@
 .meeting-range[aria-pressed='true'] {
   color: var(--green);
 }
+.meeting-height-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 6px 0 2px;
+}
+.meeting-height-summary[hidden] {
+  display: none;
+}
+.meeting-height-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+}
+.meeting-height-key {
+  --height-color: var(--green);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.meeting-height-key::before {
+  content: '';
+  width: 16px;
+  border-top: 2px solid var(--height-color);
+  align-self: center;
+}
+.meeting-object-height {
+  --object-height-color: #415caf;
+}
+:root.dark .meeting-object-height {
+  --object-height-color: #afc0ff;
+}
+.meeting-object-height .meeting-height-key::before,
+.meeting-height-key.meeting-object-height::before {
+  border-color: var(--object-height-color);
+  border-top-style: dashed;
+}
+.meeting-height-change {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.meeting-height-change strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 .meeting-plot {
   height: clamp(138px, 22vh, 235px);
   height: clamp(118px, 20dvh, 235px);
@@ -216,20 +265,32 @@
 .meeting-plot line {
   stroke: var(--line);
 }
-.meeting-plot path {
+.meeting-plot path,
+.track .meeting-trace {
   fill: none;
   stroke: var(--green);
-  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+.meeting-plot path.meeting-object-height,
+.track .meeting-trace.meeting-object-height {
+  stroke: var(--object-height-color);
+  stroke-dasharray: 6 3;
 }
 .meeting-plot .meeting-guide {
   stroke: var(--ink);
   stroke-dasharray: 3 3;
   opacity: 0.72;
 }
-.meeting-plot circle {
+.meeting-plot circle,
+.track .meeting-dot {
   fill: var(--green);
   stroke: var(--paper);
   stroke-width: 1.5;
+}
+.meeting-plot circle.meeting-object-height,
+.track .meeting-dot.meeting-object-height {
+  fill: var(--object-height-color);
 }
 .meeting-plot .meeting-guide-name {
   fill: var(--ink);

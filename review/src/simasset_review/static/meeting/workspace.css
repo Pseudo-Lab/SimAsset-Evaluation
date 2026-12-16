@@ -707,3 +707,93 @@ button:disabled {
 #exit {
   white-space: nowrap;
 }
+
+/* Discussion keeps the two sources independently scrollable. */
+#info .op-byline .op-author {
+  margin-right: auto;
+}
+#info .pin-opinion {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+}
+#info .pin-opinion[aria-pressed='true'] {
+  color: var(--green);
+  border-color: currentColor;
+}
+#info .read-switch {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 44px;
+  gap: 4px;
+}
+#info .read-switch .tabs {
+  gap: clamp(8px, 1vw, 16px);
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+#info .read-switch .tabs button {
+  white-space: nowrap;
+}
+#info .pinned-opinions {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  height: 55vh;
+}
+#info .pinned-opinions .op-row {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 0 5px 12px 0;
+}
+#info .pinned-opinions .op-byline {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding: 10px 0 4px;
+}
+#info .discussion-note {
+  display: grid;
+  gap: 12px;
+  padding: 14px 0;
+}
+.discussion-note label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.discussion-note :is(select, textarea) {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 9px;
+  width: 100%;
+  font: inherit;
+  font-weight: 400;
+}
+.discussion-note textarea {
+  line-height: 1.6;
+  resize: vertical;
+}
+.discussion-note .line {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.discussion-note .line button {
+  color: var(--green);
+  padding-left: 0;
+}
+.note-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.note-actions button {
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+}
+.note-actions .to-form {
+  color: var(--on);
+  background: var(--green);
+}

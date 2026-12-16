@@ -54,6 +54,55 @@ export function chartData(channel, series) {
   );
   return { columns: keys, values, units: keys.map((k) => series.units[k]) };
 }
+
+const hasMillimeters = (chart, column) =>
+  chart?.columns?.[0] === 't' &&
+  chart.units?.[0] === 's' &&
+  chart.units[chart.columns.indexOf(column)] === 'mm';
+
+export function mergePickHeights(pick, asset) {
+  if (!hasMillimeters(asset, 'z')) return pick;
+  if (!pick) return asset;
+  // A valid pick bundle records the same samples in both CSVs.
+  if (
+    !hasMillimeters(pick, 'grip_z_mm') ||
+    pick.values.length !== asset.values.length ||
+    !pick.values.every((row, i) => row[0] === asset.values[i][0])
+  ) {
+    return pick;
+  }
+
+  const z = asset.columns.indexOf('z');
+  const afterGrip = pick.columns.indexOf('grip_z_mm') + 1;
+  const insertHeight = (row, height) => [...row.slice(0, afterGrip), height, ...row.slice(afterGrip)];
+  return {
+    columns: insertHeight(pick.columns, 'z'),
+    units: insertHeight(pick.units, 'mm'),
+    values: pick.values.map((row, i) => insertHeight(row, asset.values[i][z])),
+  };
+}
+
+export function heightDifference(a, b, index) {
+  const first = a?.[index];
+  const second = b?.[index];
+  return Number.isFinite(first) && Number.isFinite(second) ? second - first : null;
+}
+
+export function tracePath(rows, index, x, y) {
+  let path = '';
+  let linked = false;
+  for (const [i, row] of rows.entries()) {
+    if (!Number.isFinite(row[index])) {
+      linked = false;
+      continue;
+    }
+    path += (linked ? 'L' : 'M') + x(row[0]).toFixed(2) + ' ' + y(row[index]).toFixed(2);
+    if (!linked && !Number.isFinite(rows[i + 1]?.[index])) path += 'h0';
+    linked = true;
+  }
+  return path;
+}
+
 export function displayMetrics(kind, metrics) {
   const out = [];
   for (const [key, title] of specs[kind]) {

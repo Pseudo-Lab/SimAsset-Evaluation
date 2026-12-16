@@ -14,8 +14,8 @@ def asset_paths(html):
 
 def test_first_reload_uses_current_assets_with_legacy_cache(tmp_path):
     # Model a browser that reuses any previously cached static URL on reload.
-    cache = {f'/static/{path.name}': b'cached old response'
-             for path in api.STATIC_DIR.iterdir() if path.is_file()}
+    cache = {f'/static/{path.relative_to(api.STATIC_DIR).as_posix()}': b'cached old response'
+             for path in api.STATIC_DIR.rglob('*') if path.is_file()}
     app = api.create_app(Settings(tmp_path, 'unused'))
     with TestClient(app) as client:
         page = client.get('/?lang=en')
@@ -37,7 +37,7 @@ def test_first_reload_uses_current_assets_with_legacy_cache(tmp_path):
             assert path not in cache
             response = client.get(path)
             assert response.status_code == 200
-            name = path.rsplit('/', 1)[-1]
+            name = path.split('/', 3)[-1]
             assert response.content == (api.STATIC_DIR/name).read_bytes()
             visited.add(path)
             if name.endswith(('.js', '.mjs')):
@@ -45,9 +45,9 @@ def test_first_reload_uses_current_assets_with_legacy_cache(tmp_path):
                 imports = re.findall(r'''\b(?:from|import)\s+['"](\./[^'"]+)['"]''', response.text)
                 paths.update(urljoin(path, entry) for entry in imports)
 
-        assert len({path.rsplit('/', 1)[0] for path in visited}) == 1
-        assert {'i18n.mjs', 'reviewer-session.mjs', 'unicode.mjs', 'view-model.mjs'} <= {
-            path.rsplit('/', 1)[-1] for path in visited
+        assert len({path.split('/', 3)[2] for path in visited}) == 1
+        assert {'i18n.mjs', 'reviewer-session.mjs', 'unicode.mjs', 'view-model.mjs', 'meeting/discussion.mjs'} <= {
+            path.split('/', 3)[-1] for path in visited
         }
         assert client.get('/static/app.js').status_code == 200
 

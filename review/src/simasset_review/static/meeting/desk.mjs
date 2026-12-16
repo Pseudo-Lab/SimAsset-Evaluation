@@ -1,6 +1,8 @@
+import { checkFiles } from './side.mjs';
+import { togglePin, noteKey, renderNote } from './discussion.mjs';
 import { $, btn, esc, icon, fact, name, nameRun } from './ui.mjs';
 import { checkedRun, namedMark, preferredRun, samePublication } from './evidence.mjs';
-import { chartData, displayMetrics } from './metrics.mjs';
+import { chartData, displayMetrics, mergePickHeights } from './metrics.mjs';
 import { mountPlot } from './plot.mjs';
 import { player } from './player.mjs';
 import { createComparison } from './comparison.mjs';
@@ -30,9 +32,12 @@ let meeting = false,
 let caseTask,
   runTask,
   filter = 'all',
-  summary = false,
   scroll = 0,
   checking = false;
+const drafts = new Map();
+let pins = [],
+  panel = 'all',
+  canRecord = false;
 const queueTask = new AbortController();
 const count = (r) => Object.values(r.outcomes).reduce((a, b) => a + b, 0);
 const ratio = (r) => r.outcomes.fail / count(r);
@@ -90,6 +95,7 @@ async function queue() {
 function resetRun() {
   runTask?.abort();
   comparison?.destroy();
+  if (verified?.sideURL) URL.revokeObjectURL(verified.sideURL);
   pair?.destroy();
   if (plot) {
     plot.disposed = true;
@@ -106,6 +112,7 @@ function resetRun() {
 function clearCase() {
   caseTask?.abort();
   resetRun();
+  pins = [];
   shared = decision = run = null;
   $('info').replaceChildren();
   $('center').prepend($('picker'));
@@ -136,12 +143,13 @@ async function recheck() {
     checking = false;
   }
 }
-async function choose(row, restoreId) {
+async function choose(row, resume) {
   clearCase();
   selected = row;
   const task = (caseTask = new AbortController());
   filter = 'all';
-  summary = false;
+  panel = 'all';
+  pins = [];
   list();
   $('stage').textContent = '공개된 근거를 확인하고 있습니다.';
   try {
@@ -149,6 +157,7 @@ async function choose(row, restoreId) {
     if (task.signal.aborted) return;
     shared = fresh.shared;
     decision = fresh.decision;
+    canRecord = !!fresh.canRecord;
     if (
       !shared.outcomes ||
       !shared.runs?.length ||
@@ -172,7 +181,28 @@ async function choose(row, restoreId) {
     $('meet').onclick = () => setMeeting(!meeting);
     layout();
     $('info').scrollTop = 0;
-    select(shared.runs.find((r) => r.run_id === restoreId) ?? preferredRun(shared));
+    if (resume) {
+      pins = (resume.ids || []).flatMap((id) => {
+        const fresh = (shared.opinions || []).filter((o) => o.reviewer_id === id);
+        return fresh.length === 1 ? fresh : [];
+      });
+      panel = resume.panel === 'pins' && !pins.length ? 'all' : resume.panel;
+      filter = resume.filter;
+    }
+    await select(shared.runs.find((r) => r.run_id === resume?.id) ?? preferredRun(shared));
+    if (!task.signal.aborted && resume?.id === run?.run_id && meeting && pair) {
+      if (!resume.dual) compare(false);
+      else {
+        if (!comparison) compare(true);
+        for (const value of resume.times)
+          if (value.channel < 2)
+            comparison.setPoint(value.slot, {
+              run_id: run.run_id,
+              seconds: value.seconds,
+              artifact_id: value.channel === 0 ? verified.v : verified.c,
+            });
+      }
+    }
   } catch {
     if (!task.signal.aborted) unavailable();
   }
@@ -206,19 +236,69 @@ function compare(on) {
     pair.pause();
     $('comparison').hidden = false;
     comparison = createComparison($('comparison'), {
-      urls: pair.urls,
+      urls: [...pair.urls, verified.sideURL],
       run: verified,
       scenes: verified.marks,
       initialTime: pair.time(),
       zoom: $('pair').classList.contains('zoom'),
     });
     comparison.setSeries(plot.series);
+    if (verified.detail) sideLoader(verified, comparison);
   }
   $('comparison').hidden = !on;
   $('single').hidden = on;
   $('dual').setAttribute('aria-pressed', on);
   $('same').setAttribute('aria-pressed', !on);
   $('center').scrollTop = 0;
+}
+function sideLoader(current, view) {
+  const host = $('comparison').querySelector('.meeting-chart-head');
+  if (current.sideURL) {
+    const loaded = document.createElement('span');
+    loaded.className = 'minor';
+    loaded.textContent = '측면 연결됨';
+    host.append(loaded);
+    return;
+  }
+  const file = document.createElement('input');
+  file.type = 'file';
+  file.accept = '.json,.mp4';
+  file.multiple = true;
+  file.hidden = true;
+  const error = document.createElement('div');
+  error.className = 'minor';
+  error.setAttribute('role', 'status');
+  const load = control(
+    '측면 영상 연결',
+    () => {
+      if (!window.crypto?.subtle) {
+        error.textContent = '파일 검증은 HTTPS 또는 localhost에서 사용할 수 있습니다.';
+        return;
+      }
+      error.textContent =
+        '같은 실행의 manifest.json과 clip_side.mp4를 함께 선택하세요. 파일은 이 창에서만 사용합니다.';
+      file.click();
+    },
+    'meeting-align'
+  );
+  load.title = '로컬 manifest.json과 clip_side.mp4 선택';
+  file.onchange = async () => {
+    load.disabled = true;
+    try {
+      const { video, fps } = await checkFiles([...file.files], current.detail);
+      if (current !== verified || view !== comparison) return;
+      current.sideURL = URL.createObjectURL(video);
+      view.attachSide(current.sideURL, fps);
+      load.textContent = '측면 연결됨';
+      error.textContent = 'B에 측면 영상을 열었습니다. A와 B의 영상 종류에서 측면을 선택할 수 있습니다.';
+    } catch {
+      file.value = '';
+      load.disabled = false;
+      error.textContent = '이 실행과 일치하는 manifest.json과 clip_side.mp4(최대 128 MB)를 확인하세요.';
+    }
+  };
+  host.append(load, file);
+  host.after(error);
 }
 function runLabel(r) {
   const el = document.createElement('span');
@@ -288,6 +368,19 @@ async function select(next) {
       }
     }
     if (task.signal.aborted) return;
+    if (
+      channel === 'pick' &&
+      detail.execution_status === 'completed' &&
+      next.artifacts.some((a) => a.channel === 'asset' && a.filename === 'timeseries.csv')
+    ) {
+      try {
+        const asset = chartData('asset', await json(path + '/series?channel=asset', task.signal));
+        series = mergePickHeights(series, asset);
+      } catch {
+        /* Keep only the verified gripper channel if the asset trace is unavailable. */
+      }
+    }
+    if (task.signal.aborted) return;
     const fresh = await bridge.read(selected, task.signal);
     if (task.signal.aborted) return;
     if (!samePublication(shared, fresh.shared)) {
@@ -295,7 +388,9 @@ async function select(next) {
       return;
     }
     decision = fresh.decision;
+    canRecord = !!fresh.canRecord;
     verified = checkedRun(shared, fresh.shared, selected.variant_id, next, detail);
+    if (verified && next.test_type === 'pick' && detail.source_run_id) verified.detail = detail;
     if (!verified) {
       $('stage').textContent =
         (detail.execution_status === 'skipped' ? '검사 건너뜀' : '실행 미완료') +
@@ -358,6 +453,22 @@ function opinion(item) {
   row.innerHTML =
     '<div class="line op-byline"><bdi class="op-author"></bdi><span class="badge"></span></div><p dir="auto"></p><div class="op-links"></div>';
   row.querySelector('bdi').textContent = item.reviewer_name;
+  const pinned = pins.includes(item);
+  const pin = control(
+    pinned ? '고정 해제' : '고정',
+    () => {
+      pins = togglePin(pins, item);
+      if (!pinned && pins.length === 2) panel = 'pins';
+      if (panel === 'pins' && pins.length === 0) panel = 'all';
+      renderOpinions();
+    },
+    'pin-opinion'
+  );
+  pin.setAttribute('aria-label', item.reviewer_name + ' 의견 ' + pin.textContent);
+  pin.setAttribute('aria-pressed', pinned);
+  pin.disabled = !pinned && pins.length === 2;
+  if (pin.disabled) pin.title = '고정한 의견을 하나 해제하고 선택해주세요.';
+  row.querySelector('.op-byline').append(pin);
   const verdict = row.querySelector('.badge');
   verdict.textContent = label[item.outcome];
   verdict.classList.add(item.outcome);
@@ -415,21 +526,63 @@ function renderOpinions() {
   };
   const opinions = shared.opinions ?? [],
     box = $('opinionList');
-  const showSummary = summary || !opinions.length;
+  if (panel === 'all' && !opinions.length) panel = 'summary';
   for (const [title, state] of [
-    ['의견 전문 ' + opinions.length, false],
-    ['검토 요약', true],
+    ['의견 ' + opinions.length, 'all'],
+    ['고정 ' + pins.length + '/2', 'pins'],
+    ['요약', 'summary'],
+    ['결론 초안', 'note'],
   ]) {
-    if (!state && !opinions.length) continue;
+    if (!opinions.length && (state === 'all' || state === 'pins')) continue;
     const button = control(title, () => {
-      summary = state;
+      panel = state;
       renderOpinions();
+      $('opinionList').scrollTop = 0;
     });
-    button.setAttribute('aria-pressed', state === showSummary);
+    button.setAttribute('aria-pressed', state === panel);
     host.querySelector('.tabs').append(button);
   }
-  $('opFilter').hidden = showSummary;
-  if (showSummary) {
+  $('opFilter').hidden = panel !== 'all';
+  if (panel === 'note') {
+    const row = selected,
+      publication = shared,
+      task = caseTask;
+    const key = noteKey(row);
+    if (!drafts.has(key)) drafts.set(key, bridge.draft?.(row) ?? { text: '', selection: 'continue' });
+    renderNote(
+      box,
+      drafts.get(key),
+      () => ({
+        label: runLabel(run) + ' · 시드 ' + run.seed,
+        points: comparison ? comparison.getTimes() : pair?.ready() ? [{ seconds: pair.time() }] : [],
+      }),
+      canRecord && bridge.transfer
+        ? async (draft) => {
+            const latest = await bridge.read(row, task.signal);
+            if (task.signal.aborted || !samePublication(publication, latest.shared) || !latest.canRecord)
+              throw Error();
+            await bridge.transfer(row, draft);
+          }
+        : null
+    );
+  } else if (panel === 'pins') {
+    box.classList.add('pinned-opinions');
+    if (!pins.length)
+      box.textContent = '의견에서 이름 옆의 고정을 누르면 두 사람의 의견을 비교할 수 있습니다.';
+    for (const item of pins) box.append(opinion(item));
+    if (pins.length === 1)
+      box.append(
+        control(
+          '다른 의견 고르기',
+          () => {
+            filter = 'all';
+            panel = 'all';
+            renderOpinions();
+          },
+          'link'
+        )
+      );
+  } else if (panel === 'summary') {
     if (!opinions.length) box.textContent = '현재 공개된 집계와 공통 근거만 표시합니다.';
     if (decision?.details?.memo) {
       const p = document.createElement('p');
@@ -463,7 +616,8 @@ function renderOpinions() {
       box.append(folded);
     }
   }
-  box.scrollTop = left;
+  if (panel === 'pins') box.scrollTop = 0;
+  else box.scrollTop = left;
   host.scrollTop = prior;
 }
 window.startDesk = (options) => {
@@ -490,7 +644,15 @@ window.startDesk = (options) => {
   let resume;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      resume = run?.run_id;
+      if (run)
+        resume = {
+          id: run.run_id,
+          panel,
+          filter,
+          dual: !!comparison,
+          times: comparison?.getTimes() ?? [],
+          ids: pins.map((o) => o.reviewer_id).filter(Boolean),
+        };
       clearCase();
     } else choose(selected, resume);
   });

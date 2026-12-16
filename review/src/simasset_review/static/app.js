@@ -1,3 +1,4 @@
+import {formDraft} from './meeting/discussion.mjs';
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics} from './view-model.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
@@ -618,6 +619,19 @@ function openDesk(row,writer){
     const check=()=>{if(!dialog.open||!valid())throw Error('inactive');};
     frame.contentWindow.startDesk({
       row,close,dark:document.documentElement.dataset.theme==='dark',
+      draft(item){
+        const prev=teamDrafts.get('team:'+item.round_id+':'+item.variant_id);
+        return {text:prev?.reason??'',selection:prev?.action==='confirm'&&prev.outcome?prev.outcome:'continue'};
+      },
+      async transfer(item,draft){
+        check();
+        const key='team:'+item.round_id+':'+item.variant_id;
+        teamDrafts.set(key,formDraft(teamDrafts.get(key),draft.text,draft.selection));
+        dirtyRuns.add(key);
+        close();
+        await showSharedReview(item,true);
+        if(sameSharedCase(item,sharedSelection))$('#detail').querySelector('.team-decision-form textarea')?.focus();
+      },
       async queue(offset,signal){
         check();
         return request('/api/shared-review-queue?limit=24&offset='+offset,options(signal));
@@ -629,7 +643,7 @@ function openDesk(row,writer){
           request(teamDecisionPath(item),options(signal))
         ]);
         check();
-        return {shared,decision:state.decision};
+        return {shared,decision:state.decision,canRecord:state.available&&state.can_record};
       }
     });
   };

@@ -1,5 +1,5 @@
 import { btn, esc, icon } from './ui.mjs';
-('use strict');
+import { heightDifference, tracePath } from './metrics.mjs';
 
 // The desk owns the URLs and the evidence source. This view only borrows them.
 export function createComparison(host, { urls, run, scenes, selected, initialTime, zoom }) {
@@ -11,6 +11,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     { id: run.v, label: '외형' },
     { id: run.c, label: '충돌 형상' },
   ];
+  if (urls[2]) channels.push({ id: 'local-side', label: '측면' });
   const hasMedia = (index) => Boolean(channels[index].id && typeof urls?.[index] === 'string' && urls[index]);
   const isTime = (value) => Number.isFinite(value) && value >= 0;
   const start = isTime(initialTime) ? initialTime : 0;
@@ -22,7 +23,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     pad_pen_mm: '패드 관통',
     depth_mm: '깊이',
     ball_z_mm: '공 높이',
-    z: '질량중심 높이',
+    z: '물체 질량중심 높이',
     max_pen: '최대 관통',
   };
   const marks = (scenes ?? [])
@@ -48,6 +49,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   area.innerHTML =
     '<div class="meeting-pair"></div><div class="meeting-chart">' +
     '<div class="meeting-chart-head"><h3>시계열 비교</h3><button type="button" class="meeting-range" hidden></button></div>' +
+    '<div class="meeting-height-summary" hidden></div>' +
     '<div class="meeting-plot" role="status">시계열 자료를 불러오는 중입니다.</div>' +
     '<p class="meeting-note" hidden>같은 실행에서 영상 시각에 가장 가까운 시계열 표본입니다. 정밀 동기화는 확인되지 않았습니다.</p></div>';
   const align = document.createElement('button');
@@ -59,6 +61,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   const pair = area.querySelector('.meeting-pair');
   const plot = area.querySelector('.meeting-plot');
   const chartTitle = area.querySelector('h3');
+  const heightSummary = area.querySelector('.meeting-height-summary');
   const zoomChart = area.querySelector('.meeting-range');
   const note = area.querySelector('.meeting-note');
   const panes = order.map(makePane);
@@ -220,6 +223,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       return;
     }
     releaseVideo(pane);
+    if (channel === 2) setZoom(pane, false);
     pane.channel = channel;
     pane.channelSelect.value = String(channel);
     pane.time = time;
@@ -359,7 +363,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     }
     pane.readings.title = selectedRow ? '가까운 시계열 표본 ' + clock(selectedRow[0]) : '시계열 측정 범위 밖';
     pane.readings.innerHTML = columns
-      .slice(0, 2)
+      .slice(0, columns[0].key === 'grip_z_mm' && columns[1]?.key === 'z' ? 3 : 2)
       .map(({ label, index, unit }) => {
         const value = selectedRow?.[index];
         const display = Number.isFinite(value)
@@ -386,8 +390,28 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       ? '둘 다 충돌 형상으로 보기'
       : '둘 다 외형으로 보기';
     const metric = columns[0];
+    const isPick = metric?.key === 'grip_z_mm';
+    const traces = isPick
+      ? columns.filter(({ key }) => key === 'grip_z_mm' || key === 'z')
+      : columns.slice(0, 1);
     const unit = metric?.unit === 'count' ? '개' : metric?.unit;
-    chartTitle.textContent = metric ? metric.label + (unit ? ' (' + unit + ')' : '') : '시계열 비교';
+    const metricTitle = metric ? metric.label + (unit ? ' (' + unit + ')' : '') : '시계열 비교';
+    chartTitle.textContent = isPick ? '높이 비교 (mm)' : metricTitle;
+    heightSummary.hidden = !isPick;
+    if (isPick) {
+      heightSummary.innerHTML = traces
+        .map(({ label, index, key }) => {
+          const difference = heightDifference(samples[0], samples[1], index);
+          const sign = difference > 0 ? '+' : '';
+          const display = difference === null ? '—' : sign + Number(difference.toPrecision(4)) + ' mm';
+          const style = key === 'z' ? ' meeting-object-height' : '';
+          return (
+            `<div class="meeting-height-item${style}"><span class="meeting-height-key">${esc(label)}</span>` +
+            `<span class="meeting-height-change">A → B <strong>${esc(display)}</strong></span></div>`
+          );
+        })
+        .join('');
+    }
     zoomChart.hidden = !bound || (!interval && !frameInterval());
     zoomChart.setAttribute('aria-pressed', String(Boolean(interval)));
     zoomChart.textContent = interval
@@ -406,19 +430,20 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       return;
     }
     const [from, to] = interval ?? bound;
-    const index = metric.index;
     const visible = series.values.filter((row) => row[0] >= from && row[0] <= to);
-    const valid = visible.filter((row) => Number.isFinite(row[index]));
-    if (!valid.length) {
+    let low = Infinity,
+      high = -Infinity;
+    for (const row of visible) {
+      for (const { index } of traces) {
+        if (!Number.isFinite(row[index])) continue;
+        low = Math.min(low, row[index]);
+        high = Math.max(high, row[index]);
+      }
+    }
+    if (!Number.isFinite(low)) {
       plot.textContent = '선택한 구간에 이 측정값이 없습니다.';
       plot.setAttribute('role', 'status');
       return;
-    }
-    let low = Infinity,
-      high = -Infinity;
-    for (const row of valid) {
-      low = Math.min(low, row[index]);
-      high = Math.max(high, row[index]);
     }
     const pad = high === low ? Math.max(Math.abs(low) * 0.02, 0.1) : (high - low) * 0.08;
     low -= pad;
@@ -432,9 +457,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     const x = (time) => left + ((time - from) / (to - from || 1)) * (right - left);
     const y = (value) => bottom - ((value - low) / (high - low)) * (bottom - top);
     const fmt = (value) => Number(value.toPrecision(4));
-    let grid = '',
-      curve = '',
-      linked = false;
+    let grid = '';
     for (let i = 0; i <= 4; i++) {
       const value = low + ((high - low) * i) / 4,
         at = y(value);
@@ -478,17 +501,21 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
         Number(time.toFixed(2)) +
         '</text>';
     }
-    for (const row of visible) {
-      if (!Number.isFinite(row[index])) {
-        linked = false;
-        continue;
-      }
-      curve += (linked ? 'L' : 'M') + x(row[0]).toFixed(2) + ' ' + y(row[index]).toFixed(2);
-      linked = true;
-    }
+    const curves = traces
+      .map(
+        ({ index, key }) =>
+          '<path class="' +
+          (isPick && key === 'z' ? 'meeting-object-height' : '') +
+          '" d="' +
+          tracePath(visible, index, x, y) +
+          '"/>'
+      )
+      .join('');
     const guides = samples
       .map((sample, i) => {
-        if (!sample || !Number.isFinite(sample[index]) || sample[0] < from || sample[0] > to) return '';
+        if (!sample || sample[0] < from || sample[0] > to) return '';
+        const observed = traces.filter(({ index }) => Number.isFinite(sample[index]));
+        if (!observed.length) return '';
         const at = x(sample[0]),
           other = samples[1 - i];
         const separate = other && Math.abs(x(other[0]) - at) < 76;
@@ -504,11 +531,18 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
           '" y2="' +
           bottom +
           '"/>' +
-          '<circle cx="' +
-          at +
-          '" cy="' +
-          y(sample[index]) +
-          '" r="4"/>' +
+          observed
+            .map(
+              ({ index, key }) =>
+                '<circle class="' +
+                (isPick && key === 'z' ? 'meeting-object-height' : '') +
+                '" cx="' +
+                at +
+                '" cy="' +
+                y(sample[index]) +
+                '" r="4"/>'
+            )
+            .join('') +
           '<text class="meeting-guide-name" x="' +
           textAt +
           '" y="' +
@@ -528,12 +562,10 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       ' ' +
       height +
       '" role="img" aria-label="' +
-      esc(metric.label + ' 시계열과 A, B 근접 표본') +
+      esc(traces.map(({ label }) => label).join(', ') + ' 시계열과 A, B 근접 표본') +
       '">' +
       grid +
-      '<path d="' +
-      curve +
-      '"/>' +
+      curves +
       guides +
       '<text x="' +
       (left + right) / 2 +
@@ -547,7 +579,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     columns = series
       ? series.columns
           .slice(1)
-          .map((key, i) => ({ index: i + 1, label: name[key] ?? key, unit: series.units?.[i + 1] }))
+          .map((key, i) => ({ key, index: i + 1, label: name[key] ?? key, unit: series.units?.[i + 1] }))
       : [];
     bound = series ? [series.values[0][0], series.values.at(-1)[0]] : null;
     interval = defaults.length === 2 ? frameInterval() : null;
@@ -567,5 +599,20 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     panes.forEach(releaseVideo);
     area.remove();
   }
-  return { destroy, setSeries, setPoint };
+  function getTimes() {
+    return panes
+      .filter((pane) => pane.duration !== null && pane.channel >= 0)
+      .map((pane) => ({ slot: pane.slot, channel: pane.channel, seconds: pane.time }));
+  }
+  function attachSide(url, fps) {
+    if (destroyed || channels.length !== 2) return;
+    urls[2] = url;
+    run.rates[2] = fps;
+    channels.push({ id: 'local-side', label: '측면' });
+    for (const pane of panes) pane.channelSelect.add(new Option('측면', '2'));
+    const b = panes[1];
+    b.sources.value = '';
+    setVideo(b, 2, b.time);
+  }
+  return { destroy, setSeries, setPoint, getTimes, attachSide };
 }
