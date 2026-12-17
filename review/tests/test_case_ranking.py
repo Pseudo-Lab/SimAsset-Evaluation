@@ -305,7 +305,9 @@ def test_multi_stage_or_and_exclusion_share_the_same_run_constraints():
     for query in ["F4 또는 F5", "F4 or F5", "F4/F5"]:
         assert set(ids(search(rows, query, {}))) == {"lift", "carry", "both"}
     assert ids(search(rows, "F4 및 F5", {})) == ["both"]
-    assert set(ids(search(rows, "F4를 제외하고 F5", {}))) == {"both", "carry"}
+    # A mixed exclusion cannot silently become the positive F5 filter.
+    mixed = search(rows, "F4를 제외하고 F5", {})
+    assert mixed["clarification"] and not mixed["results"]
     assert set(ids(search(rows, "RG6나 RHP12에서 F4", {}))) == {"lift", "both"}
     rows[1]["s"]["runs"][1]["common_hash"] = "other"
     assert not ids(search(rows, "F4 and F5", {}))

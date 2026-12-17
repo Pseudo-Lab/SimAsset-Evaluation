@@ -14,13 +14,23 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .artifacts import ArtifactIntegrityError
+from .case_constraints import ARM_EVENTS, ARMS, COUNTS
 from .case_embeddings import Embeddings
 from .case_ranking import search
 from .case_source import Export, by_id
 
 STATIC = Path(__file__).with_name("static")
 BASE = "/api/case-search"
-FILTERS = {"test", "event", "team", "personal", "condition", "reviewer", "evidence", "channel", "threshold", "op"}
+CHOICES = {
+    "scope": {"history", "reason", "cited"},
+    "subject": {"team", "personal"},
+    "simulator": {"isaac"},
+    "not_event": {"true"},
+    "not_team": {"pass", "fail", "inconclusive", "pending"},
+    **{key: ARM_EVENTS for key in ARMS},
+}
+FILTERS = {"test", "event", "team", "personal", "condition", "reviewer", "evidence",
+           "channel", "threshold", "op"} | COUNTS | CHOICES.keys()
 
 
 class SearchRequest(BaseModel):
@@ -32,10 +42,11 @@ class SearchRequest(BaseModel):
     @field_validator("filters")
     @classmethod
     def known_filters(cls, filters):
-        suppressed = {"not_team", "not_event", "simulator"}
-        if any((key not in FILTERS and (key not in suppressed or value)) or len(value) > 128
-               for key, value in filters.items()):
-            raise ValueError("Unknown search filter")
+        for key, value in filters.items():
+            if key not in FILTERS or len(value) > 128:
+                raise ValueError("Unknown search filter")
+            if value and key in CHOICES and value not in CHOICES[key]:
+                raise ValueError("Invalid filter option")
         return filters
 
 
@@ -73,14 +84,18 @@ def register(app, source, state):
     @app.post(BASE)
     def query(data: SearchRequest, request: Request):
         check = source.scope(request) if source.mode == "database" else None
-        rows = source.read(request)
+        rows = source.read(request, initial_scope=check) if check is not None else source.read(request)
         lookup = by_id(rows)
-        scores = None
         status = "disabled"
-        if data.semantic and data.query.strip() and rows:
-            scores = semantic.scores(rows, data.query)
+
+        def rank_prose(visible, query):
+            nonlocal status
+            scores = semantic.scores(visible, query)
             status = "active" if scores is not None else "unavailable"
-        payload = search(rows, data.query.strip(), data.filters, scores)
+            return scores
+
+        rank = rank_prose if data.semantic and data.query.strip() else None
+        payload = search(rows, data.query.strip(), data.filters, rank)
         # A session can expire or a round can reopen while the provider is responding.
         if check is not None and check != source.scope(request):
             raise HTTPException(403, "공개 상태가 달라졌습니다. 평가자를 다시 확인해주세요.")

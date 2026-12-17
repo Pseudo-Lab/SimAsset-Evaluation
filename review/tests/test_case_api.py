@@ -10,7 +10,7 @@ from test_shared_reviews import database, selected
 from test_reviewer_session import client
 
 
-def test_case_access_tracks_publication_and_files(database, client, selected, case):
+def test_case_access_tracks_publication_and_files(database, client, selected, case, monkeypatch):
     variant, path, run, manifest = case
     manifest = recorder_manifest(manifest)
     a, b, outsider = selected
@@ -54,15 +54,28 @@ def test_case_access_tracks_publication_and_files(database, client, selected, ca
     last = fingerprint()
     assert listing(a)[0]["team_outcome"] == "pass"
     assert client.get(detail, headers=a).json()["team"]["details"]["evidence"][0]["artifact_id"] == ref
-    with database.connect() as conn:
-        conn.execute("UPDATE asset_review_rounds SET publication_held=true WHERE round_id=%s",
-                     (manifest["round_id"],))
+    # Simulate an operator holding the publication while a video is verified.
+    from simasset_review import case_source
+    verify = case_source.verified_artifact_path
+
+    def hold_after_hash(*args):
+        path = verify(*args)
+        with database.connect() as conn:
+            conn.execute("UPDATE asset_review_rounds SET publication_held=true WHERE round_id=%s",
+                         (manifest["round_id"],))
+        return path
+
+    with monkeypatch.context() as patch:
+        patch.setattr(case_source, "verified_artifact_path", hold_after_hash)
+        assert client.get(link, headers=a).status_code == 404
     assert last != fingerprint()
     assert not listing(a)
     assert client.get(link, headers=a).status_code == 404
     with database.connect() as conn:
         conn.execute("UPDATE asset_review_rounds SET publication_held=false WHERE round_id=%s",
                      (manifest["round_id"],))
+    assert listing(b)[0]["id"] == run["variant_id"]
+    assert client.get(link, headers=a).status_code == 200
     open_round(database, {**manifest,"round_id":manifest["round_id"]+"-2"})
     assert not listing(a)
     assert client.get(detail, headers=b).status_code == 404
@@ -154,6 +167,9 @@ def test_semantic_failure_keeps_keyword_results(tmp_path, monkeypatch):
             return http.post("/api/case-search", json={"query": "slipping", "semantic": semantic}).json()
         base = search_cases(False)
         assert base["results"] and not calls
+        for query in ("팀 불통과", "D00048", "두 그리퍼 모두 F4", "팀 통과 또는 팀 보류", "실패"):
+            local = http.post("/api/case-search", json={"query": query, "semantic": True}).json()
+            assert local["semantic_status"] == "disabled" and not calls
         for _ in range(2):
             response = search_cases(True)
             assert response["semantic_status"] == "unavailable"

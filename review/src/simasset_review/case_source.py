@@ -101,9 +101,13 @@ class Export:
         return [self.lookup[variant]] if variant in self.lookup else []
 
     def thumbnail(self, row, hit):
-        ids = {p["artifact_id"] for p in citations(row)}
+        ids = set(hit.get("cited_artifact_ids", []))
+        if not ids and not hit.get("citation_only"):
+            ids = {p["artifact_id"] for p in citations(row)}
         matched = set(hit["run_ids"])
         for run in sorted(row["s"]["runs"], key=lambda r: r["run_id"] not in matched):
+            if matched and run["run_id"] not in matched:
+                continue
             for file in sorted(run["artifacts"], key=lambda f: f["filename"] != "clip_visual.mp4"):
                 aid = file["artifact_id"]
                 if aid in ids and (row["id"], aid) in self.thumbnails:
@@ -138,7 +142,7 @@ class PublishedCases:
                         "WHERE d.variant_id=t.variant_id AND d.round_id=t.round_id)"
                         if has_decision_schema(conn) else "NULL")
             query = ("SELECT " + decision + " AS decision,t.variant_id::text AS id,t.round_id,p.review_ids,r.publication_held,"
-                     "r.closed_at,p.frozen_at " + SHARED_TARGETS)
+                     "r.closed_at,p.frozen_at,t.asset_hash,r.rubric_version " + SHARED_TARGETS)
             args = [reviewer]
             if variant:
                 query += " AND t.variant_id=%s"
@@ -149,8 +153,10 @@ class PublishedCases:
             return reviewer, {k: v for k, v in result.items() if v["closed_at"]
                               and not v["publication_held"] and len(v["review_ids"] or []) >= 2}
 
-    def read(self, request, variant=None):
-        viewer, permitted = self.scope(request, variant)
+    def read(self, request, variant=None, *, initial_scope=None):
+        # Reuse only the start-of-request check. Always authorize the
+        # underlying query independently and check again after reading.
+        viewer, permitted = initial_scope if initial_scope is not None else self.scope(request, variant)
         if not permitted:
             return []
         # Otherwise an older round for one variant can consume another variant's slot.
@@ -205,10 +211,14 @@ class PublishedCases:
     def file(self, request, variant, aid, thumbnail):
         if thumbnail:
             return None
-        rows = self.read(request, variant)
+        start = self.scope(request, variant)
+        rows = self.read(request, variant, initial_scope=start)
         if not rows or not any(p["artifact_id"] == aid for p in citations(rows[0])):
             return None
         with self.settings.connect() as conn:
             record = find_artifacts(conn, [UUID(aid)]).get(aid)
         if record:
-            return verified_artifact_path(self.settings.state/"objects", record)
+            path = verified_artifact_path(self.settings.state/"objects", record)
+            # A round can be put on hold while a large file is being hashed.
+            if start == self.scope(request, variant):
+                return path
