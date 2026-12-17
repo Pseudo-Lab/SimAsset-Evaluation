@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { artifactKind, evidenceFor, parseTimeseries, sampleAt, timeKey, videoTime } from '../src/simasset_review/static/cases/evidence.mjs';
+import { name } from '../src/simasset_review/static/meeting/ui.mjs';
+
+test('the meeting and search screens share asset labels', () => {
+  assert.equal(name({ asset: 'palatial_d00048-bottle-container' }), '병 모양 용기');
+  assert.equal(name({ asset: 'libero_simple_rack_sim' }), '선반');
+  assert.equal(name({ asset: 'palatial_000256-test' }), '주황색 호이스트');
+});
+
+test('a reference must match the exact recording and run', () => {
+  const file = { artifact_id: 'a', filename: 'clip_visual.mp4', artifact_type: 'video' };
+  const run = { run_id: 'a', artifacts: [file], condition: 'rg6', seed: 0 };
+  const detail = { s: { runs: [run, { run_id: 'b', artifacts: [] }] } };
+  const ref = { artifact_id: 'a', run_id: 'a', seconds: 0 };
+  const refs = [ref, ...[{ run_id: 'b' }, { seed: 1 }, { condition: 'rhp' }, { artifact_id: 'b' },
+    { filename: 'clip_collision.mp4' }].map(delta => ({ ...ref, ...delta }))];
+  const [first, ...invalid] = evidenceFor(detail, refs);
+  assert.equal(first.kind, 'visual');
+  assert.ok(invalid.every(e => !e.kind && !e.file));
+  assert.notEqual(timeKey(ref), timeKey({ ...ref, seconds: null }));
+  assert.equal(artifactKind({ filename: 'plot.png' }), 'image');
+});
+
+test('zero, missing times, rounded ends and invalid points are distinct', () => {
+  assert.equal(videoTime(0, 1), 'valid');
+  assert.equal(videoTime(null, 1), 'untimed');
+  assert.equal(videoTime(0, NaN), 'pending');
+  assert.equal(videoTime(4.967, 4.966667), 'edge');
+  assert.equal(videoTime(13.505, 9.85), 'outside');
+  assert.equal(videoTime(12.162, 10.383333), 'outside');
+});
+
+test('only exact time series samples are marked and missing metrics stay missing', () => {
+  const { rows } = parseTimeseries('t,value\n7.070,0\n7.090,\n');
+  assert.deepEqual(sampleAt(rows, 7.07), [7.07, 0]);
+  assert.deepEqual(sampleAt(rows, 7.09), [7.09, null]);
+  assert.equal(sampleAt(rows, 7.08), null);
+  assert.throws(() => parseTimeseries('t,value\n2,0\n1,0'));
+  assert.throws(() => parseTimeseries('t,value,value\n1,3,3'));
+});

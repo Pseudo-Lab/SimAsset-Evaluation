@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>SimAsset · 사례 검색</title>
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/cases/style.css">
+  <script type="module" src="/static/cases/app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#search-input" data-label="skipSearch">검색으로 이동</a>
+  <header class="masthead">
+    <a class="brand" href="/" aria-label="SimAsset">
+      <svg viewBox="0 0 32 36" width="30" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <path d="m16 2 14 8v16l-14 8L2 26V10Z"/><path d="m2 10 14 8 14-8M16 18v16M9 6l14 8"/>
+      </svg>SimAsset
+    </a>
+    <nav aria-label="작업 공간" data-aria="workspace">
+      <a href="/" id="review-home" data-label="myReview" hidden>내 평가</a>
+      <a href="/case-search" aria-current="page" data-label="title">사례 검색</a>
+    </nav>
+    <div class="preferences">
+      <span id="round" data-label="round">1회차</span>
+      <button type="button" id="language" aria-label="English">EN</button>
+      <button type="button" id="theme" aria-label="라이트 테마">☼</button>
+    </div>
+  </header>
+
+  <main>
+    <h1 class="visually-hidden" data-label="title">사례 검색</h1>
+    <section id="search-view" aria-label="사례 검색" data-aria="title">
+      <form id="search-form" role="search">
+        <div class="search-field">
+          <button id="submit-search" type="submit" data-aria="search" aria-label="검색"></button>
+          <input id="search-input" name="query" type="search" maxlength="400" placeholder="에셋 이름, ID 또는 관찰한 현상 검색" data-placeholder="placeholder" data-aria="search" aria-label="검색" autocomplete="off" spellcheck="false">
+          <kbd id="shortcut" aria-hidden="true">/</kbd>
+        </div>
+        <div class="filter-row" id="filters"></div>
+        <div id="conditions" class="condition-bar" hidden></div>
+        <div id="clarification" class="clarification" hidden></div>
+      </form>
+
+      <div class="workspace">
+        <aside class="rail" aria-labelledby="result-heading">
+          <div class="rail-head">
+            <div><h2 id="result-heading" data-label="results">검색 결과</h2><p id="result-count" aria-live="polite"></p></div>
+            <select id="sort" data-aria="sort" aria-label="정렬"></select>
+          </div>
+          <div id="results" class="results-list"></div>
+        </aside>
+        <article id="detail" class="detail" aria-label="사례 상세" data-aria="detail"></article>
+      </div>
+    </section>
+
+    <section id="compare-view" class="comparison" aria-label="근거 비교" data-aria="compare" hidden></section>
+  </main>
+</body>
+</html>
