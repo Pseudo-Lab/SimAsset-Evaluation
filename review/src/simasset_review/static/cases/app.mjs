@@ -1,7 +1,7 @@
 import { $, esc, icon, name as koreanName } from '../meeting/ui.mjs';
 import { ReviewerSession } from '../reviewer-session.mjs';
 import { words, filters, metrics } from './labels.mjs';
-import { evidenceFor, isTime, mountEvidence, timeKey } from './evidence.mjs';
+import { evidenceFor, isTime, mountEvidence, timeKey, matchesEvidence } from './evidence.mjs';
 
 const API = '/api/case-search';
 const database = document.querySelector('meta[name="case-source"]')?.content === 'database';
@@ -197,7 +197,8 @@ function drawConditions() {
   clarification.replaceChildren();
   clarification.hidden = !searchResult || !/^(실패|fail(?:ure|ed)?)\s*[?.!]*$/i.test(query.trim());
   if (!searchResult) return;
-  const detected = Object.entries(searchResult.inferred || {});
+  const detected = Object.entries(searchResult.inferred || {}).filter(([key]) =>
+    !['op', 'threshold', 'not_event'].includes(key));
   const descriptions = lang === 'en' ? searchResult.applied_en || [] : searchResult.applied || [];
   const applied = Object.entries(filterValues)
     .filter(([key, value]) => value && primaryFilters.concat(secondaryFilters).includes(key));
@@ -212,9 +213,17 @@ function drawConditions() {
     const chip = document.createElement('span');
     chip.className = 'chip';
     const numericEvent = key === 'event' && ['peak20', 'turn90'].includes(value);
-    const translated = { not_team: 'notTeam', not_event: 'notEvent', simulator: 'isaac' }[key];
-    chip.textContent = translated ? text(translated) : key === 'reviewer' ?
-      discoveredReviewers.find((reviewer) => reviewer.id === value)?.name || value : optionLabel(key, value);
+    let caption = optionLabel(key, value);
+    if (key === 'reviewer') caption = discoveredReviewers.find(r => r.id === value)?.name || value;
+    if (key === 'simulator') caption = text('isaac');
+    if (key === 'not_team') caption = text('notTeam') + ' · ' + optionLabel('team', value);
+    if (key === 'team' || key === 'personal') caption = bilingual(filters[key].label) + ' · ' + caption;
+    if (key === 'event') {
+      const join = value.includes('+') ? [' 및 ', ' and '] : [' 또는 ', ' or '];
+      caption = value.split(/[+|]/).map(stage => optionLabel(key, stage)).join(bilingual(join));
+      if (effective('not_event')) caption = text('notEvent') + ' · ' + caption;
+    }
+    chip.textContent = caption;
     if (numericEvent) {
       chip.textContent += ' ' + (effective('op') || '>') + ' ' +
         (effective('threshold') || (value === 'peak20' ? 20 : 90)) + (value === 'peak20' ? ' mm' : '°');
@@ -421,16 +430,16 @@ function defaultEvidence(row) {
   const team = teamEvidence(row);
   const channel = effective('channel');
   const timeRequired = effective('evidence') === 'timed';
-  const inScope = (item) => item.kind && (!channel || channel === item.kind) &&
-    (!timeRequired || isTime(item.point.seconds));
+  if (effective('evidence') === 'none') return;
+  const inScope = item => matchesEvidence(item, matching, channel, timeRequired);
   const available = [...personal, ...team].filter(inScope);
   const pick = (items) => items.find((item) => item.kind === 'visual') ?? items[0];
-  if (matching?.team_match && team.some(inScope)) return pick(team.filter(inScope));
-  const narrowed = available.filter((item) =>
-    (!matching?.run_ids.length || matching.run_ids.includes(item.run.run_id)) &&
-    (!matching?.reviewers.length || matching.reviewers.includes(item.owner))
-  );
-  if (matching?.run_ids.length || matching?.reviewers.length || channel || timeRequired) return pick(narrowed);
+  if (matching?.team_match && !effective('personal') && !effective('reviewer') && team.some(inScope)) {
+    return pick(team.filter(inScope));
+  }
+  if (matching?.run_ids.length || matching?.reviewers.length || channel || timeRequired) {
+    return pick(available.filter(item => !matching?.reviewers.length || matching.reviewers.includes(item.owner)));
+  }
   const grouped = new Map();
   personal.forEach((item) => {
     if (!inScope(item)) return;
@@ -842,6 +851,7 @@ function refresh() {
 function drawInterface() {
   document.documentElement.lang = lang;
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('round').hidden = database;
   document.title = 'SimAsset · ' + text('title');
   $('review-home').hidden = !database;
   if (!database) document.querySelector('.brand').href = '/case-search';

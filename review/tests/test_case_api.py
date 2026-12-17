@@ -94,3 +94,68 @@ def test_passages_cached_queries_ephemeral(tmp_path, monkeypatch):
     monkeypatch.setattr(client, "request", unavailable)
     assert client.scores([row], "new question") is None
     assert Embeddings(None, cache).scores([row], "sliding") is None
+
+
+def test_snapshot_rejects_replaced_evidence_and_wrong_asset(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from simasset_review.case_api import register
+    from simasset_review.case_source import Export, digest
+
+    variant, aid = str(uuid4()), str(uuid4())
+    clip = tmp_path / "example.mp4"
+    clip.write_bytes(b"example")
+    # Minimal offline index; replace only the disposable copy between requests.
+    source = Export.__new__(Export)
+    source.files = {(variant, aid): (clip, digest(clip))}
+    app = FastAPI()
+    register(app, source, tmp_path)
+    url = f"/api/case-search/{variant}/artifacts/{aid}"
+    with TestClient(app) as http:
+        assert http.get(url).content == b"example"
+        assert http.get(url.replace(variant, str(uuid4()))).status_code == 404
+        clip.write_bytes(b"changed")
+        assert http.get(url).status_code == 409
+        clip.unlink()
+        assert http.get(url).status_code == 409
+
+
+def test_semantic_failure_keeps_keyword_results(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from simasset_review.case_api import register
+
+    class Source:
+        mode = "snapshot"
+
+        def read(self, request):
+            return [{"id": "cup", "team": None, "s": {
+                "asset": "libero_white_bowl_sim", "runs": [], "outcomes": {"pass": 1},
+                "opinions": [{"reviewer_id": "a", "reviewer_name": "Reviewer",
+                              "memo": "Slipping", "outcome": "pass", "evidence_points": []}]
+            }}]
+
+        def thumbnail(self, row, item):
+            return None
+
+    calls = []
+
+    def outage(self, texts):
+        calls.append(1)
+        raise TimeoutError
+
+    monkeypatch.setattr(Embeddings, "request", outage)
+    monkeypatch.setenv("SIMASSET_CASE_OPENAI", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder")
+    app = FastAPI()
+    register(app, Source(), tmp_path)
+    with TestClient(app) as http:
+        def search_cases(semantic):
+            return http.post("/api/case-search", json={"query": "slipping", "semantic": semantic}).json()
+        base = search_cases(False)
+        assert base["results"] and not calls
+        for _ in range(2):
+            response = search_cases(True)
+            assert response["semantic_status"] == "unavailable"
+            assert response["results"] == base["results"]
+        assert len(calls) == 1

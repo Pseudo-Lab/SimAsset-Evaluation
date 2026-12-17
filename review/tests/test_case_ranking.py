@@ -282,3 +282,40 @@ def test_exact_korean_display_name_restores_only_that_asset_with_filters_still_a
                      opinions=[review("a", "pass", "빨간 그릇을 담는 바구니")], team={"outcome": "pass"})
     assert ids(search([named, other], "빨간 그릇", {}, {("other", "a"): 0.99})) == ["target"]
     assert ids(search([named, other], "빨간 그릇", {"team": "pass"})) == []
+
+
+def test_full_file_name_and_display_name_constrain_other_conditions():
+    a = make_row("white", "libero_white_bowl_sim", [picks("a", "rg6_160", "F4")])
+    a["s"]["display_name_ko"] = "흰 그릇"
+    b = make_row("red", "libero_red_bowl_sim", [picks("b", "rg6_160", "F4")])
+    b["s"]["display_name_ko"] = "그릇"
+    assert ids(search([a, b], "libero_white_bowl_sim", {})) == ["white"]
+    assert ids(search([a, b], "white_bowl F4", {})) == ["white"]
+    assert ids(search([a, b], "흰 그릇에서 F4", {})) == ["white"]
+    assert ids(search([a, b], "흰 그릇 F5", {})) == []
+    assert "white" in ids(search([a, b], "그릇 안에", {}))
+
+
+def test_multi_stage_or_and_exclusion_share_the_same_run_constraints():
+    rows = [
+        make_row("lift", "pot", [picks("l", "rg6_160", "F4")]),
+        make_row("both", "bowl", [picks("a", "rg6_160", "F4"), picks("b", "rhp12_106", "F5")]),
+        make_row("carry", "jar", [picks("c", "rhp12_106", "F5")]),
+    ]
+    for query in ["F4 또는 F5", "F4 or F5", "F4/F5"]:
+        assert set(ids(search(rows, query, {}))) == {"lift", "carry", "both"}
+    assert ids(search(rows, "F4 및 F5", {})) == ["both"]
+    assert set(ids(search(rows, "F4를 제외하고 F5", {}))) == {"both", "carry"}
+    assert set(ids(search(rows, "RG6나 RHP12에서 F4", {}))) == {"lift", "both"}
+    rows[1]["s"]["runs"][1]["common_hash"] = "other"
+    assert not ids(search(rows, "F4 and F5", {}))
+
+
+def test_missing_team_decisions_and_drop_thresholds():
+    above = make_run("a", "drop", "base", {"peak_pen": 0.021}, units={"peak_pen": "m"})
+    at = make_run("b", "drop", "base", {"peak_pen": 0.02}, units={"peak_pen": "m"})
+    rows = [make_row("pending", "pot", [above]),
+            make_row("pass", "bowl", [at], team={"outcome": "pass"})]
+    assert ids(search(rows, "팀 판정이 아직 안 난 것", {})) == ["pending"]
+    assert ids(search(rows, "낙하 검사 20mm 초과", {})) == ["pending"]
+    assert len(ids(search(rows, "낙하 검사 2cm 이상", {}))) == 2

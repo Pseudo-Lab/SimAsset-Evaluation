@@ -81,7 +81,7 @@ FAILURE_CODE = re.compile(r"(?<![a-z0-9])f[1-6](?![a-z0-9])")
 ASSET_ID = re.compile(r"(?<![a-z0-9])(?:[dn]\d{5}|\d{6}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?![a-z0-9])")
 NEGATION_AFTER = re.compile(
     r"^\s*(?:이|가|은|는|도|을|를)?\s*"
-    r"(?:(?:하|나|나오|나타나|발생하)?지\s*(?:않|못)|없|아니|아닌|안\s*보|거의\s*(?:없|안|보이지\s*않)|보이지\s*않)"
+    r"(?:(?:하|나|나오|나타나|발생하)?지\s*(?:않|못)|제외|없|아니|아닌|안\s*보|거의\s*(?:없|안|보이지\s*않)|보이지\s*않)"
 )
 NEGATION_BEFORE = re.compile(r"(?:\bno\b|\bnot\b|\bwithout\b|(?:^|\s)안)\s*$")
 STOP = re.compile(
@@ -319,6 +319,8 @@ def _query_filters(query, options, suppressed):
             inferred["not_team"] = OUTCOME_ALIAS.get(outcome, outcome)
         else:
             inferred["team"] = OUTCOME_ALIAS.get(outcome, outcome)
+    elif re.search(r"팀(?:의)?\s*(?:판정|결론|결정).{0,8}(?:안\s*난|안\s*나|나지\s*않|미정|아직\s*없)", query):
+        inferred["team"] = "pending"
     personal = PERSONAL_PATTERN.search(query)
     if personal and not _negated(query, personal):
         before, raw_outcome, after = personal.groups()
@@ -326,11 +328,13 @@ def _query_filters(query, options, suppressed):
         inferred["personal"] = "one_fail" if outcome == "fail" and (before or after) else outcome
     codes = list(FAILURE_CODE.finditer(query))
     if codes:
-        code = next((match for match in codes if not _negated(query, match)), None)
-        if code is None:
+        positive = [m.group() for m in codes if not _negated(query, m)]
+        if not positive:
             inferred["not_event"] = "true"
-            code = codes[0]
-        inferred["event"] = code.group()
+        stages = list(dict.fromkeys(positive or [m.group() for m in codes]))
+        connector = query[codes[0].end():codes[-1].start()]
+        require_all = re.search(r"및|그리고|동시에|모두|와|과|\band\b", connector)
+        inferred["event"] = ("+" if require_all and positive else "|").join(stages)
     else:
         for event, pattern in EVENT_PATTERNS:
             match = re.search(pattern, query)
@@ -340,8 +344,8 @@ def _query_filters(query, options, suppressed):
     rg6 = re.search(r"(?<![a-z0-9])rg6(?:_160)?(?![a-z0-9])", query)
     rhp12 = re.search(r"(?<![a-z0-9])rhp12(?:_106)?(?![a-z0-9])", query)
     both = re.search(r"(?:두|양쪽)\s*(?:그리퍼|집게)|(?:그리퍼|집게)\s*(?:둘\s*다|모두)|both\s*grippers", query)
-    either = re.search(r"둘\s*중\s*하나|either|(?:rg6|rhp12)\s*(?:또는|or)", query)
-    if both or (rg6 and rhp12):
+    either = re.search(r"either|(?:rg6|rhp12)\s*(?:또는|나|혹은|or)|둘\s*중\s*하나|두\s*(?:그리퍼|집게)\s*중\s*하나", query)
+    if both or (rg6 and rhp12) or re.search(r"either gripper", query):
         inferred["condition"] = "either" if either else "both"
     elif rg6 or rhp12:
         inferred["condition"] = "rg6_160" if rg6 else "rhp12_106"
@@ -354,6 +358,8 @@ def _query_filters(query, options, suppressed):
             if re.search(pattern, query):
                 inferred["test"] = test
                 break
+    if inferred.get("test") == "drop" and _numeric_query(query, "mm"):
+        inferred["event"] = "peak20"
     if "condition" not in inferred and inferred.get("event") != "probe_split":
         for condition, pattern in CONDITION_PATTERNS.items():
             if re.search(pattern, query):
@@ -424,28 +430,35 @@ def _matching_runs(runs, options):
         and (conditions is None or run["condition"] in conditions)
         and (not options.get("simulator") or options["simulator"] in _normal(run.get("simulator_version")))
     ]
+    # A single run has only one failure code. An AND across stages needs
+    # separate runs from the same seed and protocol of this asset.
+    stages = re.split(r"[+|]", event) if event else []
     if options.get("not_event"):
         candidates = [
             run for run in candidates
             if run["test_type"] == "pick" and run.get("status") == "completed"
             and (run.get("metrics") or {}).get("success") in (0, 1)
             and (run.get("metrics") or {}).get("fail_code") != "F0"
-            and not _run_event(run, event, ">", 0)
+            and not any(_run_event(run, stage, ">", 0) for stage in stages)
         ]
     elif event:
         candidates = [
             run for run in candidates
-            if _run_event(run, event, options.get("op"), options.get("threshold"))
+            if any(_run_event(run, stage, options.get("op"), options.get("threshold")) for stage in stages)
         ]
     pair = GRIPPERS if condition == "both" else {"single_hull", "decomposed"} if event == "probe_split" else None
-    if pair:
+    require_all = event and "+" in event
+    if pair or require_all:
         groups = {}
         for run in candidates:
             key = run["test_type"], run.get("seed"), run.get("common_hash")
             groups.setdefault(key, []).append(run)
         candidates = [
             run for group in groups.values()
-            if {run["condition"] for run in group} == pair
+            if (not pair or {run["condition"] for run in group} == pair)
+            and (not require_all or set(stages) <= {
+                _normal(run["metrics"].get("fail_code")) for run in group
+            })
             for run in group
         ]
     return candidates or None
@@ -616,21 +629,44 @@ def _candidate(row, query, options, structured_query, identifiers, terms, signal
     }
 
 
+def _named_rows(rows, query):
+    """Limit results for asset identifiers and explicit labels, not generic prose."""
+    if not query:
+        return rows, False, False
+    matches = []
+    stage = FAILURE_CODE.search(query)
+    for row in rows:
+        asset = _normal(row["s"]["asset"])
+        variants = {asset, asset.removeprefix("libero_").removesuffix("_sim"),
+                    _normal(row["s"].get("display_name_ko")).strip()}
+        for name in variants:
+            if not name or name not in query:
+                continue
+            # A category such as "그릇" by itself can also be one object's label.
+            explicit = " " in name or "_" in name or stage
+            if query == name or (explicit and re.search(
+                rf"(?<!\w){re.escape(name)}(?=\s|$|[,.?!]|(?:에서|의|는|은|를|을|이|가)(?:\s|$))", query
+            )):
+                matches.append((len(name), row))
+    if not matches:
+        return rows, False, False
+    longest = max(size for size, _ in matches)
+    selected = {row["id"]: row for size, row in matches if size == longest}
+    return list(selected.values()), True, longest == len(query)
+
+
 def search(rows, query, filters, semantic=None):
     """Apply exact filters, then combine keyword and semantic ranks within those candidates."""
     query = _normal(query).strip()
-    exact_names = [
-        row for row in rows if query and query == _normal(row["s"].get("display_name_ko")).strip()
-    ]
-    if exact_names:
-        rows = exact_names
+    rows, named, exact_name = _named_rows(rows, query)
     options = {key: _normal(value).strip() for key, value in filters.items()}
     suppressed = {key for key, value in options.items() if not value}
     options = {key: value for key, value in options.items() if value}
     condition = options.get("condition")
     if condition in {"rg6", "rhp12"}:
         options["condition"] = {"rg6": "rg6_160", "rhp12": "rhp12_106"}[condition]
-    options, inferred, structured_query = _query_filters("" if exact_names else query, options, suppressed)
+    options, inferred, structured_query = _query_filters("" if exact_name else query, options, suppressed)
+    structured_query = bool(named) or structured_query
     if options.get("event") in NUMERIC:
         default = NUMERIC[options["event"]][3]
         options["op"] = options.get("op", ">")
@@ -648,7 +684,7 @@ def search(rows, query, filters, semantic=None):
             if match is not None:
                 options["reviewer"] = match
                 break
-    identifiers = set() if exact_names else set(ASSET_ID.findall(query))
+    identifiers = set() if exact_name else set(ASSET_ID.findall(query))
     result = _labels(options, identifiers)
     result["inferred"] = inferred
     if not options and re.fullmatch(r"(?:실패|fail(?:ure|ed)?)[.!?]?", query):

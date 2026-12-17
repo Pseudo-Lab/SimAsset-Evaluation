@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { artifactKind, evidenceFor, parseTimeseries, sampleAt, timeKey, videoTime } from '../src/simasset_review/static/cases/evidence.mjs';
+import { artifactKind, evidenceFor, matchesEvidence, parseTimeseries, sampleAt, timeKey, videoTime } from '../src/simasset_review/static/cases/evidence.mjs';
 import { name } from '../src/simasset_review/static/meeting/ui.mjs';
 
 test('the meeting and search screens share asset labels', () => {
@@ -39,4 +39,16 @@ test('only exact time series samples are marked and missing metrics stay missing
   assert.equal(sampleAt(rows, 7.08), null);
   assert.throws(() => parseTimeseries('t,value\n2,0\n1,0'));
   assert.throws(() => parseTimeseries('t,value,value\n1,3,3'));
+});
+
+test('a team citation from a different run or invalid time cannot override a filtered result', () => {
+  const evidence = { kind: 'visual', owner: 'team', run: { run_id: 'r1' },
+    file: {duration: 2.0}, point: {seconds: 0} };
+  const selected = {run_ids: ['r1']};
+  assert.equal(matchesEvidence(evidence, {run_ids: ['r2']}, 'visual', false), false);
+  assert.equal(matchesEvidence(evidence, selected, 'collision', false), false);
+  assert.equal(matchesEvidence(evidence, selected, 'visual', true), true);
+  evidence.point.seconds = 2;
+  assert.equal(matchesEvidence(evidence, selected, 'visual', true), false);
+  assert.equal(matchesEvidence(evidence, selected, 'visual', false), true);
 });

@@ -38,6 +38,14 @@ export function videoTime(seconds, duration) {
   return 'outside';
 }
 
+export function matchesEvidence(item, matching, channel, timed) {
+  if (!item.kind || (channel && item.kind !== channel)) return false;
+  if (matching?.run_ids.length && !matching.run_ids.includes(item.run.run_id)) return false;
+  if (!timed) return true;
+  if (!isTime(item.point.seconds) || item.kind === 'image') return false;
+  return item.kind === 'timeseries' || ['valid', 'pending'].includes(videoTime(item.point.seconds, item.file.duration));
+}
+
 export function sampleAt(rows, time) {
   if (!isTime(time)) return null;
   return rows.find((row) => Math.abs(row[0] - time) < 1e-8) ?? null;
