@@ -12,8 +12,16 @@ const setPref = (key, value) => { try { localStorage.setItem(key, value); } catc
 let lang = (prefs.get('lang') || getPref('simasset-language')) === 'en' ? 'en' : 'ko';
 let dark = (prefs.get('theme') || getPref('simasset-theme') || 'dark') === 'dark';
 let restrictions = false;
-const primaryFilters = ['test', 'condition', 'team', 'channel'];
+const primaryFilters = ['test', 'condition', 'scope', 'team', 'channel'];
 const secondaryFilters = ['event', 'personal', 'reviewer', 'evidence'];
+const gripperFilters = ['rg6_event', 'rhp12_event'];
+const inferredFilters = ['not_team', 'not_event', 'simulator', 'subject', ...gripperFilters];
+const countFilters = {
+  min_fail: 'minFail', max_fail: 'maxFail',
+  min_pass: 'minPass', max_pass: 'maxPass',
+  min_inconclusive: 'minHold', max_inconclusive: 'maxHold',
+};
+const commonCounts = ['min_fail', 'max_fail'];
 const performanceMetrics = {
   pick: ['success','fail_code','fail_phase','lift_slip_mm','mass_kg','required_mu','precheck'],
   settle: ['settle_class','jitter','max_jitter_mm'],
@@ -71,6 +79,9 @@ async function request(path, options = {}) {
     return await http(path, { ...options, headers: { ...options.headers, ...session?.headers() } });
   } catch (error) {
     if (error.status === 403 && !options.signal?.aborted) clearAccess();
+    if (database && error.status === 404 && path.includes('/artifacts/') && !options.signal?.aborted) {
+      checkVisibility();
+    }
     throw error;
   }
 }
@@ -100,36 +111,77 @@ function clearAccess() {
   drawDetail();
 }
 
+function eventLabel(value) {
+  const join = String(value).includes('+') ? [' 및 ', ' and '] : [' 또는 ', ' or '];
+  return String(value).split(/[+|]/).map((stage) => optionLabel('event', stage)).join(bilingual(join));
+}
+function inferred() {
+  return searchResult?.query === query ? searchResult.inferred ?? {} : {};
+}
 function optionMarkup(key, chosen) {
   const spec = filters[key];
   const options = key === 'reviewer' ?
     discoveredReviewers.map((reviewer) => [reviewer.id, reviewer.name]) :
     Object.entries(spec.options).map(([value, pair]) => [value, bilingual(pair)]);
-  return [['', bilingual(spec.all)], ...options].map(([value, title]) =>
+  if (spec.all) options.unshift(['', bilingual(spec.all)]);
+  if (key === 'event' && chosen && !spec.options[chosen]) options.push([chosen, eventLabel(chosen)]);
+  return options.map(([value, title]) =>
     '<option class="option-group" value="' + esc(value) + '"' + (value === chosen ? ' selected' : '') +
     '>' + esc(title) + '</option>'
   ).join('');
 }
 function selectFilter(key) {
-  return '<select id="filter-' + key + '" name="' + key + '" data-on="' + Boolean(filterValues[key]) + '" aria-label="' +
-    esc(bilingual(filters[key].label)) + '">' + optionMarkup(key, filterValues[key] || '') + '</select>';
+  const value = effective(key) || (key === 'scope' ? 'history' : '');
+  const scope = key === 'scope';
+  const select = '<select id="filter-' + key + '" name="' + key + '" data-on="' +
+    Boolean(value && (!scope || value !== 'history')) + '" aria-label="' + esc(bilingual(filters[key].label)) + '"' +
+    (scope ? ' aria-describedby="scope-description"' : '') + '>' + optionMarkup(key, value) + '</select>';
+  return scope ? '<label class="scope-control"><span class="scope-label">' + label('scope') + '</span>' + select +
+    '<span id="scope-description" class="visually-hidden">' +
+    esc(bilingual(filters.scope.descriptions[value])) + '</span></label>' : select;
 }
 function drawFilters() {
   const host = $('filters');
+  const focused = host.contains(document.activeElement) ? document.activeElement.id : '';
   const open = host.querySelector('details')?.open;
+  const visibleFilters = [...secondaryFilters, ...inferredFilters.filter((key) => effective(key) || ignored.has(key))];
+  const visibleCounts = Object.keys(countFilters).filter((key) => commonCounts.includes(key) || effective(key) || ignored.has(key));
   host.innerHTML = primaryFilters.map(selectFilter).join('') +
     '<details' + (open ? ' open' : '') + '><summary>' + label('moreFilters') + '</summary>' +
-    '<div class="advanced-panel">' + secondaryFilters.map((key) =>
+    '<div class="advanced-panel">' + visibleFilters.map((key) =>
       '<label>' + esc(bilingual(filters[key].label)) + selectFilter(key) + '</label>').join('') +
+    visibleCounts.map((key) => '<label>' + label(countFilters[key]) +
+      '<input type="number" min="0" max="999999" step="1" id="filter-' + key + '" value="' + esc(effective(key) ?? '') +
+      '"></label>').join('') +
     '<div id="range-filter" hidden></div>' +
     '<label class="check"><input id="semantic" type="checkbox"' + (semanticEnabled ? ' checked' : '') + '>' + label('semanticOption') +
-    '</label></div></details><button type="button" class="reset">' + label('reset') + '</button>';
-  for (const key of [...primaryFilters, ...secondaryFilters]) {
+    '</label></div></details><button type="button" class="reset" id="reset-search">' + label('reset') + '</button>';
+  for (const key of [...primaryFilters, ...visibleFilters]) {
     $('filter-' + key).addEventListener('change', (event) => {
       setFilter(key, event.target.value);
+      if (key === 'scope') {
+        $('scope-description').textContent = bilingual(filters.scope.descriptions[event.target.value]);
+      }
       event.target.dataset.on = Boolean(event.target.value);
       drawThreshold();
       search(false);
+    });
+  }
+  for (const key of visibleCounts) {
+    const input = $('filter-' + key);
+    const update = () => {
+      if (!input.checkValidity()) return;
+      const value = input.value === '' ? '' : String(input.valueAsNumber);
+      if (String(effective(key) ?? '') === value) return;
+      setFilter(key, value);
+      search(false);
+    };
+    input.addEventListener('change', update);
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      input.reportValidity();
+      update();
     });
   }
   $('semantic').addEventListener('change', (event) => {
@@ -145,22 +197,26 @@ function drawFilters() {
     search(false);
   };
   drawThreshold();
+  if (focused) $(focused)?.focus({ preventScroll: true });
 }
 function effective(key) {
-  return Object.hasOwn(filterValues, key) ? filterValues[key] : (ignored.has(key) ? '' : searchResult?.inferred?.[key]);
+  return Object.hasOwn(filterValues, key) ? filterValues[key] : (ignored.has(key) ? '' : inferred()[key]);
 }
 function setFilter(key, value) {
   if (value === '') {
     delete filterValues[key];
-    if (searchResult?.inferred?.[key] !== undefined) ignored.add(key);
+    if (query.trim()) ignored.add(key);
   } else {
     filterValues[key] = value;
     ignored.delete(key);
   }
   if (key === 'event') {
-    delete filterValues.threshold;
-    delete filterValues.op;
+    for (const dependent of ['threshold', 'op', 'not_event']) {
+      if (inferred()[dependent] !== undefined) ignored.add(dependent);
+      delete filterValues[dependent];
+    }
   }
+  if (key === 'scope' && value === '' && !filterValues.channel && inferred().channel === 'video') ignored.add('channel');
 }
 function drawThreshold() {
   const host = $('range-filter');
@@ -181,28 +237,42 @@ function drawThreshold() {
     esc(threshold) + '" required></label>';
   const update = () => {
     if (!$('threshold-value').checkValidity()) return;
-    filterValues.threshold = $('threshold-value').value;
-    filterValues.op = $('threshold-op').value;
+    setFilter('threshold', $('threshold-value').value);
+    setFilter('op', $('threshold-op').value);
     search(false);
   };
   $('threshold-value').addEventListener('change', update);
   $('threshold-op').addEventListener('change', update);
 }
 
+function focusFilter(key) {
+  const input = $(key === 'op' ? 'threshold-op' : key === 'threshold' ? 'threshold-value' : 'filter-' + key);
+  if (!input) return false;
+  const advanced = input.closest('details');
+  if (advanced) advanced.open = true;
+  input.focus({ preventScroll: true });
+  return true;
+}
+function conditionLabel(key, value) {
+  if (key in countFilters) return text(countFilters[key] + 'Count', { count: value });
+  if (key === 'event') return eventLabel(value);
+  if (key === 'reviewer') return discoveredReviewers.find((reviewer) => reviewer.id === value)?.name || value;
+  const caption = optionLabel(key, value);
+  return ['team', 'personal', 'not_team', ...gripperFilters].includes(key) ?
+    bilingual(filters[key].label) + ' · ' + caption : caption;
+}
 function drawConditions() {
   const host = $('conditions');
   const clarification = $('clarification');
   host.replaceChildren();
   host.hidden = !searchResult;
   clarification.replaceChildren();
-  clarification.hidden = !searchResult || !/^(실패|fail(?:ure|ed)?)\s*[?.!]*$/i.test(query.trim());
-  if (!searchResult) return;
-  const detected = Object.entries(searchResult.inferred || {}).filter(([key]) =>
-    !['op', 'threshold', 'not_event'].includes(key));
+  clarification.hidden = true;
+  if (!searchResult || searchResult.query !== query) return;
+  const detected = Object.entries(inferred());
   const descriptions = lang === 'en' ? searchResult.applied_en || [] : searchResult.applied || [];
-  const applied = Object.entries(filterValues)
-    .filter(([key, value]) => value && primaryFilters.concat(secondaryFilters).includes(key));
-  const active = [...applied, ...detected.filter(([key]) => !Object.hasOwn(filterValues, key))];
+  const active = [...new Map([...detected, ...Object.entries(filterValues)])].filter(([key, value]) =>
+    value && !ignored.has(key) && !['op', 'threshold'].includes(key));
   if (active.length) {
     const title = document.createElement('span');
     title.textContent = text('inferred');
@@ -213,47 +283,67 @@ function drawConditions() {
     const chip = document.createElement('span');
     chip.className = 'chip';
     const numericEvent = key === 'event' && ['peak20', 'turn90'].includes(value);
-    let caption = optionLabel(key, value);
-    if (key === 'reviewer') caption = discoveredReviewers.find(r => r.id === value)?.name || value;
-    if (key === 'simulator') caption = text('isaac');
-    if (key === 'not_team') caption = text('notTeam') + ' · ' + optionLabel('team', value);
-    if (key === 'team' || key === 'personal') caption = bilingual(filters[key].label) + ' · ' + caption;
-    if (key === 'event') {
-      const join = value.includes('+') ? [' 및 ', ' and '] : [' 또는 ', ' or '];
-      caption = value.split(/[+|]/).map(stage => optionLabel(key, stage)).join(bilingual(join));
-      if (effective('not_event')) caption = text('notEvent') + ' · ' + caption;
-    }
-    chip.textContent = caption;
+    let caption = conditionLabel(key, value);
     if (numericEvent) {
-      chip.textContent += ' ' + (effective('op') || '>') + ' ' +
+      caption += ' ' + (effective('op') || '>') + ' ' +
         (effective('threshold') || (value === 'peak20' ? 20 : 90)) + (value === 'peak20' ? ' mm' : '°');
     }
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'chip-edit';
+    edit.textContent = caption;
+    edit.setAttribute('aria-label', text('edit') + ' · ' + caption);
+    edit.onclick = () => focusFilter(numericEvent ? 'threshold' : key);
     const del = document.createElement('button');
     del.type = 'button';
+    del.className = 'chip-remove';
     del.textContent = '×';
-    del.setAttribute('aria-label', text('remove') + ' · ' + chip.textContent);
+    del.setAttribute('aria-label', text('remove') + ' · ' + caption);
     del.onclick = () => {
       setFilter(key, '');
       ignored.add(key);
       drawFilters();
+      drawConditions();
+      if (!focusFilter(key)) $('search-input').focus();
       search(false);
     };
-    chip.append(del);
+    chip.append(edit, del);
     host.append(chip);
   });
-  if (descriptions.length && !active.length && clarification.hidden) {
+  const message = lang === 'en' ? searchResult.clarification_en : searchResult.clarification;
+  const recordedOutcome = !searchResult.results.length && searchResult.named_team_outcome;
+  const basicFailure = /^(실패|fail(?:ure|ed)?)\s*[?.!]*$/i.test(query.trim());
+  const remaining = active.length ? descriptions.filter(label => /^(ID|에셋|Asset) · /.test(label)) : descriptions;
+  if (remaining.length && !message && !basicFailure) {
     const description = document.createElement('span');
     description.className = 'muted';
-    description.textContent = descriptions.join(' · ');
+    description.textContent = remaining.join(' · ');
     host.append(description);
+  }
+  if (active.some(([key]) => ['test', 'condition', 'event'].includes(key)) && (effective('scope') || 'history') === 'history') {
+    const scopeNote = document.createElement('span');
+    scopeNote.className = 'scope-note muted';
+    scopeNote.textContent = bilingual(filters.scope.descriptions.history);
+    host.append(scopeNote);
   }
   const mode = document.createElement('span');
   mode.className = 'mode';
   const statuses = { active: 'semanticActive', disabled: 'semanticDisabled', unavailable: 'semanticUnavailable' };
   mode.textContent = text(statuses[searchResult.semantic_status] || 'semanticDisabled');
   host.append(mode);
-  if (!clarification.hidden) {
-    clarification.append(text('clarification'));
+  if (recordedOutcome) {
+    clarification.hidden = false;
+    const outcome = document.createElement('strong');
+    outcome.textContent = text('recordedTeamOutcome', { outcome: status(recordedOutcome) });
+    clarification.append(outcome);
+  }
+  if (message || basicFailure) {
+    clarification.hidden = false;
+    const detail = document.createElement('p');
+    detail.textContent = message || text('clarification');
+    clarification.append(detail);
+  }
+  if (basicFailure) {
     for (const [key, value, title] of [['event','pick_fail','testFailure'], ['team','fail','teamFailure']]) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -261,8 +351,10 @@ function drawConditions() {
       button.textContent = text(title);
       button.onclick = () => {
         query = $('search-input').value = '';
+        ignored.clear();
         setFilter(key, value);
         drawFilters();
+        focusFilter(key);
         search(false);
       };
       clarification.append(button);
@@ -281,6 +373,14 @@ function snippet(textValue) {
   if (!terms.length) return esc(source);
   const matches = new RegExp('(' + terms.join('|') + ')', 'giu');
   return source.split(matches).map((part, i) => i % 2 ? '<mark>' + esc(part) + '</mark>' : esc(part)).join('');
+}
+function searchingCases() {
+  return !readingRelated && Boolean(query.trim() || Object.values(filterValues).some(Boolean));
+}
+function opinionCount(summary) {
+  return text(searchingCases() ? 'matchingOpinions' : 'totalOpinions', {
+    count: summary.matched, other: summary.other, total: summary.total,
+  });
 }
 
 function drawResults() {
@@ -320,6 +420,7 @@ function drawResults() {
       '<span class="thumb">' + thumb + '<svg viewBox="0 0 32 36" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m16 2 14 8v16l-14 8L2 26V10Z M2 10l14 8 14-8 M16 18v16"/></svg></span>' +
       '<span class="identity"><strong>' + esc(title) + '</strong><span class="id" title="' + esc(entry.id) +
       '">' + esc(keyAsset(entry.asset) + ' · ' + entry.id.slice(0, 8)) + '</span>' +
+      (entry.opinions ? '<span class="result-summary muted">' + esc(opinionCount(entry.opinions)) + '</span>' : '') +
       (entry.snippet ? '<span class="snippet">' + (context ? esc(context) + ' · ' : '') +
         snippet(entry.snippet) + '</span>' : entry.run_ids?.length ?
         '<span class="snippet muted">' + esc(text('runCount', { count: entry.run_ids.length })) + '</span>' : '') +
@@ -350,6 +451,7 @@ function drawResults() {
 
 async function search(allowSemantic, restore = false) {
   if (suspended) return;
+  const submittedQuery = query;
   const filtersPayload = { ...Object.fromEntries([...ignored].map((key) => [key, ''])), ...filterValues };
   const first = !searchResult;
   resultTask?.abort();
@@ -360,19 +462,22 @@ async function search(allowSemantic, restore = false) {
   try {
     const response = await request(API, {
       method: 'POST', signal: task.signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, filters: filtersPayload, semantic: allowSemantic && semanticEnabled }),
+      body: JSON.stringify({ query: submittedQuery, filters: filtersPayload, semantic: allowSemantic && semanticEnabled }),
     });
     const found = await response.json();
-    if (task.signal.aborted) return;
+    if (task.signal.aborted || submittedQuery !== query) return;
+    if (database && searchResult && found.visibility_token !== searchResult.visibility_token) {
+      // The current response has already passed the server's final scope check.
+      discardPublication(task);
+      restore = false;
+    }
     restrictions = false;
     readingRelated = false;
-    searchResult = found;
+    searchResult = { ...found, query: submittedQuery };
     resultError = null;
     const reviewers = found.reviewers || [];
-    if (JSON.stringify(reviewers) !== JSON.stringify(discoveredReviewers)) {
-      discoveredReviewers = reviewers;
-      drawFilters();
-    } else if (!$('range-filter')?.contains(document.activeElement)) drawThreshold();
+    discoveredReviewers = reviewers;
+    drawFilters();
     const current = found.results.find((entry) => entry.id === selectedId);
     const suggested = first && !query && !Object.values(filterValues).some(Boolean) && found.results.find((entry) =>
       entry.id === demo || keyAsset(entry.asset).toLowerCase() === demo.toLowerCase()
@@ -422,8 +527,10 @@ const frameType = (evidence) => evidence?.kind ? text(evidence.kind) : text('evi
 function evidenceTitle(evidence) {
   const { run, kind, point } = evidence;
   const timed = isTime(point.seconds);
-  const suffix = timed ? time(point.seconds) : kind === 'timeseries' ? text('timeseries') : kind === 'image' ? '' : text('allVideo');
-  return [optionLabel('condition', run?.condition || ''), frameType(evidence), suffix].filter(Boolean).join(' · ');
+  const suffix = timed ? time(point.seconds) : kind === 'timeseries' || kind === 'image' ? '' : text('openVideo');
+  return [optionLabel('test', run?.test_type || point.test_type || ''),
+    optionLabel('condition', run?.condition || point.condition || ''), kind ? frameType(evidence) : text('missingCitation'),
+    kind || timed ? suffix : ''].filter(Boolean).join(' · ');
 }
 function defaultEvidence(row) {
   const personal = opinionEvidence(row);
@@ -431,14 +538,21 @@ function defaultEvidence(row) {
   const channel = effective('channel');
   const timeRequired = effective('evidence') === 'timed';
   if (effective('evidence') === 'none') return;
-  const inScope = item => matchesEvidence(item, matching, channel, timeRequired);
+  const scope = effective('scope');
+  const subject = effective('subject');
+  const personalOnly = Boolean(effective('personal') || effective('reviewer') || subject === 'personal' || scope === 'reason');
+  const teamOnly = subject === 'team' || (!personalOnly && effective('team') && (scope === 'cited' || channel || effective('evidence')));
+  const citedOnly = (scope === 'cited' || matching?.citation_only) && !readingRelated;
+  const inScope = (item) => matchesEvidence(item, matching, channel, timeRequired, citedOnly);
   const available = [...personal, ...team].filter(inScope);
   const pick = (items) => items.find((item) => item.kind === 'visual') ?? items[0];
-  if (matching?.team_match && !effective('personal') && !effective('reviewer') && team.some(inScope)) {
+  if (teamOnly) return pick(team.filter(inScope));
+  if (matching?.team_match && !personalOnly && team.some(inScope)) {
     return pick(team.filter(inScope));
   }
-  if (matching?.run_ids.length || matching?.reviewers.length || channel || timeRequired) {
-    return pick(available.filter(item => !matching?.reviewers.length || matching.reviewers.includes(item.owner)));
+  if (matching?.run_ids?.length || matching?.reviewers?.length || channel || timeRequired || citedOnly) {
+    return pick(available.filter((item) => (!personalOnly || item.owner !== 'team') &&
+      (!matching?.reviewers?.length || matching.reviewers.includes(item.owner))));
   }
   const grouped = new Map();
   personal.forEach((item) => {
@@ -452,10 +566,11 @@ function defaultEvidence(row) {
     groups.find((group) => group.length > 1) || available);
 }
 function defaultPair() {
-  const refs = opinionEvidence(detail).filter((item) => item.kind);
-  for (const runId of [activeEvidence?.run?.run_id, ...new Set(refs.map((item) => item.point.run_id))]) {
+  const refs = [...opinionEvidence(detail), ...teamEvidence(detail)].filter((item) => item.kind);
+  const activeRun = activeEvidence?.run?.run_id;
+  for (const runId of activeRun ? [activeRun] : new Set(refs.map((item) => item.point.run_id))) {
     const same = refs.filter((item) => item.point.run_id === runId);
-    const first = same.find((item) => item.kind === 'collision') ?? same[0];
+    const first = activeEvidence ?? same.find((item) => item.kind === 'collision') ?? same[0];
     const second = same.find((item) => item.owner !== first?.owner && item.kind === 'visual') ??
       same.find((item) => item.owner !== first?.owner);
     if (first && second) return [first, second];
@@ -501,8 +616,8 @@ async function choose(id, { navigate = false, restore = false } = {}) {
       pins = previousPins.map(locate).filter(Boolean);
     }
     activeEvidence ||= defaultEvidence(detail);
-    metricRun ||= matching?.run_ids[0] || activeEvidence?.run.run_id || detail.s.runs[0]?.run_id;
-    if (!restore && matching?.team_match && !matching.reviewers.length) panel = 'team';
+    metricRun ||= activeEvidence?.run.run_id || matching?.run_ids?.[0] || detail.s.runs[0]?.run_id;
+    if (!restore && matching?.team_match && (!matching.reviewers?.length || activeEvidence?.owner === 'team')) panel = 'team';
     drawDetail();
     if (compareOpen) {
       if (pins.length === 2) drawCompare();
@@ -514,6 +629,10 @@ async function choose(id, { navigate = false, restore = false } = {}) {
     }
   } catch (error) {
     if (task.signal.aborted) return;
+    if (database && error.status === 404) {
+      clearAccess();
+      return;
+    }
     $('detail').innerHTML = error.status === 403 ? accessBox() : blank('loadError');
   } finally {
     if (detailTask === task) $('detail').setAttribute('aria-busy', 'false');
@@ -525,6 +644,24 @@ function heading(row) {
   return '<div class="case-heading"><h2 tabindex="-1" id="case-heading">' + esc(assetName(row.s.asset)) + '</h2>' +
     '<span class="id" title="' + esc(row.s.asset + '\n' + row.id) + '">' + esc(keyAsset(row.s.asset)) + '</span>' +
     badge(outcome, prefix) + '</div>';
+}
+function matchContext() {
+  if (!matching) return '';
+  const scope = effective('scope') || 'history';
+  const descriptions = [];
+  if (searchingCases()) {
+    if (matching.team_match) descriptions.push(text('matchTeam'));
+    if (matching.opinions?.matched) descriptions.push(text('individualMatches', { count: matching.opinions.matched }));
+    if (matching.run_ids?.length) {
+      descriptions.push(optionLabel('scope', scope) + ' · ' + text('runCount', { count: matching.run_ids.length }));
+    }
+  }
+  const teamTests = (matching.team_cited_tests ?? teamEvidence(detail).map((evidence) => evidence.run?.test_type))
+    .filter(Boolean).map((code) => optionLabel('test', code));
+  return descriptions.length || teamTests.length ? '<dl class="case-context">' +
+    (descriptions.length ? '<div><dt>' + label('whyMatched') + '</dt><dd>' + esc(descriptions.join(' / ')) + '</dd></div>' : '') +
+    (teamTests.length ? '<div><dt>' + label('teamCitationTests') + '</dt><dd>' + esc([...new Set(teamTests)].join(' · ')) + '</dd></div>' : '') +
+    '</dl>' : '';
 }
 function runLabel(run) {
   if (!run) return '';
@@ -547,7 +684,7 @@ function drawDetail() {
   }
   const run = activeEvidence?.run ?? detail.s.runs.find((candidate) => candidate.run_id === metricRun);
   const pair = defaultPair();
-  host.innerHTML = heading(detail) +
+  host.innerHTML = heading(detail) + matchContext() +
     '<div class="case-meta"><p>' + esc(runLabel(run)) + '</p>' +
     (pair.length === 2 ? '<button type="button" class="link" id="suggest-compare">' + label('sameRunCompare') + ' ' + icon('external') + '</button>' : '') +
     '</div>' + (attention ? '<p class="media-warning">' + label(attention) + '</p>' : '') +
@@ -644,7 +781,7 @@ function reasonMarkup(reasons) {
   return reasons?.length ? '<div class="reason-list" aria-label="' + label('reasons') + '">' +
     reasons.map((reason) => {
       const [test, condition] = reason.split(':');
-      return '<span>' + esc(condition ? optionLabel('test', test) + ' · ' + optionLabel('condition', condition) : reason) + '</span>';
+      return '<span>' + esc(optionLabel('test', test) + (condition ? ' · ' + optionLabel('condition', condition) : '')) + '</span>';
     }).join('') + '</div>' : '';
 }
 function pinControls() {
@@ -655,24 +792,43 @@ function pinControls() {
 function drawOpinions(host) {
   const opinions = detail.s.opinions ?? [];
   const matched = new Set(matching?.reviewers || []);
+  const reasons = new Set(matching?.reason_reviewers || []);
+  const cited = new Set(matching?.cited_reviewers || []);
+  const showCitationMatches = effective('scope') === 'cited' || effective('channel') ||
+    ['any', 'timed'].includes(effective('evidence'));
   const rows = [...opinions].sort((a, b) => Number(matched.has(b.reviewer_id)) - Number(matched.has(a.reviewer_id)));
-  const aggregate = detail.s.outcomes || {};
-  host.innerHTML = '<div class="panel-head"><span>' +
-    esc(text(query || Object.values(filterValues).some(Boolean) ? 'matchingOpinions' : 'totalOpinions',
-      { count: matched.size, total: opinions.length })) + '</span>' +
-    ['pass','fail','inconclusive'].map((value) => badge(value, (aggregate[value] ?? 0) + ' · ')).join('') +
-    '<div class="push">' + pinControls() + '</div></div><div id="opinion-list"></div>';
+  const summary = matching?.opinions ?? {
+    total: opinions.length, matched: matched.size, other: opinions.length - matched.size,
+    outcomes: detail.s.outcomes || {},
+  };
+  host.innerHTML = '<div class="panel-head"><span>' + esc(opinionCount(summary)) + '</span>' +
+    ['pass','fail','inconclusive'].map((value) => badge(value, (summary.outcomes?.[value] ?? 0) + ' · ')).join('') +
+    '<div class="push">' + pinControls() + '</div></div>' +
+    (summary.missing ? '<p class="citation-warning">' + esc(text('unavailableFiles', { count: summary.missing })) + '</p>' : '') +
+    '<div id="opinion-list"></div>';
   if (!rows.length) {
     $('opinion-list').innerHTML = blank('noOpinions');
     return;
   }
   const list = $('opinion-list');
   for (const opinion of rows) {
-    const flag = matched.has(opinion.reviewer_id);
+    const flag = searchingCases() && matched.has(opinion.reviewer_id);
+    const matchLabels = flag ? [
+      effective('scope') === 'reason' && reasons.has(opinion.reviewer_id) ? 'reasonMatch' : '',
+      showCitationMatches && cited.has(opinion.reviewer_id) ? 'citationMatch' : '',
+    ].filter(Boolean) : [];
+    if (flag && !matchLabels.length) matchLabels.push('matched');
+    const teamOutcome = detail.team?.outcome;
+    if (['pass', 'fail'].includes(teamOutcome) && ['pass', 'fail'].includes(opinion.outcome) && teamOutcome !== opinion.outcome) {
+      matchLabels.push('disagreesWithTeam');
+    }
     const row = document.createElement('section');
     row.className = flag ? 'opinion opinion-match' : 'opinion';
     row.innerHTML = '<div class="opinion-who"><b>' + esc(opinion.reviewer_name || opinion.reviewer_id) + '</b>' +
-      badge(opinion.outcome) + '</div><div class="why">' + memoMarkup(opinion.memo) + reasonMarkup(opinion.reasons) +
+      badge(opinion.outcome) +
+      (matchLabels.length ? '<div class="opinion-flags">' + matchLabels.map((key) => '<span' +
+        (key === 'disagreesWithTeam' ? ' class="opinion-differs"' : '') + '>' + label(key) + '</span>').join('') + '</div>' : '') +
+      '</div><div class="why">' + memoMarkup(opinion.memo) + reasonMarkup(opinion.reasons) +
       '</div><div class="evidence-items"></div>';
     const refs = evidenceFor(detail, opinion.evidence_points).map((evidence) => ({ ...evidence, opinion, owner: opinion.reviewer_id }));
     evidenceButtons(row.querySelector('.evidence-items'), refs.sort((a, b) =>
@@ -687,12 +843,21 @@ function drawTeam(host) {
     host.innerHTML = blank('noTeam');
     return;
   }
+  const details = team.details || {};
+  const refs = teamEvidence(detail);
+  const followup = details.followup;
   host.innerHTML = '<div class="panel-head">' + badge(team.outcome, lang === 'ko' ? '팀 ' : '') +
-    '<b>' + esc(team.reviewer || text('teamDecision')) + '</b><div class="push">' + pinControls() +
-    '</div></div><div class="team-notes">' + memoMarkup(team.details?.memo) +
-    (team.details?.followup ? '<h3>' + label('followup') + '</h3><p class="full-text">' + esc(team.details.followup) + '</p>' : '') +
-    '</div><div class="evidence-items team-evidence"></div>';
-  evidenceButtons(host.querySelector('.evidence-items'), teamEvidence(detail));
+    (team.reviewer ? '<span class="muted">' + esc(text('teamRecorder', { name: team.reviewer })) + '</span>' : '') +
+    '<div class="push">' + pinControls() +
+    '</div></div><div class="team-notes"><h3>' + label('teamReason') + '</h3>' + memoMarkup(details.memo) + reasonMarkup(details.reasons) +
+    (followup ? '<h3>' + label('followup') + '</h3>' +
+      (typeof followup === 'object' ? '<p class="muted">' + esc(text('followupMeta', {
+        name: followup.reviewer, date: followup.date,
+      })) + '</p><p class="full-text">' + esc(followup.check || '') + '</p>' :
+        '<p class="full-text">' + esc(followup) + '</p>') : '') +
+    '<h3>' + label('selectedByTeam') + '</h3>' +
+    (refs.length ? '<div class="evidence-items team-evidence"></div>' : '<p class="muted">' + label('noTeamEvidence') + '</p>') + '</div>';
+  if (refs.length) evidenceButtons(host.querySelector('.team-evidence'), refs);
 }
 function shownValue(run, key) {
   const value = run.metrics?.[key];
@@ -755,7 +920,7 @@ async function recheckEvidence(callback) {
     if (publication(before) !== publication(next)) {
       removeMedia();
       detail = next;
-      activeEvidence = null;
+      matching = activeEvidence = null;
       pins = [];
       attention = 'publicationChanged';
       if (compareOpen) closeCompare();
@@ -835,17 +1000,31 @@ function drawCompare() {
   };
   pins.forEach((item, index) => attachEvidence($('compare-stage-' + index), item));
 }
-function refresh() {
-  if (suspended) return;
-  // Leave no stale result names, counts or media visible while checking current access.
+function discardPublication(keepTask = null) {
+  // Invalidate in-memory records as well as rendered content. A late
+  // response, a language toggle or Back must not resurrect old opinions.
+  if (resultTask !== keepTask) resultTask?.abort();
+  detailTask?.abort();
+  searchResult = detail = matching = activeEvidence = null;
+  pins = [];
+  metricRun = attention = null;
+  panel = 'opinions';
+  readingRelated = compareOpen = false;
+  $('search-view').hidden = false;
+  $('compare-view').hidden = true;
+  removeMedia();
   $('results').replaceChildren();
   $('result-count').textContent = '';
   $('conditions').hidden = true;
+  $('clarification').hidden = true;
   $('detail').replaceChildren();
   $('compare-view').replaceChildren();
   discoveredReviewers = [];
   drawFilters();
-  removeMedia();
+}
+function refresh() {
+  if (suspended) return;
+  discardPublication();
   search(false, true);
 }
 function drawInterface() {
@@ -918,6 +1097,12 @@ window.addEventListener('keydown', (event) => {
   $('search-input').focus();
 });
 window.addEventListener('popstate', (event) => {
+  // A comparison and its parent share a document. Reauthorize before
+  // painting either view from browser history on a shared server.
+  if (database) {
+    refresh();
+    return;
+  }
   if (!event.state?.caseCompare) closeCompare();
   else if (!compareOpen && pins.length === 2 && detail) {
     recheckEvidence(() => {
@@ -929,18 +1114,8 @@ window.addEventListener('popstate', (event) => {
 function suspend() {
   suspended = true;
   clearTimeout(inputTimer);
-  resultTask?.abort();
-  detailTask?.abort();
   listScroll = $('results').scrollTop;
-  removeMedia();
-  $('detail').replaceChildren();
-  $('results').replaceChildren();
-  $('result-count').textContent = '';
-  $('conditions').hidden = true;
-  $('clarification').hidden = true;
-  $('compare-view').replaceChildren();
-  discoveredReviewers = [];
-  drawFilters();
+  discardPublication();
 }
 function resume() {
   if (!suspended || document.hidden) return;
@@ -968,6 +1143,7 @@ if (database) {
     else resume();
   });
   window.addEventListener('pagehide', suspend);
+  window.addEventListener('focus', checkVisibility);
   window.addEventListener('pageshow', resume);
   window.addEventListener('storage', (event) => {
     if (['simasset-review-browser', 'simasset-review-changed'].includes(event.key)) refresh();

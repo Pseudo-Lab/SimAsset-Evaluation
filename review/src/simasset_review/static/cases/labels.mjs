@@ -15,12 +15,15 @@ export const words = {
   reset: ['초기화', 'Reset'],
   moreFilters: ['추가 필터', 'More filters'],
   inferred: ['적용 조건', 'Applied filters'],
+  scope: ['검색 범위', 'Search scope'],
+  edit: ['조건 수정', 'Edit filter'],
   remove: ['조건 제거', 'Remove filter'],
   semanticOption: ['질문에 의미 검색 사용', 'Use semantic search for submitted questions'],
   semanticActive: ['키워드 · 의미 검색', 'Keyword + semantic search'],
   semanticDisabled: ['키워드 검색', 'Keyword search'],
   semanticUnavailable: ['키워드 검색 · 의미 모델 미사용', 'Keyword search · semantic model unavailable'],
   clarification: ['어떤 실패를 찾고 있나요?', 'Which kind of failure are you looking for?'],
+  recordedTeamOutcome: ['이 에셋의 팀 판정 · {outcome}', 'Recorded team outcome for this asset · {outcome}'],
   testFailure: ['집기 검사 실패', 'Pick test failure'],
   teamFailure: ['팀 불통과', 'Team rejected'],
   count: ['에셋 {count}종 / {total}종', '{count} of {total} assets'],
@@ -39,12 +42,28 @@ export const words = {
   metrics: ['측정값', 'Measurements'],
   teamDecision: ['팀 결론', 'Team decision'],
   totalOpinions: ['전체 {total}건', '{total} total'],
-  matchingOpinions: ['일치 {count}건 · 전체 {total}건', '{count} matched · {total} total'],
+  matchingOpinions: ['일치 {count}건 · 그 외 {other}건 · 전체 {total}건', '{count} matched · {other} other · {total} total'],
+  matched: ['조건 일치', 'Matches search'],
+  reasonMatch: ['사유 일치', 'Selected reason matches'],
+  citationMatch: ['직접 인용 일치', 'Direct citation matches'],
+  disagreesWithTeam: ['팀 판정과 다름', 'Differs from team'],
+  unavailableFiles: ['현재 열 수 없는 인용 파일 {count}건', '{count} cited files unavailable'],
+  whyMatched: ['검색 일치', 'Search match'],
+  individualMatches: ['개인 의견 {count}건', '{count} individual opinions'],
+  teamCitationTests: ['팀이 인용한 검사', 'Tests cited by the team'],
+  teamReason: ['팀 사유', 'Team rationale'],
+  teamRecorder: ['기록 담당 {name}', 'Recorded by {name}'],
+  followupMeta: ['담당 {name} · {date}', 'Assigned to {name} · {date}'],
+  noTeamEvidence: ['팀이 직접 인용한 근거가 없습니다.', 'The team has no direct citations.'],
+  openVideo: ['영상 열기', 'Open video'],
+  missingCitation: ['파일을 열 수 없음', 'File unavailable'],
   memoNone: ['메모 없음', 'No memo'],
   original: ['원문 펼치기', 'Show original'],
   closeOriginal: ['원문 접기', 'Hide original'],
   notTeam: ['팀 판정 제외', 'Exclude team outcome'],
   notEvent: ['관찰 현상 제외', 'Exclude observed behavior'],
+  simulator: ['시뮬레이터', 'Simulator'],
+  allSimulators: ['모든 시뮬레이터', 'All simulators'],
   isaac: ['Isaac Sim', 'Isaac Sim'],
   reasons: ['선택 사유', 'Selected reasons'],
   noOpinions: ['공개된 개인 의견이 없습니다.', 'There are no published individual opinions.'],
@@ -61,6 +80,18 @@ export const words = {
   distance: ['거리', 'Distance'],
   degrees: ['각도', 'Angle'],
   threshold: ['검색 기준값', 'Search threshold'],
+  minFail: ['개인 불통과 최소 인원', 'Minimum individual rejections'],
+  maxFail: ['개인 불통과 최대 인원', 'Maximum individual rejections'],
+  minFailCount: ['개인 불통과 {count}명 이상', 'At least {count} individual rejections'],
+  maxFailCount: ['개인 불통과 {count}명 이하', 'At most {count} individual rejections'],
+  minPass: ['개인 통과 최소 인원', 'Minimum individual passes'],
+  maxPass: ['개인 통과 최대 인원', 'Maximum individual passes'],
+  minPassCount: ['개인 통과 {count}명 이상', 'At least {count} individual passes'],
+  maxPassCount: ['개인 통과 {count}명 이하', 'At most {count} individual passes'],
+  minHold: ['개인 보류 최소 인원', 'Minimum individual holds'],
+  maxHold: ['개인 보류 최대 인원', 'Maximum individual holds'],
+  minHoldCount: ['개인 보류 {count}명 이상', 'At least {count} individual holds'],
+  maxHoldCount: ['개인 보류 {count}명 이하', 'At most {count} individual holds'],
   operator: ['비교 연산', 'Comparison operator'],
   clip: ['영상', 'Video'],
   visual: ['외형', 'Visual'],
@@ -106,6 +137,22 @@ export const words = {
 };
 
 export const filters = {
+  scope: {
+    label: ['검사와 판정의 관계', 'Relationship between test and decision'], options: {
+      history: ['검사 기록 있음', 'Has a test record'],
+      reason: ['개인이 사유로 선택', 'Selected as an individual reason'],
+      cited: ['근거로 직접 인용', 'Directly cited as evidence'],
+    },
+    descriptions: {
+      history: ['검사 기록에는 건너뜀도 포함됩니다.', 'Test records include skipped runs.'],
+      reason: ['공개 개인 의견에서 선택한 사유를 찾습니다.', 'Searches reasons selected in published individual opinions.'],
+      cited: ['개인 또는 팀이 직접 선택한 근거를 찾습니다.', 'Searches evidence directly cited by an individual or the team.'],
+    },
+  },
+  subject: { label: ['근거 인용 주체', 'Who cited the evidence'], all: ['개인 또는 팀', 'Individual or team'], options: {
+    team: ['팀이 직접 인용', 'Cited by the team'],
+    personal: ['개인이 직접 인용', 'Cited by an individual'],
+  } },
   test: {
     label: ['검사', 'Test'], all: ['검사 전체', 'All tests'], options: {
       pick: ['집어 옮기기','Pick & place'], settle: ['가만히 두기','Settling'], drop: ['낙하','Drop'],
@@ -128,7 +175,7 @@ export const filters = {
   },
   channel: {
     label: ['근거 종류','Evidence type'], all: ['근거 전체','All evidence types'], options: {
-      visual: words.visual, collision: words.collision, timeseries: words.timeseries, image: words.image,
+      video: words.clip, visual: words.visual, collision: words.collision, timeseries: words.timeseries, image: words.image,
     },
   },
   event: {
@@ -137,6 +184,8 @@ export const filters = {
       f3: ['F3 · 양쪽 미접촉','F3 · Missing bilateral contact'], f4: ['F4 · 들기 실패','F4 · Lift failure'],
       f5: ['F5 · 운반 중 실패','F5 · Transport failure'], f6: ['F6 · 놓기 실패','F6 · Place failure'],
       success: ['집기 성공','Successful pick'], pick_fail: ['집기 검사 실패','Pick test failure'],
+      success_skip: ['한 그리퍼 성공 · 다른 그리퍼 건너뜀','One gripper succeeded · the other skipped'],
+      completed: words.completed,
       contact_jitter: ['미세 떨림','Contact jitter'], topple: ['낙하 후 전도','Toppling after drop'],
       peak20: ['최대 침투 깊이','Maximum penetration'], mismatch: ['빗면 예측 불일치','Incline prediction mismatch'],
       mu_missing: ['빗면 마찰계수 값 없음','Incline friction value missing'],
@@ -156,10 +205,29 @@ export const filters = {
       any: ['인용 있음','Has a citation'], timed: ['시각 인용 있음','Has a timed citation'], none: ['인용 없음','No citation'],
     },
   },
+  not_team: { label: words.notTeam, all: ['제외 없음','No exclusion'], options: {
+    fail: filtersOutcome('fail'), pass: filtersOutcome('pass'), inconclusive: filtersOutcome('inconclusive'),
+    pending: ['미확정', 'Pending'],
+  } },
+  not_event: { label: ['현상 포함 여부', 'Behavior inclusion'], all: ['현상 포함', 'Include behavior'], options: {
+    true: words.notEvent,
+  } },
+  simulator: { label: words.simulator, all: words.allSimulators, options: { isaac: words.isaac } },
 };
 
 function filtersOutcome(key) {
   return { pass: ['통과','Passed'], fail: ['불통과','Rejected'], inconclusive: ['보류','On hold'] }[key];
+}
+
+for (const [key, gripper] of [['rg6_event', 'RG6'], ['rhp12_event', 'RHP12']]) {
+  const options = Object.fromEntries(
+    ['success', 'pick_fail', 'skip', 'completed', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6'].map((event) => [event, filters.event.options[event]]),
+  );
+  for (const event of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']) {
+    const code = event.toUpperCase();
+    options['not_' + event] = ['완료 · ' + code + ' 없음', 'Completed · no ' + code];
+  }
+  filters[key] = { label: [gripper, gripper], all: ['현상 전체', 'All behaviors'], options };
 }
 
 export const metrics = {

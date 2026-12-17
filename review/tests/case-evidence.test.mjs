@@ -52,3 +52,16 @@ test('a team citation from a different run or invalid time cannot override a fil
   assert.equal(matchesEvidence(evidence, selected, 'visual', true), false);
   assert.equal(matchesEvidence(evidence, selected, 'visual', false), true);
 });
+
+test('video scope includes video channels and a direct search requires the matching file', () => {
+  const file = { duration: 4.0 };
+  const run = { run_id: 'shared' };
+  const collision = { kind: 'collision', run, file, point: { artifact_id: 'chosen', seconds: null } };
+  const visual = { kind: 'visual', run, file, point: { artifact_id: 'same-run', seconds: 0 } };
+  const image = { kind: 'image', run, file, point: { artifact_id: 'still', seconds: null } };
+  const match = { run_ids: ['shared'], cited_artifact_ids: ['chosen'] };
+  assert.equal(matchesEvidence(collision, match, 'video', false, true), true);
+  assert.equal(matchesEvidence(visual, match, 'video', false, true), false);
+  assert.equal(matchesEvidence(visual, match, 'video', false), true);
+  assert.equal(matchesEvidence(image, match, 'video', false), false);
+});

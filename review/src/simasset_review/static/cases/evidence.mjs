@@ -38,9 +38,12 @@ export function videoTime(seconds, duration) {
   return 'outside';
 }
 
-export function matchesEvidence(item, matching, channel, timed) {
-  if (!item.kind || (channel && item.kind !== channel)) return false;
-  if (matching?.run_ids.length && !matching.run_ids.includes(item.run.run_id)) return false;
+export function matchesEvidence(item, matching, channel, timed, citedOnly = false) {
+  if (!item.kind) return false;
+  const channelFits = channel === 'video' ? ['clip', 'visual', 'collision'].includes(item.kind) : channel === item.kind;
+  if (channel && !channelFits) return false;
+  if (matching?.run_ids?.length && !matching.run_ids.includes(item.run.run_id)) return false;
+  if (citedOnly && !matching?.cited_artifact_ids?.includes(item.point.artifact_id)) return false;
   if (!timed) return true;
   if (!isTime(item.point.seconds) || item.kind === 'image') return false;
   return item.kind === 'timeseries' || ['valid', 'pending'].includes(videoTime(item.point.seconds, item.file.duration));
