@@ -142,7 +142,10 @@ function compare(pair, media) {
   const hint = engines
     ? t('두 엔진의 마찰과 접촉 계산 방식이 다릅니다.', 'Friction and contact models differ.')
     : pass === 2
-      ? t('물성과 시드는 같고 실행 순서와 촬영 방식이 다릅니다.', 'Same material and seed. Order and recording setup differ.')
+      ? t(
+          '물성과 시드는 같고 실행 순서와 촬영 방식이 다릅니다.',
+          'Same material and seed. Order and recording setup differ.',
+        )
       : t(
           '같은 시드에서 Isaac Sim의 원본과 변경 물성을 비교합니다.',
           'Isaac Sim original and modified materials, same seed.',
@@ -163,22 +166,22 @@ function compare(pair, media) {
   ]
   const seedText = t('시드', 'Seed')
   page.innerHTML = `<div class="bar">
-    ${action('prev', t('이전 시드', 'Previous seed'), icon('M15 5l-7 7 7 7'))}
+    ${action('prev', t('이전 시드', 'Previous seed'), icon('M15 5l-7 7 7 7') + '<span>' + t('이전', 'Prev') + '</span>')}
     <h1>${t('병 모양 용기', 'Bottle')}</h1><span class="small">D00048</span><span class="sep">/</span>
     <span>${t('낙하', 'Drop')} · 1 m</span>
     <select id="seed" aria-label="${seedText}">${Array.from({ length: 10 }, (_, i) => opt(i, seedText + ' ' + i, seed)).join('')}</select>
-    ${action('next', t('다음 시드', 'Next seed'), icon('M9 5l7 7-7 7'))}
+    ${action('next', t('다음 시드', 'Next seed'), '<span>' + t('다음', 'Next') + '</span>' + icon('M9 5l7 7-7 7'))}
     <select id="group" aria-label="Isaac Sim">${groups.map((id) => opt(id, 'B · ' + groupText(id), g)).join('')}</select>
     <select id="pass" aria-label="${t('실행 순서', 'Run order')}">${opt(1, t('기본 순서', 'First order'), pass)}${opt(2, t('순서 변경', 'Reordered'), pass)}</select>
     <button class="right" id="focus">${focus ? t('기본 보기', 'Default view') : t('회의 보기', 'Meeting view')} ${icon('M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6')}</button>
     </div><div class="workspace"><div class="evidence" id="evidence"></div><aside>
-    <section><div class="between"><h2>${t('조건과 측정값', 'Conditions & metrics')}</h2><button class="link small" id="two">${t('2초 보기', 'Go to 2 s')}</button></div>
+    <section><div class="between"><h2>${t('조건과 측정값', 'Conditions & metrics')}</h2><button class="small" id="zoom" aria-pressed="true">${icon('M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M7 10.5h7M10.5 7v7')} ${t('2초 확대', '2 s detail')}</button></div>
     ${table([t('2초 기준', 'At 2 s'), 'A · ' + left, 'B · ' + right], tableRows.join(''))}
     <p class="note amber">${hint}</p>
     <button id="condition" class="link">${t('물성·실행 근거 보기', 'Materials & provenance')} ›</button></section>
     <section><h2>${t('시드 10개 비교', 'Across 10 seeds')}</h2>
     ${seedRow('A', a.group, 1, 'green')}${seedRow('B', g, pass, 'amber')}
-    <p class="note">${t('색이 찬 칸은 2초에 45°를 넘은 시드입니다. 이 각도는 자세를 구분하는 관찰 기준입니다.', 'Filled cells mark tilt above 45° at 2 s. This describes posture, not a verdict.')}</p></section>
+    <p class="note">${t('채워진 칸은 2초에 기울기가 45°를 넘은 경우입니다. 숫자를 누르면 해당 시드가 열립니다.', 'Filled cells mark tilt above 45° at 2 s. This describes posture, not a verdict.')}</p></section>
     <section><h2>${title()[2]}</h2>
     <p>${t(`Isaac Sim ${data.repeat_pairs.length}쌍 중 ${diffs}쌍에서 두 실행의 자세 분류가 달랐습니다.`, `Posture differed in ${diffs} of ${data.repeat_pairs.length} reordered Isaac Sim pairs.`)}</p>
     <button class="link" id="pairs">${t('달라진 시드 보기', 'See changed seeds')} ›</button></section></aside></div>`
@@ -273,8 +276,15 @@ function quality() {
     return name.replaceAll('_', ' ').trim()
   }
   const mass = (x) => (Number.isFinite(x) ? +x.toFixed(6) + ' kg' : '–')
+  const {
+    paired = 0, usd_only: only = 0, usd_stages_match_inventory: stages = 0,
+    usd_hashes_match_csv_and_provenance: hashes = 0,
+  } = inventory.summary
   page.innerHTML = `<div class="sheet"><h1>${t('에셋 품질', 'Asset quality')} · ${inventory.summary.assets}</h1>
-    <p class="note">${t('MuJoCo 대응 후보 30종은 USD 구조와 해시를 대조했습니다. USD 단독 10종은 목록에서만 확인했습니다. 빈 값은 미확인입니다.', '30 matched candidates have verified USD structure and hashes. 10 USD-only entries are catalogued only. Dashes indicate unknown values.')}</p>
+    <p class="note">${t(
+      `MuJoCo 대응 후보 ${paired}종 중 USD 구조가 일치한 에셋은 ${stages}종, 해시가 일치한 에셋은 ${hashes}종입니다. USD 단독 ${only}종은 목록에서만 확인했습니다. 빈 값은 미확인입니다.`,
+      `Of ${paired} MuJoCo candidates, ${stages} have matching USD structures and ${hashes} have matching hashes. ${only} USD-only entries are catalogued only. Dashes indicate unknown values.`,
+    )}</p>
     <div class="toolbar" id="filters">${Object.entries(labels)
       .map(
         ([id, name]) =>

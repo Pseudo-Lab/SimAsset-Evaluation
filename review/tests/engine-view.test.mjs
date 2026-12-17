@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  frameCrop,
   nearest,
   fmt,
   side,
@@ -84,4 +85,13 @@ test('align each comparison to a same-seed reference', () => {
   assert.deepEqual(comparisonKeys('native', 0, 1), ['mj-0-1', 'native-0-1'])
   assert.deepEqual(comparisonKeys('f1', 6, 1), ['native-6-1', 'f1-6-1'])
   assert.deepEqual(comparisonKeys('f1', 6, 2), ['f1-6-1', 'f1-6-2'])
+})
+
+test('the 2 s detail preserves the full view for other times or uncalibrated cameras', () => {
+  const frame = { t: 2, focus: [0.625, 0.525] }
+  assert.match(frameCrop(frame, false, 480, 270, true), /translate\(-148.*px, -16.*px\) scale\(2.48\)/)
+  assert.equal(frameCrop({ ...frame, t: 1.5 }, false, 480, 270, true), 'none')
+  assert.equal(frameCrop({ t: 2 }, false, 480, 270, true), 'none')
+  assert.equal(frameCrop(frame, false, 480, 270, false), 'none')
+  assert.match(frameCrop({ t: 2 }, true, 400, 300, true), /scale\(1.56\)/)
 })

@@ -97,3 +97,13 @@ def test_video_uses_presentation_timestamps_instead_of_container_length(tmp_path
     assert timing["duration_s"] == 0.05
     with pytest.raises(ValueError, match="timestamps do not match"):
         engine_media.probe_video(tmp_path / "source.mp4", 0.1)
+
+
+def test_photo_focus_uses_only_the_wide_camera_and_visible_points():
+    focus = engine_media.photo_focus
+    assert focus(dict(x=-10, y=-100, z=85)) == [0.5, 0.5]
+    assert focus(dict(x=320, y=-1320, z=390)) is None
+    assert focus(dict(x=10000, y=0, z=0)) is None
+    x, y = focus(dict(x=96.292, y=69.743, z=35.002))
+    assert 0.61 < x < 0.64
+    assert 0.50 < y < 0.54

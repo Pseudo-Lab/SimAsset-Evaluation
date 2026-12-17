@@ -1,4 +1,4 @@
-import { fmt, nearest } from './model.mjs'
+import { fmt, nearest, frameCrop } from './model.mjs'
 
 export function mount({ pair, media, chart, t, icon }) {
   const $ = (id) => document.getElementById(id)
@@ -7,7 +7,7 @@ export function mount({ pair, media, chart, t, icon }) {
   const play = icon('M6 3l14 9-14 9Z')
   const pause = icon('M8 4v16M16 4v16')
   const original = t('원본', 'Original')
-  const fit = t('전체 장면 / 확대', 'Fit / zoom')
+  let detail = true
   const tilt = t('세로축 기울기', 'Axis tilt')
   const height = t('질량중심 높이', 'Centre of mass')
   const scene = (m, i) => {
@@ -16,24 +16,24 @@ export function mount({ pair, media, chart, t, icon }) {
       : ''
     return `<section class="scene"><h3 class="row"><b style="color:${colors[i]}">${i ? 'B' : 'A'}</b>
     ${pair[i].group !== 'mj' ? 'Isaac Sim' : 'MuJoCo'} ${pair[i].engine_version}
-    <a class="links right" href="${m.csv}" download>CSV ↓</a></h3>
+    <time id="time${i}"></time></h3>
     <div class="stage" id="stage${i}">${visual}
     ${m.frames.length ? `<img id="photo${i}" alt="${pair[i].group !== 'mj' ? 'Isaac Sim' : 'MuJoCo'} · D00048" hidden>` : ''}
     <p class="none" id="empty${i}"></p>
-    ${m.video || m.frames.length ? `<button aria-label="${fit}" title="${fit}" id="fit${i}">${icon('M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5')}</button>` : ''}</div>
-    <div class="caption"><span id="stamp${i}"></span><a id="raw${i}" target="_blank" rel="noopener">${original} ↗</a></div></section>`
+    </div>
+    <div class="caption"><span id="stamp${i}"></span><span class="row"><a href="${m.csv}" download>CSV ↓</a><a id="raw${i}" target="_blank" rel="noopener">${original} ↗</a></span></div></section>`
   }
   $('evidence').innerHTML = `<div class="images">${media.map(scene).join('')}</div>
   <div class="controls">
+  <div class="transport">
   <button id="start" aria-label="${t('처음', 'Start')}">${icon('M5 4v16M19 4L8 12l11 8Z')}</button>
   <button id="play">${play}</button>
-  <div class="track"><input id="range" min="0" max="${end}" step="0.002" type="range" aria-label="${t('시각', 'Time')}">
-  ${media[1].frames
-    .filter((f) => f.t <= end)
-    .map((f) => `<i class="tick" style="left:${(100 * f.t) / end}%"></i>`)
-    .join('')}</div>
+  </div><div class="track"><input id="range" min="0" max="${end}" step="0.002" type="range" aria-label="${t('시각', 'Time')}">
+  <div class="milestones">
+  <button id="contact" style="left:${(100 * pair[1].contact_s) / end}%">${t('첫 접촉 B', 'Contact B')} · ${fmt(pair[1].contact_s, 3, ' s')}</button>
+  <button id="two" style="left:${200 / end}%">${t('2초 보기', 'Go to 2 s')}</button>
+  </div></div>
   <output id="stamp"></output>
-  <button class="small" id="contact">${t('첫 접촉 B', 'Contact B')}</button>
   <button class="small" id="peak">${t('최고점 B', 'Peak B')}</button></div>
   <div class="chartHead between"><div class="row"><button id="tilt">${tilt} °</button><button id="height">${height} mm</button></div>
   <div class="row"><span class="mint" id="val0"></span><span class="amber" id="val1"></span></div></div>
@@ -59,7 +59,7 @@ export function mount({ pair, media, chart, t, icon }) {
     const ticks = angular
       ? [0, 30, 45, 60, 90, ...(ceiling >= 120 ? [120] : [])]
       : Array.from({ length: ceiling / 200 + 1 }, (_, i) => i * 200)
-    const step = width() / end > 280 ? 0.2 : 0.4
+    const step = width() / end > 275 ? 0.2 : width() / end > 140 ? 0.4 : 0.5
     const grid = ticks.map(
       (n) =>
         `<text x="35" y="${y(n) + 4}" text-anchor="end">${n}</text><path d="M42 ${y(n)}H${x(end)}" stroke="var(--${n === 45 ? 'muted' : 'faint'})" ${n === 45 ? 'stroke-dasharray="4 4"' : ''}/>`,
@@ -93,6 +93,7 @@ export function mount({ pair, media, chart, t, icon }) {
       raw = $('raw' + i)
     const message = $('empty' + i),
       caption = $('stamp' + i)
+    const time = $('time' + i)
     const useVideo = !!m.video && !failed && !m.frames.some((f) => f.target_t === s)
     const f = nearest(m.frames, s, (p) => p.t)
     const active = f && s >= m.frames[0].t - 0.002 && s <= m.frames.at(-1).t + 0.003
@@ -101,6 +102,7 @@ export function mount({ pair, media, chart, t, icon }) {
     message.hidden = raw.hidden = false
     if (!useVideo && !active) {
       raw.hidden = true
+      time.textContent = '–'
       caption.textContent = t('시계열만 표시', 'Series only')
       message.textContent = f
         ? t('이 구간에 저장된 장면이 없습니다.', 'No frame in this interval.')
@@ -112,9 +114,10 @@ export function mount({ pair, media, chart, t, icon }) {
       const clock = m.video_timing
       const pts = Math.min(clock.last_pts_s, Math.round(s * clock.fps) / clock.fps)
       if (video.readyState >= 1 && Math.abs(pts - video.currentTime) > 0.0001) video.currentTime = pts
-      caption.textContent = t('원본 영상', 'Video') + ' · ' + fmt(pts, 3, ' s')
+      caption.textContent = t('원본 영상', 'Video')
+      time.textContent = fmt(pts, 3, ' s')
       raw.href = m.video + '#t=' + pts.toFixed(3)
-      video.style.transform = s >= 0.45 ? 'scale(1.45)' : 'none'
+      video.style.objectFit = 'contain'
     } else {
       if (photo.getAttribute('src') !== f.src) {
         photo.style.visibility = 'hidden'
@@ -135,19 +138,11 @@ export function mount({ pair, media, chart, t, icon }) {
           : !m.video
             ? t('원본 근접 촬영', 'Close capture')
             : t('영상 프레임', 'Video frame')) +
-        ' · ' +
-        fmt(f.t, 3, ' s') +
         (Math.abs(f.t - s) > 0.001 ? t(' (인접 시점)', ' (nearest)') : '')
-      const settled = separate && f.t === 2 && pair[i].xy_2s_mm < 140
-      photo.style.objectFit = settled ? 'cover' : 'contain'
-      photo.style.transform = m.video
-        ? f.t >= 0.45
-          ? 'scale(1.45)'
-          : 'none'
-        : settled
-          ? 'scale(1.25)'
-          : 'none'
-      photo.style.transformOrigin = 'center'
+      time.textContent = fmt(f.t, 3, ' s')
+      const crop = frameCrop(f, m.video, area.clientWidth, area.clientHeight, detail && s === 2 && !raf)
+      photo.style.transform = crop
+      if (crop !== 'none') caption.textContent += t(' · 확대', ' · Detail')
     }
     area.title = caption.textContent
   }
@@ -155,6 +150,7 @@ export function mount({ pair, media, chart, t, icon }) {
     const s = (chart.time = Math.min(end, Math.max(0, Math.round(at * 500) / 500)))
     $('stamp').textContent = fmt(s, 3, ' s')
     $('range').value = s
+    $('range').style.setProperty('--at', (100 * s) / end + '%')
     $('guide').setAttribute('d', `M${x(s)} 8V${y(0)}`)
     media.forEach((m, i) => {
       const v = nearest(m.points, s)[chart.metric]
@@ -201,8 +197,11 @@ export function mount({ pair, media, chart, t, icon }) {
     chart.metric = 2
     draw()
   }
-  for (let i = 0; i < 2; i++)
-    if ($('fit' + i)) $('fit' + i).onclick = () => $('stage' + i).classList.toggle('fit')
+  $('zoom').onclick = () => {
+    detail = !detail
+    $('zoom').setAttribute('aria-pressed', detail)
+    seek(2)
+  }
   svg.onpointerdown = (e) => {
     svg.setPointerCapture(e.pointerId)
     seek(((e.clientX - svg.getBoundingClientRect().left - 42) / width()) * end)

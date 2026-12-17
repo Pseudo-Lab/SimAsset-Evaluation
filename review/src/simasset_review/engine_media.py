@@ -3,6 +3,7 @@
 import argparse
 from fractions import Fraction
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -60,6 +61,35 @@ def publish_png(archive, media, name, source, dimensions, checksum=None):
     return publish(media, name, image)
 
 
+def photo_focus(row):
+    """Project D00048's COM into the 16:9 wide camera used by the photo pass.
+
+    Use this only for the paused 2 s detail. Preserve the full frame when the
+    source camera differs or the projected centre would be outside the image.
+    """
+    eye = (320, -1320, 390)  # mm
+    target = (-10, -100, 85)
+    forward = [b - a for a, b in zip(eye, target)]
+    right = [forward[1], -forward[0], 0]
+    forward = [v / math.hypot(*forward) for v in forward]
+    right = [v / math.hypot(*right) for v in right]
+    up = [right[1] * forward[2], -right[0] * forward[2],
+          right[0] * forward[1] - right[1] * forward[0]]
+    offset = [row[axis] - origin for axis, origin in zip("xyz", eye)]
+
+    def dot(axis):
+        return sum(a * b for a, b in zip(offset, axis))
+
+    depth = dot(forward)
+    if depth <= 0:
+        return None
+    scale = 25 / (20.955 * depth)  # focal length / horizontal aperture
+    x, y = 0.5 + dot(right) * scale, 0.5 - dot(up) * scale * 16 / 9
+    if not (0 < x < 1 and 0 < y < 1):
+        return None
+    return [round(x, 6), round(y, 6)]
+
+
 def isaac_frames(archive, media, name, raw, directory, batch, manifest):
     frames = []
     for path in sorted((archive.root / directory).glob("*.png")):
@@ -75,7 +105,10 @@ def isaac_frames(archive, media, name, raw, directory, batch, manifest):
         require(key in manifest, source, "frame absent from archive manifest")
         src = publish_png(archive, media, f"{name}-{stamp_ms:04d}.png",
                           source, (2560, 1440), manifest[key])
-        frames.append({"t": stamp_ms / 1000, "src": src})
+        frame = {"t": stamp_ms / 1000, "src": src}
+        if stamp_ms == 2000 and batch == PHOTO_BATCH:
+            frame["focus"] = photo_focus(raw[index])
+        frames.append(frame)
     frames.sort(key=lambda frame: frame["t"])
     require(len({frame["t"] for frame in frames}) == len(frames), name, "duplicate frame timestamp")
     return frames

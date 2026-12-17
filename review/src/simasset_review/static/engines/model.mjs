@@ -72,3 +72,21 @@ export function comparisonKeys(group, seed, pass) {
   const reference = pass === 2 ? group : group === 'native' ? 'mj' : 'native'
   return [key(reference, seed, 1), key(group, seed, pass)]
 }
+
+// Zoom the paused observation only. Preserve aspect ratio and cap translation
+// at the edges. Never track the moving object during playback.
+export function frameCrop(frame, video, width, height, enabled) {
+  if (!enabled || !width || !height || frame.t !== 2) return 'none'
+  const focus = video ? [0.5, 0.5] : frame.focus
+  if (!focus || focus.length !== 2 || !focus.every((v) => Number.isFinite(v) && v >= 0 && v <= 1))
+    return 'none'
+  const aspect = video ? 4 / 3 : 16 / 9
+  const sourceHeight = Math.min(height, width / aspect)
+  const scale = ((video ? 1.56 : 2.48) * height) / sourceHeight
+  const shift = (v, dim, limit) => {
+    const cap = Math.max(0, (dim - limit) / 2)
+    return Math.min(cap, Math.max(-cap, (0.5 - v) * dim))
+  }
+  const h = sourceHeight * scale
+  return `translate(${shift(focus[0], h * aspect, width)}px, ${shift(focus[1], h, height)}px) scale(${scale})`
+}
