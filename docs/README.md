@@ -8,5 +8,6 @@
 | 결과를 가져와 영상·측정값·판정 보기 | [결과 검토 도구](../review/README.md) |
 | 에셋끼리 측정값을 비교해 먼저 볼 영상 고르기 | [에셋별 측정값 비교](../review/docs/에셋별_측정값_비교.md) |
 | Docker, Grafana, MinIO 환경 사용 | [컨테이너 운영 안내](../.devcontainer/README.md) |
+| Brev에서 Isaac Sim 실행하기 전 비용·버전 규칙 확인 | [Brev에서 Isaac Sim 쓸 때 지킬 규칙](Brev-Isaac-Sim-사용규칙.md) |
 
 검사 출력의 기준은 공통규약에 있고, 가져오기 명령과 현재 지원하는 출력은 결과 검토 도구 안내에서 확인할 수 있습니다.
