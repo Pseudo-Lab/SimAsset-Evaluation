@@ -145,7 +145,8 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
            r.seed, r.bundle_sha256, r.source_status, r.execution_status, r.harness_commit,
            p.test_type, p.protocol_version, c.config_sha256, c.config->>'condition' AS condition,
            c.config->>'common_version' AS common_version,
-           nullif(lower(c.config->>'common_hash'), '') AS common_hash
+           nullif(lower(c.config->>'common_hash'), '') AS common_hash,
+           CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'batch' END AS isaac_batch
         FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
         WHERE c.variant_id=%s AND r.source_namespace=ANY(%s) AND r.run_id=ANY(%s)
         ORDER BY p.test_type, condition, r.seed, r.run_id''',
@@ -157,6 +158,9 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
         if artifact['run_id'] in by_run:
             by_run[artifact['run_id']].append(artifact)
     for run in runs:
+        # Do not alter snapshots already frozen for legacy rounds.
+        if not run['isaac_batch']:
+            del run['isaac_batch']
         run['artifacts'] = by_run[run['run_id']]
     return runs
 
@@ -164,7 +168,8 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
 def check_common_protocol(runs):
     # Equal missing fields preserve legacy batches. Compare recorded fields
     # and their presence across every run pinned to the same file.
-    stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower())
+    stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower(),
+               run.get('isaac_batch'))
               for run in runs}
     if len(stamps) > 1:
         raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
@@ -233,7 +238,9 @@ def round_candidates(settings, namespaces):
                min(r.source_namespace) AS namespace,
                jsonb_agg(jsonb_build_object('run_id',r.run_id,'test',p.test_type,'seed',r.seed,
                    'condition',c.config->>'condition','common_version',c.config->>'common_version',
-                   'common_hash',c.config->>'common_hash') ORDER BY p.test_type,r.seed,r.run_id) AS runs
+                   'common_hash',c.config->>'common_hash') ||
+                   CASE WHEN r.simulator='Isaac Sim' THEN jsonb_build_object('isaac_batch',r.raw_meta->>'batch')
+                        ELSE '{}'::jsonb END ORDER BY p.test_type,r.seed,r.run_id) AS runs
             FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
             JOIN asset_variants v USING(variant_id) JOIN assets a USING(asset_id)
             WHERE r.source_namespace=ANY(%s) AND v.content_hash IS NOT NULL

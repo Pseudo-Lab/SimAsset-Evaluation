@@ -177,7 +177,14 @@ CREATE OR REPLACE VIEW v_run_metrics AS
  p.test_type, p.protocol_version, r.seed, r.source_status, r.execution_status, r.origin,
  d.metric_name, m.metric_value, m.metric_text, d.unit, m.valid, m.invalid_reason,
  r.imported_at, c.config->>'condition' AS condition,
- nullif(lower(c.config->>'common_hash'), '') AS common_hash
+ nullif(lower(c.config->>'common_hash'), '') AS common_hash,
+ -- Isaac's common_hash omits variant and repeat. Keep the original hash
+ -- visible, but use the batch plus stamp when aggregating measurements.
+ CASE WHEN r.simulator='Isaac Sim' THEN
+   concat_ws(' · ', r.raw_meta->>'batch', lower(c.config->>'common_hash'),
+             left(r.raw_meta->>'conditions_sha256', 12),
+             nullif(r.source_namespace, r.raw_meta->>'batch'))
+ ELSE coalesce(nullif(lower(c.config->>'common_hash'), ''), '미기록') END AS comparison_scope
  FROM test_runs r JOIN test_cases c USING(case_id) JOIN asset_variants av USING(variant_id)
  JOIN assets a USING(asset_id) JOIN test_protocols p USING(protocol_id)
  JOIN run_metrics m USING(run_id) JOIN metric_definitions d USING(metric_id);
