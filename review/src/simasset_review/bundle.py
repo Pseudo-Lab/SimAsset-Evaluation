@@ -472,6 +472,11 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         if dt <= 0 or not isinstance(meta.get('mujoco'), str) or not meta['mujoco']:
             fail('missing_environment', '양수 timestep과 MuJoCo 버전이 필요합니다.')
         simulator, engine_version = 'MuJoCo', meta['mujoco']
+        # Same-seed MuJoCo reruns use the Isaac Sim key: repeat 1, 2, ...
+        if meta.get('repeat') is not None:
+            repeat = integer(meta['repeat'], 'meta.repeat')
+            if not 1 <= repeat < 2**31:
+                fail('invalid_metadata', 'repeat는 1 이상의 정수여야 합니다.')
     ah = base['asset_sha256']
     # The shared probe writer exits before hashing when there is no cavity or
     # the source cannot be loaded. Preserve that fact; do not invent an asset hash.
@@ -495,7 +500,8 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
             warnings.append('하네스의 Git 작업 상태를 확인할 수 없습니다.')
         warnings.append('실행 시작·종료 시각은 미확인으로 표시합니다.')
     else:
-        warnings.append('실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.')
+        warnings.append('실행 시작·종료 시각은 미확인으로 표시합니다.' if repeat is not None
+                        else '실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.')
     metrics, seen = [], set()
     for row in rows:
         name, raw, unit = row['metric'], row['value'], row['unit']
@@ -576,7 +582,7 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
                 fail('metadata_mismatch', 'meta.json의 에셋 SHA-256이 summary.csv와 다릅니다.')
     # The perturbation specification identifies the case; realized poses and predictions
     # belong to the run. Preserve both in raw_meta, never substitute import time for run time.
-    excluded = {'run_id', 'seed', 'mujoco', 'python', 'os', 'git_commit', V4_MARKER, 'error',
+    excluded = {'run_id', 'seed', 'mujoco', 'repeat', 'python', 'os', 'git_commit', V4_MARKER, 'error',
                 'perturb', 'rest_pose_quat', 'rest_settled', 'prediction'}
     if isaac:
         excluded.update(('batch', 'repeat', 'conditions_sha256', 'start_pose', 'status', 'timestep'))
