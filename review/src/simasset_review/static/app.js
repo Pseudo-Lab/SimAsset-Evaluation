@@ -1090,16 +1090,11 @@ function renderList(){
     const top=node('div',undefined,'run-top');top.append(node('strong',r.asset),ui('span',r.videos?'▷ 영상':'수치','run-media'));
     const bottom=node('div',undefined,'run-bottom');bottom.append(badge(executionLabel[r.execution_status]||r.source_status,r.execution_status),ui('span',
       r.judgments_hidden?'판정 가림':r.judgments?m('판정 {count}',{count:r.judgments}):'판정 없음','review-mark'));
-    b.append(top,node('small',join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)))),ui('small',join(engineText(r),' · ',m('seed {seed} · 실행 {id}',{seed:r.seed,id:r.run_id.slice(0,8)}))),bottom);
+    b.append(top,node('small',join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)))),ui('small',m('seed {seed} · 실행 {id}',{seed:r.seed,id:r.run_id.slice(0,8)})),bottom);
     $('#run-list').append(b);
   }
   if(!rows.length)$('#run-list').append(ui('p','조건에 맞는 실행이 없습니다. 필터를 초기화해보세요.','list-empty'));
   scrollToCurrent();
-}
-// Engine, its version and the rerun number keep same-seed results apart.
-function engineText(r){
-  const engine=`${r.simulator||'MuJoCo'} ${r.engine_version}`;
-  return r.repeat_index===null||r.repeat_index===undefined?engine:join(engine,' · ',m('반복 {n}',{n:r.repeat_index}));
 }
 function setQueue(value){queue=value;document.querySelectorAll('[data-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.queue===value)));renderList();}
 function setAssetQueue(value){assetQueue=value;document.querySelectorAll('[data-asset-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.assetQueue===value)));renderList();}
@@ -1476,7 +1471,7 @@ async function showRun(id,scene){
     root.append(bar);
     const head=node('div',undefined,'detail-head'),identity=node('div',undefined,'identity'),title=node('div',undefined,'identity-title'),meta=node('div',undefined,'identity-meta');
     title.append(node('h2',d.asset),ui('span',testLabel(d.test_type),'type-tag'),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
-    [m(conditionLabel(d.config.condition)),engineText(d),`seed ${d.seed}`].forEach(t=>meta.append(node('span',t)));
+    [m(conditionLabel(d.config.condition)),`MuJoCo ${d.engine_version}`,`seed ${d.seed}`].forEach(t=>meta.append(node('span',t)));
     identity.append(title,meta);const actions=node('div',undefined,'detail-actions');actions.append(button('실행 비교',()=>openRunComparison({d,series,auxiliary})),button('상세 자료',()=>openDetails(d)));head.append(identity,actions);root.append(head);
     if(d.execution_status==='error')root.append(ui('p',m('실행 오류 · {reason}',{reason:d.status_reason||d.source_status}),'warning'));
     if(d.execution_status==='skipped'){
