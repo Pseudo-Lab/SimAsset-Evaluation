@@ -8,6 +8,7 @@ import re
 import tempfile
 import unicodedata
 
+from .run_context import check_batch_path, run_context
 from .bundle import STATUSES, InvalidBundle, fail, read_json, snapshot, parse
 
 MARKERS = {'summary.csv', 'meta.json', 'timeseries.csv', 'timeseries_probe.csv', 'timeseries_pick.csv'}
@@ -53,6 +54,11 @@ def load_expected(path: Path | None) -> dict:
                 fail('expected_plan', f'{name}: {field}가 필요합니다.')
         if not isinstance(run.get('seed'), int) or isinstance(run['seed'], bool):
             fail('expected_plan', f'{name}: seed는 정수여야 합니다.')
+        for key in ('engine', 'engine_version', 'engine_variant', 'batch'):
+            if key in run and (not isinstance(run[key], str) or not run[key].strip()):
+                fail('expected_plan', f'{name}: {key}는 비어 있지 않은 문자열이어야 합니다.')
+        if 'repeat' in run and (type(run['repeat']) is not int or run['repeat'] not in (1, 2)):
+            fail('expected_plan', f'{name}: repeat는 1 또는 2여야 합니다.')
         artifacts = run.get('required_artifacts', [])
         if not isinstance(artifacts, list):
             fail('expected_plan', f'{name}: required_artifacts는 배열이어야 합니다.')
@@ -137,6 +143,9 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                 with tempfile.TemporaryDirectory(dir=temp) as one:
                     stored, sha, manifest = snapshot(source, Path(one))
                     b = parse(stored, sha, manifest)
+                    check_batch_path(b, source)
+                    record.update(run_context(b.simulator, b.meta, b.repeat_index),
+                                  engine_version=b.engine_version)
                     identity = {'asset_id': b.asset_id, 'test': b.test, 'seed': b.seed,
                                 'condition': b.condition}
                     record.update(identity, source_run_id=b.source_id, asset_sha256=b.asset_hash,
@@ -149,6 +158,8 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                         fail('unexpected_result', '예상 목록에 없는 결과입니다. 다른 배치가 섞였는지 확인해주세요.')
                     if wanted:
                         mismatches = [key for key in identity if wanted[key] != identity[key]]
+                        mismatches.extend(key for key in ('engine', 'engine_version', 'engine_variant', 'batch', 'repeat')
+                                          if key in wanted and wanted[key] != record[key])
                         if mismatches:
                             fail('expected_identity', '예상 실행과 다릅니다: '+', '.join(mismatches))
                         missing = set(wanted['required_artifacts']) - {x['path'] for x in manifest}

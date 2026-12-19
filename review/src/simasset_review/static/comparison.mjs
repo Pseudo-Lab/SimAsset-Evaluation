@@ -1,4 +1,6 @@
-// Comparisons share axes, never synthesize observations or convert missing values to zero.
+import {knownEngine} from './view-model.mjs';
+
+// Charts never synthesize observations or convert missing values to zero.
 export function chartChoices(series, auxiliary) {
   const choices=[];
   if(auxiliary?.points.length){
@@ -31,13 +33,25 @@ export function observationAt(points, key, time) {
   for(const point of timeline)if(Math.abs(point.t-time)<Math.abs(nearest.t-time))nearest=point;
   return {t:nearest.t,value:Number.isFinite(nearest[key])?nearest[key]:null};
 }
+const protocolHash=run=>String(run.common_hash ?? run.config?.common_hash ?? '').trim().toLowerCase();
+const condition=run=>run.condition ?? run.config?.condition;
+const differentEngines=(a,b)=>Boolean(knownEngine(a) && knownEngine(b) && knownEngine(a)!==knownEngine(b));
+
 export function comparisonOptions(runs, current) {
-  const hash=String(current.config.common_hash || '').toLowerCase();
+  const hash=protocolHash(current);
+  const sameSetup=run=>run.asset===current.asset && run.seed===current.seed && condition(run)===condition(current);
   return runs.filter(r=>r.run_id!==current.run_id && r.test_type===current.test_type
-      && String(r.common_hash || '').toLowerCase()===hash)
+      && (protocolHash(r)===hash || differentEngines(r,current)))
     .sort((a,b)=>Number(b.asset===current.asset)-Number(a.asset===current.asset)
-      || Number(b.condition!==current.config.condition)-Number(a.condition!==current.config.condition)
+      || Number(differentEngines(b,current) && sameSetup(b))-Number(differentEngines(a,current) && sameSetup(a))
+      || Number(condition(b)!==condition(current))-Number(condition(a)!==condition(current))
       || Number(b.videos>0)-Number(a.videos>0));
+}
+export function comparisonContext(a,b) {
+  const engine=differentEngines(a,b)?'different':knownEngine(a) && knownEngine(b)?'same':'unknown';
+  const protocol=!protocolHash(a) || !protocolHash(b)?'unknown':protocolHash(a)===protocolHash(b)?'same':'different';
+  const step=a.physics_dt>0 && b.physics_dt>0 && Number(a.physics_dt)!==Number(b.physics_dt)?'different':null;
+  return {engine,protocol,step,linked:engine==='same' && step!=='different' && protocol!=='different'};
 }
 export function clipTime(time,duration) {
   return Number.isFinite(time)&&Number.isFinite(duration)&&duration>0?Math.max(0,Math.min(time,duration)):null;

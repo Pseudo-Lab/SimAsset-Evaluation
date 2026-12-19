@@ -1,8 +1,9 @@
 import {formDraft} from './meeting/discussion.mjs';
-import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics} from './view-model.mjs';
+import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics,engineNames,knownEngine} from './view-model.mjs';
+import {executionLabelLine,executionLabels,executionMetadata} from './execution-labels.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
-import {chartChoices,chartDomain,observationAt,comparisonOptions,clipTime,seekClip,frameAt,frameCount,frameTime,setVideoFps,videoFps} from './comparison.mjs';
+import {chartChoices,chartDomain,observationAt,comparisonOptions,comparisonContext,clipTime,seekClip,frameAt,frameCount,frameTime,setVideoFps,videoFps} from './comparison.mjs';
 import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 import {MyReviewQueue,filterMyReviews,nextPendingReview,roundProgress,takeMyReviewPreference} from './my-review-queue.mjs';
 import {resolveSharedScene,seekSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest} from './shared-scenes.mjs';
@@ -1090,7 +1091,7 @@ function renderList(){
     const top=node('div',undefined,'run-top');top.append(node('strong',r.asset),ui('span',r.videos?'▷ 영상':'수치','run-media'));
     const bottom=node('div',undefined,'run-bottom');bottom.append(badge(executionLabel[r.execution_status]||r.source_status,r.execution_status),ui('span',
       r.judgments_hidden?'판정 가림':r.judgments?m('판정 {count}',{count:r.judgments}):'판정 없음','review-mark'));
-    b.append(top,node('small',join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)))),ui('small',m('seed {seed} · 실행 {id}',{seed:r.seed,id:r.run_id.slice(0,8)})),bottom);
+    b.append(top,node('small',join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)))),node('small',executionLabelLine(r)),ui('small',m('seed {seed} · 실행 {id}',{seed:r.seed,id:r.run_id.slice(0,8)})),bottom);
     $('#run-list').append(b);
   }
   if(!rows.length)$('#run-list').append(ui('p','조건에 맞는 실행이 없습니다. 필터를 초기화해보세요.','list-empty'));
@@ -1327,11 +1328,19 @@ function videoTransport(videos){
 }
 function openRunComparison(base){
   const choices=comparisonOptions(allRuns,base.d),{dialog,body,cleanups}=openDialog('실행 비교','run-compare-dialog');
-  if(!choices.length){body.append(ui('p','검사 종류와 공통규약 해시가 일치하는 다른 실행이 없습니다.','hint'));return;}
+  const engines=new Set([base.d,...choices].map(knownEngine));
+  const coverage=[...engines].filter(Boolean);
+  const engineScope=coverage.length===0?m('비교 범위에 엔진이 확인된 실행이 없습니다.'):
+    coverage.length===1?m('비교 범위에서 확인된 엔진은 {engine}뿐입니다.',{engine:engineNames[coverage[0]]}):null;
+  if(!choices.length){
+    if(engineScope)body.append(node('p',engineScope,'hint'));
+    body.append(ui('p','이 검사에서 선택할 수 있는 다른 실행이 없습니다.','hint'));return;
+  }
   const toolbar=node('div',undefined,'compare-picker'),baseLabel=node('div',undefined,'compare-base'),picker=ui('label','비교 실행'),select=node('select'),content=node('div',undefined,'compare-content');
   const hash=base.d.config.common_hash || m('미기록');
-  baseLabel.append(ui('small',join(m('기준 실행'),' · ',m('공통 해시'),' ',hash)),node('strong',base.d.asset),node('span',join(m(conditionLabel(base.d.config.condition)),' · ',base.d.run_id.slice(0,8))));
-  choices.forEach(r=>select.add(option(join(r.asset,' · ',m(conditionLabel(r.condition)),' · ',r.run_id.slice(0,8)),r.run_id)));picker.append(select);toolbar.append(baseLabel,picker);body.append(toolbar,content);
+  baseLabel.append(ui('small',join(m('기준 실행'),' · ',m('공통 해시'),' ',hash)),node('strong',base.d.asset),node('span',join(m(conditionLabel(base.d.config.condition)),' · ',base.d.run_id.slice(0,8))),node('small',executionLabelLine(base.d)));
+  if(engineScope)baseLabel.append(node('small',engineScope));
+  choices.forEach(r=>select.add(option(join(executionLabelLine(r),' · ',r.asset,' · ',m(conditionLabel(r.condition)),' · seed ',r.seed,' · ',r.run_id.slice(0,8)),r.run_id)));picker.append(select);toolbar.append(baseLabel,picker);body.append(toolbar,content);
   let ticket=0,dispose=()=>{};cleanups.push(()=>{ticket++;dispose();});
   select.onchange=load;load();
   async function load(){
@@ -1339,15 +1348,39 @@ function openRunComparison(base){
     try{
       const other=await runBundle(select.value);if(!dialog.open||pending!==ticket)return;
       const bundles=[base,other],grid=node('div',undefined,'run-compare-grid'),plots=node('div',undefined,'comparison-plots'),chartToolbar=node('div',undefined,'comparison-chart-toolbar'),metricLabel=ui('label','그래프 항목'),metric=node('select');
+      const context=comparisonContext(base.d,other.d),controls=node('div',undefined,'comparison-controls');
+      const notices={engine:{different:'물리 엔진이 다릅니다.',unknown:'한쪽 이상의 물리 엔진이 미확인입니다.'},
+        protocol:{different:'공통규약 해시가 다릅니다.',unknown:'한쪽 이상의 공통규약 해시가 미기록입니다.'},
+        step:{different:'물리 시간 간격이 다릅니다.'}};
+      const notes=Object.entries(notices).flatMap(([key,messages])=>messages[context[key]]?[m(messages[context[key]])]:[]);
+      if(base.d.asset!==other.d.asset)notes.push(m('에셋 ID가 다릅니다. 두 파일이 같은 물체에 대응하는지 확인하세요.'));
+      if(base.d.config.condition!==other.d.config.condition)notes.push(m('검사 조건이 다릅니다.'));
+      if(base.d.seed!==other.d.seed)notes.push(m('시드가 다릅니다.'));
+      if(base.d.engine_variant && other.d.engine_variant && base.d.engine_variant!==other.d.engine_variant)
+        notes.push(m('물성 설정이 다릅니다.'));
+      if(notes.length)notes.push(m('두 실행의 조건 동등성은 확인되지 않았습니다.'));
+      if(!context.linked)notes.push(m('영상과 그래프의 시점은 각 실행에서 개별로 조절합니다.'));
+      if(notes.length)controls.append(node('p',join(...notes.flatMap((note,i)=>i?[' ',note]:[note])),'hint'));
       const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.auxiliary)).map(c=>[c.key,c])).values()];
       options.forEach(c=>metric.add(option(m(c.short),c.key)));metricLabel.append(metric);chartToolbar.append(metricLabel);
-      bundles.forEach((b,i)=>{const card=node('section',undefined,'compare-run');attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));const h=node('div',undefined,'compare-run-heading');h.append(node('b',i?'B':'A'),node('strong',b.d.asset),badge(executionLabel[b.d.execution_status]||b.d.source_status,b.d.execution_status));card.append(h,node('small',join(m(conditionLabel(b.d.config.condition)),' · seed ',b.d.seed,' · ',versionText(b.d.asset_version))),mediaPanel(b.d,undefined,{playerControls:false}),metricStrip(b.d));grid.append(card);});
-      const transport=videoTransport([...grid.querySelectorAll('video')]);dialog.addEventListener('keydown',transport.steps.onKey);
-      dispose=()=>{dialog.removeEventListener('keydown',transport.steps.onKey);transport.dispose();};
-      content.replaceChildren(transport,grid,chartToolbar,plots);
+      bundles.forEach(({d},i)=>{
+        const card=node('section',undefined,'compare-run'),h=node('div',undefined,'compare-run-heading');
+        attribute(card,'aria-label',m(i?'비교 실행':'기준 실행'));
+        h.append(node('b',i?'B':'A'),node('strong',d.asset),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
+        const labels=executionLabels(d,{includeMissing:true}),runInfo=node('div',undefined,'comparison-settings');
+        labels.forEach(label=>runInfo.append(node('span',label)));
+        card.append(h,node('small',join(m(conditionLabel(d.config.condition)),' · seed ',d.seed,' · ',m('에셋 해시 {version}',{version:m(versionText(d.asset_version))}))),
+          node('small',join(m('공통규약 해시'),' ',d.config.common_hash||m('미기록'))),runInfo,mediaPanel(d,undefined,{playerControls:!context.linked}),metricStrip(d));grid.append(card);
+      });
+      const videos=[...grid.querySelectorAll('video')];
+      if(context.linked){
+        const transport=videoTransport(videos);dialog.addEventListener('keydown',transport.steps.onKey);controls.append(transport);
+        dispose=()=>{dialog.removeEventListener('keydown',transport.steps.onKey);transport.dispose();};
+      }else dispose=()=>videos.forEach(video=>video.pause());
+      content.replaceChildren(controls,grid,chartToolbar,plots);
       function plot(){
         const c=options.find(c=>c.key===metric.value),collections=bundles.map(b=>(chartChoices(b.series,b.auxiliary).find(x=>x.key===c.key)?.points)||[]),domain=chartDomain(collections,c.key),charts=[];
-        plots.replaceChildren();collections.forEach((points,i)=>{const graph=chart(points,c.key,join(i?'B · ':'A · ',m(c.title)),{domain,color:i?'var(--amber)':'var(--accent)',onInspect:time=>charts.forEach(other=>other.inspectAt(time))});graph.classList.add('panel');charts.push(graph);plots.append(graph);});pruneCharts();
+        plots.replaceChildren();collections.forEach((points,i)=>{const graph=chart(points,c.key,join(i?'B · ':'A · ',m(c.title)),{domain,color:i?'var(--amber)':'var(--accent)',onInspect:context.linked?time=>charts.forEach(other=>other.inspectAt(time)):undefined});graph.classList.add('panel');charts.push(graph);plots.append(graph);});pruneCharts();
       }
       if(options.length){metric.onchange=plot;plot();}else{chartToolbar.hidden=true;plots.append(ui('p','시계열이 기록되지 않았습니다.','hint'));}
     }catch(error){if(dialog.open&&pending===ticket)content.replaceChildren(ui('p',error.message,'warning'));}
@@ -1383,10 +1416,10 @@ function seedTable(runs,{showJudgments=true}={}){
   seeds.forEach(seed=>{const th=node('th',String(seed));th.scope='col';tr.append(th);});thead.append(tr);table.append(thead);
   const body=node('tbody');
   rows.forEach(row=>{
-    const tr=node('tr'),th=node('th');th.scope='row';th.append(node('span',m(testLabel(row.test)),'seed-test'),node('span',m(conditionLabel(row.condition)),'seed-condition'));tr.append(th);
+    const tr=node('tr'),th=node('th');th.scope='row';th.append(node('span',m(testLabel(row.test)),'seed-test'),node('span',m(conditionLabel(row.condition)),'seed-condition'),node('span',executionLabelLine(row.run),'seed-engine'));tr.append(th);
     seeds.forEach(seed=>{const td=node('td'),r=row.cells.get(seed);
       if(r){const state=cellState(r),b=button('',()=>{detailSection='metrics';showRun(r.run_id);},'seed-cell '+state+(r.judgments?' judged':''));
-        setText(b,r.videos?'▶':'');attribute(b,'aria-label',m('{test} · {condition} · seed {seed} · {state}',{test:m(testLabel(row.test)),condition:m(conditionLabel(row.condition)),seed,state:m(stateLabel[state])}));
+        setText(b,r.videos?'▶':'');attribute(b,'aria-label',join(m('{test} · {condition} · seed {seed} · {state}',{test:m(testLabel(row.test)),condition:m(conditionLabel(row.condition)),seed,state:m(stateLabel[state])}),' · ',executionLabelLine(r)));
         attribute(b,'title',m('seed {seed} · {state}{video}{judged}',{seed,state:m(stateLabel[state]),video:r.videos?m(' · 영상 있음'):'',judged:r.judgments?m(' · 실행 판정 있음'):''}));td.append(b);}
       tr.append(td);});
     body.append(tr);
@@ -1414,9 +1447,12 @@ async function showAsset(id){
     if(s.independent_review||s.judgments_hidden||personal.active){protectVariant(id,s);renderStats();}
     const hidden=protectedVariants.has(id);
     let runs=allRuns.filter(r=>r.variant_id===id);
-    if(hidden)runs=assignment
-      ?assignment.runs.map(run=>({...run,videos:run.artifacts.some(a=>a.artifact_type==='video')}))
-      :runs.map(run=>({...run,judgments:0}));
+    if(hidden){
+      const listed=new Map(runs.map(run=>[run.run_id,run]));
+      runs=assignment
+        ?assignment.runs.map(run=>({...listed.get(run.run_id),...run,judgments:0,videos:run.artifacts.some(a=>a.artifact_type==='video')}))
+        :runs.map(run=>({...run,judgments:0}));
+    }
     const namespaces=[...new Set(runs.map(r=>r.source_namespace))];
     activeAsset=id;active=null;activeVariant=id;history.replaceState(null,'','#asset-'+id);renderList();const root=$('#detail');root.replaceChildren();
     root.append(crumbs([[namespaces.join(', ')||m('실행 묶음')],[s.asset]]));
@@ -1463,7 +1499,7 @@ async function showRun(id,scene){
     if(siblings.length>1){
       // Videos are kept for seed 0 only, so step through conditions at the same seed.
       const prev=button('이전 조건',()=>showRun(siblings[at-1].run_id),'step-button'),next=button('다음 조건',()=>showRun(siblings[at+1].run_id),'step-button');
-      const name=r=>join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)));
+      const name=r=>join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)),' · ',executionLabelLine(r));
       prev.disabled=at<=0;next.disabled=at<0||at>=siblings.length-1;
       if(!prev.disabled)attribute(prev,'title',name(siblings[at-1]));if(!next.disabled)attribute(next,'title',name(siblings[at+1]));
       step.append(prev,node('span',`${at+1} / ${siblings.length}`),next);bar.append(step);
@@ -1471,7 +1507,7 @@ async function showRun(id,scene){
     root.append(bar);
     const head=node('div',undefined,'detail-head'),identity=node('div',undefined,'identity'),title=node('div',undefined,'identity-title'),meta=node('div',undefined,'identity-meta');
     title.append(node('h2',d.asset),ui('span',testLabel(d.test_type),'type-tag'),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
-    [m(conditionLabel(d.config.condition)),`MuJoCo ${d.engine_version}`,`seed ${d.seed}`].forEach(t=>meta.append(node('span',t)));
+    [m(conditionLabel(d.config.condition)),`seed ${d.seed}`,...executionLabels(d,{includeMissing:true})].forEach(t=>meta.append(node('span',t)));
     identity.append(title,meta);const actions=node('div',undefined,'detail-actions');actions.append(button('실행 비교',()=>openRunComparison({d,series,auxiliary})),button('상세 자료',()=>openDetails(d)));head.append(identity,actions);root.append(head);
     if(d.execution_status==='error')root.append(ui('p',m('실행 오류 · {reason}',{reason:d.status_reason||d.source_status}),'warning'));
     if(d.execution_status==='skipped'){
@@ -1514,7 +1550,7 @@ function judgmentHistory(d){
 }
 function metadata(d){
   const section=node('section'),list=node('dl',undefined,'metadata-list');
-  for(const [key,value]of [['자료 구분',m(originLabel[d.origin])],['실행 묶음',d.source_namespace],['실행 ID',d.run_id],['원본 실행',d.source_run_id],['공통규약 버전',d.config.common_version||m('미기록')],['공통규약 해시',d.config.common_hash||m('미기록')],['에셋 해시',d.asset_version||m('미기록')],['원본 상태',d.source_status],['처리 상태',d.execution_status],['가져온 시각',date(d.imported_at)]])list.append(ui('dt',key),node('dd',value));
+  for(const [key,value]of [...executionMetadata(d),['자료 구분',m(originLabel[d.origin])],['실행 묶음',d.source_namespace],['실행 ID',d.run_id],['원본 실행',d.raw_meta?.run_id??d.source_run_id],['공통규약 버전',d.config.common_version],['공통규약 해시',d.config.common_hash],['에셋 해시',d.asset_version],['원본 상태',d.source_status],['처리 상태',d.execution_status],['가져온 시각',date(d.imported_at)]])list.append(ui('dt',key),node('dd',value??m('미기록')));
   section.append(list);
   if(d.warnings.length){const warnings=node('details');warnings.append(ui('summary',m('자료 확인 사항 · {count}',{count:d.warnings.length})));d.warnings.forEach(t=>warnings.append(ui('p',t,'hint')));section.append(warnings);}
   const raw=node('details');raw.append(ui('summary','전체 실행 설정 · JSON'),node('pre',JSON.stringify(d.raw_meta,null,2)));section.append(raw);

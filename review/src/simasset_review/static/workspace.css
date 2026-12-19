@@ -47,7 +47,7 @@
 
 .run-compare-dialog { height:calc(100dvh - 32px); }
 .run-compare-dialog .dialog-body { display:flex; flex-direction:column; gap:12px; }
-.compare-picker { display:grid; grid-template-columns:1fr 1fr; gap:20px; flex-shrink:0; }
+.compare-picker { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; flex-shrink:0; }
 .compare-base { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:10px; }
 .compare-base small { width:100%; color:var(--muted); font-size:10px; }
 .compare-base strong { font-size:16px; }
@@ -55,6 +55,9 @@
 .compare-picker label { font-size:10px; }
 .compare-picker select { font-size:12px; padding:7px 9px; }
 .compare-content { flex:1; min-height:0; display:grid; grid-template-rows:auto minmax(360px,1.3fr) auto minmax(150px,.8fr); gap:10px; }
+.comparison-controls .hint { margin:0 0 6px; }
+.comparison-settings { display:flex; flex-wrap:wrap; flex-shrink:0; gap:3px 10px; color:var(--muted); font-size:10px; overflow-wrap:anywhere; }
+.comparison-settings span:first-child { color:var(--text); font-weight:600; }
 .compare-transport { display:flex; align-items:center; gap:8px; background:var(--raised); border:1px solid var(--border); padding:8px 10px; border-radius:6px; }
 .compare-transport button { padding:6px 10px; font-size:11px; flex-shrink:0; }
 .compare-transport label { display:flex; align-items:center; gap:10px; flex:1; font-size:10px; white-space:nowrap; margin-left:8px; }
@@ -67,6 +70,7 @@
 .compare-run:nth-child(2) .compare-run-heading>b { color:var(--amber); background:var(--pending-bg); }
 .compare-run-heading>strong { font-size:14px; }
 .compare-run>small { color:var(--muted); font-size:10px; }
+.compare-run-heading>strong,.compare-base small { overflow-wrap:anywhere; }
 .compare-run>.panel { display:flex; flex-direction:column; flex:1; min-height:0; margin-top:3px; }
 .compare-run .panel-heading { display:none; }
 .compare-run .media-switch { flex-shrink:0; }
@@ -178,7 +182,7 @@
   .dialog-heading { padding:10px 12px; }
   .dialog-heading h2 { font-size:15px; }
   .run-compare-dialog .dialog-body { display:block; }
-  .compare-picker { grid-template-columns:1fr; gap:8px; margin-bottom:10px; }
+  .compare-picker { grid-template-columns:minmax(0,1fr); gap:8px; margin-bottom:10px; }
   .compare-base small { width:auto; }
   .compare-content { display:flex; flex-direction:column; gap:12px; }
   .compare-transport { flex-wrap:wrap; }
