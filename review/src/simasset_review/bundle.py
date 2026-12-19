@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from uuid import UUID, uuid5
 
@@ -117,6 +118,16 @@ V4_PROFILES = {'incline': (INCLINE_V4_PROFILE, INCLINE_V4_METRICS),
                # simasset_env/tests/probe.py (#35) keeps the probe kit's metric names and
                # timeseries_probe.csv columns, so the v3 probe metric set applies unchanged.
                'probe': (PROBE_V4_PROFILE, PROBE_METRICS)}
+ISAAC_ENGINE = 'isaac_sim'
+ISAAC_PROFILES = {'incline': ('isaac-sim-incline-v4-adapter-1', INCLINE_V4_METRICS),
+                  'settle': ('isaac-sim-settle-v4-adapter-1', SETTLE_METRICS),
+                  'drop': ('isaac-sim-drop-v4-adapter-1', DROP_METRICS)}
+ISAAC_VARIANTS = ('native', 'r0', 'f1', 'f1r0')
+ISAAC_EXTRA_FIELDS = {
+    'settle': ['t', 'speed_mm_s', 'ang_speed_deg_s', 'tilt_deg', 'on_floor'],
+    'drop': ['t', 'speed_mm_s', 'tilt_deg', 'on_floor', 'height_mm'],
+    'incline': ['t', 's_along_mm', 'h_normal_mm', 'tilt_deg', 'v_contact_mm_s', 'on_ramp', 'on_floor'],
+}
 # v4 spin writes expected_stable=undefined when two principal moments are equal.
 V4_UNDEFINED = {'undefined'}
 UNITS = {'mm': ('m', .001), 'mm/s': ('m/s', .001), 'deg': ('rad', math.pi/180),
@@ -177,7 +188,7 @@ def read_json(path):
     return data
 
 
-def csv_rows(path, required, *alternate_headers):
+def csv_rows(path, required, *alternate_headers, allow_empty=False):
     if path.stat().st_size > 32 * 1024 * 1024:
         fail('file_too_large', f'{path.name}: CSV 32 MiB 제한을 넘었습니다.')
     headers = (required, *alternate_headers)
@@ -190,7 +201,7 @@ def csv_rows(path, required, *alternate_headers):
             rows = list(reader)
     except (UnicodeError, csv.Error) as e:
         fail('invalid_csv', f'{path.name}: {e}')
-    if not rows:
+    if not rows and not allow_empty:
         fail('empty_csv', f'{path.name}: 데이터가 없습니다.')
     if any(None in r or any(v is None for v in r.values()) for r in rows):
         fail('csv_columns', f'{path.name}: 행마다 열 수가 다릅니다.')
@@ -274,6 +285,92 @@ class Bundle:
     profile: str
     metric_rules: dict
     summary_stamp: dict
+    simulator: str
+    engine_version: str
+    repeat_index: int | None
+
+
+def validate_isaac_meta(meta: dict, summary: dict, stamp: dict) -> int:
+    if not stamp or any(meta.get(key) != value for key, value in stamp.items()):
+        fail('invalid_common_stamp', 'Isaac Sim 결과에는 summary.csv와 meta.json의 같은 공통규약 도장이 필요합니다.')
+    for key in ('run_id', 'test', 'condition'):
+        if not summary[key].strip() or meta.get(key) != summary[key]:
+            fail('metadata_mismatch', f'Isaac Sim meta.json의 {key}가 없거나 summary.csv와 다릅니다.')
+    if V4_MARKER not in meta or (meta[V4_MARKER] is not None and not isinstance(meta[V4_MARKER], bool)):
+        fail('invalid_metadata', 'Isaac Sim git_dirty는 true, false 또는 null이어야 합니다.')
+    version = meta.get('engine_version')
+    image = meta.get('engine_image')
+    if not isinstance(version, str) or not version.strip() or not isinstance(image, str):
+        fail('missing_environment', 'Isaac Sim 버전과 태그·다이제스트가 있는 컨테이너 이미지가 필요합니다.')
+    image_pin = re.fullmatch(r'[^\s@]+:([\w][\w.-]*)@sha256:[0-9a-fA-F]{64}', image, re.ASCII)
+    if not image_pin:
+        fail('missing_environment', 'Isaac Sim 컨테이너 이미지에 태그와 SHA-256 다이제스트가 필요합니다.')
+    if image_pin[1] != version:
+        fail('metadata_mismatch', 'Isaac Sim 컨테이너 이미지 태그와 engine_version이 다릅니다.')
+    if 'mujoco' in meta:
+        fail('metadata_mismatch', 'Isaac Sim 메타데이터에 MuJoCo 버전이 함께 기록되어 있습니다.')
+    dt = finite(meta.get('physics_dt'), 'meta.physics_dt')
+    if dt <= 0 or isinstance(meta['physics_dt'], bool):
+        fail('missing_environment', '양수 physics_dt가 필요합니다.')
+    if 'timestep' in meta and (isinstance(meta['timestep'], bool) or finite(meta['timestep'], 'meta.timestep') != dt):
+        fail('metadata_mismatch', 'Isaac Sim physics_dt와 timestep이 다릅니다.')
+    variant = meta.get('variant')
+    if variant not in ISAAC_VARIANTS:
+        fail('invalid_metadata', 'Isaac Sim variant는 native, r0, f1, f1r0 중 하나여야 합니다.')
+    repeat = integer(meta.get('repeat'), 'meta.repeat')
+    if repeat not in (1, 2):
+        fail('invalid_metadata', 'Isaac Sim repeat는 1 또는 2여야 합니다.')
+    batch = meta.get('batch')
+    batch_name = re.fullmatch(rf'isaac_sim-{re.escape(version)}-{variant}-r{repeat}-([0-9]{{8}})',
+                              batch) if isinstance(batch, str) else None
+    if not batch_name:
+        fail('invalid_batch', 'Isaac Sim batch 이름의 버전, 변형, 반복 번호, 날짜를 확인해주세요.')
+    try:
+        date.fromisoformat(batch_name[1])
+    except ValueError:
+        fail('invalid_batch', 'Isaac Sim batch 이름에 올바른 날짜가 필요합니다.')
+    for field in ('asset_id', 'material', 'condition'):
+        value = summary[field]
+        if not value.strip() or value in ('.', '..') or any(c in value for c in ('/', '\\', '\x00')):
+            fail('identity_or_status', f'Isaac Sim {field}에 경로 구분자를 넣을 수 없습니다.')
+        if field in meta and meta[field] != value:
+            fail('metadata_mismatch', f'meta.json의 {field}가 summary.csv와 다릅니다.')
+    identity = (summary['test'], summary['asset_id'], summary['material'], summary['condition'])
+    run_id = 'isaac-' + '-'.join(identity) + f"-s{summary['seed']}-{variant}-r{repeat}"
+    if summary['run_id'] != run_id:
+        fail('metadata_mismatch', 'Isaac Sim 실행 ID가 검사, 에셋, 조건, 시드, 변형 또는 반복과 다릅니다.')
+    if 'status' in meta and meta['status'] != summary['status']:
+        fail('metadata_mismatch', 'meta.json의 status가 summary.csv와 다릅니다.')
+    if 'conditions_sha256' in meta:
+        conditions_hash = meta['conditions_sha256']
+        if not isinstance(conditions_hash, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', conditions_hash):
+            fail('invalid_metadata', 'conditions_sha256은 64자리 16진수여야 합니다.')
+    if 'variant_overrides' in meta and not isinstance(meta['variant_overrides'], dict):
+        fail('invalid_metadata', 'Isaac Sim variant_overrides는 객체여야 합니다.')
+    for key in ('git_commit', 'error'):
+        if meta.get(key) is not None and not isinstance(meta[key], str):
+            fail('invalid_metadata', f'Isaac Sim {key}는 문자열이어야 합니다.')
+    return repeat
+
+
+def validate_isaac_series(path: Path, test: str, common_rows: list):
+    extra = path/f'timeseries_{test}.csv'
+    if not extra.is_file():
+        return
+    fields = ISAAC_EXTRA_FIELDS[test]
+    rows = csv_rows(extra, fields, allow_empty=True)
+    if len(rows) != len(common_rows):
+        fail('timeseries_alignment', '공통 시계열과 검사별 시계열의 관측 개수가 다릅니다.')
+    for i, (row, common_row) in enumerate(zip(rows, common_rows)):
+        if finite(row['t'], f'{extra.name}.t[{i}]') != float(common_row['t']):
+            fail('timeseries_alignment', f'{i}번 관측에서 공통 시계열과 검사별 시계열의 시각이 다릅니다.')
+        for field in fields[1:]:
+            raw = row[field]
+            if field == 'v_contact_mm_s' and raw.strip().lower() in ('', 'nan'):
+                continue
+            value = finite(raw, f'{extra.name}.{field}[{i}]')
+            if field in ('on_floor', 'on_ramp') and value not in (0, 1):
+                fail('invalid_boolean', f'{extra.name}.{field}[{i}]: 0 또는 1이어야 합니다.')
 
 
 def validate_probe_series(path: Path, common_rows: list):
@@ -324,7 +421,14 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         if not (path/name).is_file():
             fail('missing_file', f'{name}이 없습니다. 해당 실행의 파일을 다시 받아주세요.')
     meta = read_json(path/'meta.json')
-    rows = csv_rows(path/'summary.csv', FIELDS, STAMPED_SUMMARY_FIELDS)
+    engine = meta.get('engine')
+    if engine not in (None, 'mujoco', 'MuJoCo', ISAAC_ENGINE):
+        fail('unsupported_engine', '지원하는 엔진은 MuJoCo와 Isaac Sim입니다.')
+    isaac = engine == ISAAC_ENGINE
+    if isaac:
+        rows = csv_rows(path/'summary.csv', STAMPED_SUMMARY_FIELDS)
+    else:
+        rows = csv_rows(path/'summary.csv', FIELDS, STAMPED_SUMMARY_FIELDS)
     base = rows[0]
     if any(any(r[k] != base[k] for k in FIELDS[:8]) for r in rows):
         fail('mixed_run', '하나의 summary.csv에 다른 실행·에셋·조건·상태가 섞였습니다.')
@@ -339,8 +443,10 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
             if key in meta and meta[key] != value:
                 fail('metadata_mismatch', f'meta.json의 {key}가 summary.csv와 다릅니다.')
     v4 = V4_MARKER in meta
-    profiles = V4_PROFILES if v4 else PROFILES
+    profiles = ISAAC_PROFILES if isaac else (V4_PROFILES if v4 else PROFILES)
     if base['test'] not in profiles:
+        if isaac:
+            fail('unsupported_profile', f"{base['test']}: Isaac Sim은 incline·settle·drop을 지원합니다.")
         fail('unsupported_profile', f"{base['test']}: 검사별 지표 명세가 필요한 출력입니다. 현재 검증 프로필은 "
              "v3 incline·probe, v4 incline·settle·drop·spin·pick입니다.")
     profile, metric_rules = profiles[base['test']]
@@ -355,9 +461,17 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
             fail('metadata_mismatch', f'meta.json의 {key}가 summary.csv와 다릅니다.')
     if integer(meta.get('seed'), 'meta.seed') != seed:
         fail('metadata_mismatch', 'meta.seed가 다릅니다.')
-    dt = finite(meta.get('timestep'), 'meta.timestep')
-    if dt <= 0 or not isinstance(meta.get('mujoco'), str) or not meta['mujoco']:
-        fail('missing_environment', '양수 timestep과 MuJoCo 버전이 필요합니다.')
+    repeat = None
+    source_id = base['run_id'] or 'import:'+sha256
+    if isaac:
+        repeat = validate_isaac_meta(meta, base, stamp)
+        simulator, engine_version = 'Isaac Sim', meta['engine_version']
+        source_id = f"{meta['batch']}/{source_id}"
+    else:
+        dt = finite(meta.get('timestep'), 'meta.timestep')
+        if dt <= 0 or not isinstance(meta.get('mujoco'), str) or not meta['mujoco']:
+            fail('missing_environment', '양수 timestep과 MuJoCo 버전이 필요합니다.')
+        simulator, engine_version = 'MuJoCo', meta['mujoco']
     ah = base['asset_sha256']
     # The shared probe writer exits before hashing when there is no cavity or
     # the source cannot be loaded. Preserve that fact; do not invent an asset hash.
@@ -376,7 +490,12 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         warnings.append('하네스에 commit하지 않은 수정이 있는 상태로 실행했습니다. commit만으로는 코드를 재현할 수 없습니다.')
     if not all(stamp.get(key) or meta.get(key) for key in COMMON_STAMP_FIELDS):
         warnings.append('원본의 공통규약 버전 또는 해시가 미기록입니다.')
-    warnings.append('실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.')
+    if isaac:
+        if meta[V4_MARKER] is None:
+            warnings.append('하네스의 Git 작업 상태를 확인할 수 없습니다.')
+        warnings.append('실행 시작·종료 시각은 미확인으로 표시합니다.')
+    else:
+        warnings.append('실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.')
     metrics, seen = [], set()
     for row in rows:
         name, raw, unit = row['metric'], row['value'], row['unit']
@@ -431,6 +550,18 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
                 warnings.append('공을 놓은 이후의 관측값이 없습니다. 홈 통과 여부를 확인할 수 없습니다.')
         if pick:
             validate_pick_series(path/'timeseries_pick.csv', ts, settle_only)
+        if isaac:
+            try:
+                validate_isaac_series(path, base['test'], ts)
+            except InvalidBundle as error:
+                if error.code != 'timeseries_alignment':
+                    raise
+                warnings.append(f"timeseries_{base['test']}.csv 동기화 검증 제외 ({error.code}). {error}")
+    elif isaac:
+        for name, fields in (('timeseries.csv', TS_FIELDS),
+                             (f"timeseries_{base['test']}.csv", ISAAC_EXTRA_FIELDS[base['test']])):
+            if (path/name).is_file() and csv_rows(path/name, fields, allow_empty=True):
+                fail('unexpected_trajectory', '실행 전 중단된 Isaac Sim 검사에 시계열 관측값이 있습니다.')
     elif base['test'] == 'probe' and any((path/name).exists() for name in ('timeseries.csv', 'timeseries_probe.csv')):
         fail('unexpected_trajectory', '실행 전 중단된 홈 검사에 시계열이 있습니다. 이전 실행 파일이 섞였는지 확인해주세요.')
     elif v4 and any((path/name).exists() for name in ('timeseries.csv', f"timeseries_{base['test']}.csv")):
@@ -439,16 +570,25 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     asset = meta.get('asset', {})
     if not isinstance(asset, dict):
         fail('invalid_metadata', 'asset은 객체여야 합니다.')
+    if isaac:
+        for source, field in ((meta, 'asset_sha256'), (asset, 'sha256'), (asset, 'asset_sha256')):
+            if field in source and (not isinstance(source[field], str) or source[field].lower() != ah.lower()):
+                fail('metadata_mismatch', 'meta.json의 에셋 SHA-256이 summary.csv와 다릅니다.')
     # The perturbation specification identifies the case; realized poses and predictions
     # belong to the run. Preserve both in raw_meta, never substitute import time for run time.
     excluded = {'run_id', 'seed', 'mujoco', 'python', 'os', 'git_commit', V4_MARKER, 'error',
                 'perturb', 'rest_pose_quat', 'rest_settled', 'prediction'}
+    if isaac:
+        excluded.update(('batch', 'repeat', 'conditions_sha256', 'start_pose', 'status', 'timestep'))
     config = {k: v for k, v in meta.items() if k not in excluded}
     config.update(stamp)
+    if isaac:
+        config.update(condition=base['condition'], material=base['material'], physics_dt=float(meta['physics_dt']))
     config['asset'] = {k:v for k,v in asset.items() if k != 'path'}
-    return Bundle(path, sha256, manifest, base['run_id'] or 'import:'+sha256,
+    return Bundle(path, sha256, manifest, source_id,
                   base['asset_id'], ah.lower() or None, seed, base['test'], base['status'],
-                  meta, config, metrics, warnings, base['condition'], profile, metric_rules, stamp)
+                  meta, config, metrics, warnings, base['condition'], profile, metric_rules, stamp,
+                  simulator, engine_version, repeat)
 
 
 def media_type(name):

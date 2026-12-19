@@ -16,6 +16,7 @@ from .artifacts import video_fps
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
 from .independent_reviews import backfill_publications, guard_legacy_judgments, has_decision_schema, lock_asset, protected_variant_ids
 from .reviewers import Selection
+from .run_context import check_batch_path, run_context
 
 
 @dataclass
@@ -62,6 +63,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
     try:
         path, sha, manifest = snapshot(source, settings.state/'objects')
         b = parse(path, sha, manifest)
+        check_batch_path(b, recorded)
     except (InvalidBundle, OSError) as e:
         diagnostic = {'code': e.code if isinstance(e, InvalidBundle) else 'file_io', 'message': str(e)}
         with settings.connect() as conn:
@@ -100,7 +102,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
           bundle_sha256,origin,seed,repeat_index,simulator,engine_version,harness_commit,
           execution_status,source_status,status_reason,raw_meta,source_manifest,warnings)
           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-          (run,case,namespace,b.source_id,sha,origin,b.seed,None,'MuJoCo',b.meta['mujoco'],
+          (run,case,namespace,b.source_id,sha,origin,b.seed,b.repeat_index,b.simulator,b.engine_version,
            b.meta.get('git_commit') or None,STATUSES[b.status],b.status,b.meta.get('error'),
            Jsonb(b.meta),Jsonb(manifest),Jsonb(b.warnings)))
         for m in b.metrics:
@@ -122,6 +124,9 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
     with settings.connect() as conn:
         rows = conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
          r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
+         r.simulator,r.repeat_index,
+         jsonb_build_object('variant',r.raw_meta->'variant','batch',r.raw_meta->'batch',
+           'physics_dt',r.raw_meta->'physics_dt','timestep',r.raw_meta->'timestep') AS timing,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
          nullif(lower(c.config->>'common_hash'), '') AS common_hash,
          (SELECT count(*) FROM v_current_judgments j WHERE j.run_id=r.run_id) AS judgments,
@@ -135,6 +140,7 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
          (asset,asset,test,test,version,version,version,origin,origin,offset)).fetchall()
         protected = protected_variant_ids(conn, {row['variant_id'] for row in rows})
         for row in rows:
+            row.update(run_context(row.pop('simulator'), row.pop('timing'), row.pop('repeat_index')))
             if row['variant_id'] in protected:
                 row.update(judgments=None, judgments_hidden=True)
         return rows
@@ -194,6 +200,7 @@ def get_run(settings, run_id):
           JOIN asset_variants av USING(variant_id) JOIN assets a USING(asset_id)
           JOIN test_protocols p USING(protocol_id) WHERE run_id=%s''',(run_id,)).fetchone()
         if not run: return None
+        run.update(run_context(run['simulator'], run['raw_meta'], run['repeat_index']))
         run['metrics'] = conn.execute('''SELECT d.metric_id,d.metric_name,d.unit,m.metric_value,m.metric_text,
           m.valid,m.invalid_reason,m.raw_value,m.raw_unit FROM run_metrics m
           JOIN metric_definitions d USING(metric_id) WHERE run_id=%s ORDER BY d.metric_name''',(run_id,)).fetchall()
