@@ -32,7 +32,9 @@ def verify_bytes(path, expected, signature):
         return sha256 == expected
 
 
-cached_verification = lru_cache(maxsize=4096)(verify_bytes)
+# A single 78-asset search traverses over 5,700 pinned files. Cache fingerprints
+# and verification results only, never the bytes or a reviewer's access decision.
+cached_verification = lru_cache(maxsize=8192)(verify_bytes)
 
 
 def verified_artifact(objects, artifact, *, cached=False):

@@ -20,6 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .case_api import register as register_case_search
+from .case_source import PublishedCases
 from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
 from .decisions import DecisionForbidden, decision_state, record_team_review
@@ -224,6 +226,7 @@ def selection(request: Request):
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.load()
     app = FastAPI(title='SimAsset Review',version='0.1.0')
+    register_case_search(app, PublishedCases(settings, selection), settings.state)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','::1','testserver'])
 
     @app.exception_handler(RequestValidationError)
