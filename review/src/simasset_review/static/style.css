@@ -1798,11 +1798,12 @@ pre {
   display:block;
   color:var(--text);
 }
-.seed-condition {
+.seed-condition,.seed-engine {
   display:block;
   color:var(--muted);
   font-size:10px;
 }
+.seed-engine { max-width:26em; white-space:normal; overflow-wrap:anywhere; }
 .seed-cell {
   display:inline-flex;
   align-items:center;
