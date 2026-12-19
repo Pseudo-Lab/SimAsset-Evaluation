@@ -259,3 +259,41 @@ def test_asset_list_has_latest_asset_judgment_and_run_links(database,bundle,name
     assert page.status_code==200 and page.json()['summary']['outcome']=='pass'
     assert [j['judgment_id'] for j in page.json()['history']]==[saved.json()['judgment_id']]
     assert missing.status_code==404
+
+
+def rerun(bundle, tmp_path, name, **meta):
+    copy = shutil.copytree(bundle, tmp_path/name)
+    run_id = meta.pop('run_id', None)
+    if run_id:
+        edit_csv(copy/'summary.csv', lambda rows: [row.update(run_id=run_id) for row in rows])
+        meta['run_id'] = run_id
+    edit_meta(copy/'meta.json', lambda data: data.update(meta))
+    return copy
+
+
+def test_engine_version_and_repeat_keep_same_seed_runs_apart(database, bundle, namespace, tmp_path):
+    mujoco = import_bundle(database, rerun(bundle, tmp_path, 'mujoco', run_id='mujoco-r'), namespace, 'fixture')
+    first = import_bundle(database, rerun(bundle, tmp_path, 'isaac0', run_id='isaac-r0', simulator='Isaac Sim',
+                                          engine_version='5.0.0', repeat_index=0), namespace, 'fixture')
+    second = import_bundle(database, rerun(bundle, tmp_path, 'isaac1', run_id='isaac-r1', simulator='Isaac Sim',
+                                           engine_version='5.0.0', repeat_index=1), namespace, 'fixture')
+    assert [r['status'] for r in (mujoco, first, second)] == ['imported'] * 3, (mujoco, first, second)
+    runs = [get_run(database, UUID(r['run_id'])) for r in (mujoco, first, second)]
+    assert [(r['simulator'], r['engine_version'], r['repeat_index']) for r in runs] == [
+        ('MuJoCo', '3.17.0', None), ('Isaac Sim', '5.0.0', 0), ('Isaac Sim', '5.0.0', 1)]
+    # Engine and repeat number are run facts: the same seed and condition stay one case.
+    assert len({r['case_id'] for r in runs}) == 1 and {r['seed'] for r in runs} == {0}
+    assert not any('반복 번호' in w for w in runs[1]['warnings']) and any('반복 번호' in w for w in runs[0]['warnings'])
+    listed = {r['run_id']: r for r in list_runs(database)}
+    assert listed[runs[2]['run_id']]['repeat_index'] == 1 and listed[runs[2]['run_id']]['simulator'] == 'Isaac Sim'
+
+    def invalid(name, **meta):
+        result = import_bundle(database, rerun(bundle, tmp_path, name, **meta), namespace, 'fixture')
+        assert result['status'] == 'invalid', result
+        return result['code']
+    no_version = rerun(bundle, tmp_path, 'noversion', run_id='nover')
+    edit_meta(no_version/'meta.json', lambda data: data.pop('mujoco'))
+    assert import_bundle(database, no_version, namespace, 'fixture')['code'] == 'missing_environment'
+    assert invalid('negative', run_id='neg', repeat_index=-1) == 'invalid_metadata'
+    assert invalid('text', run_id='txt', repeat_index='first') == 'invalid_integer'
+    assert invalid('mismatch', run_id='mis', engine_version='3.18.0') == 'metadata_mismatch'
