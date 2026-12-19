@@ -274,6 +274,9 @@ class Bundle:
     profile: str
     metric_rules: dict
     summary_stamp: dict
+    simulator: str = 'MuJoCo'
+    engine_version: str = ''
+    repeat_index: int | None = None
 
 
 def validate_probe_series(path: Path, common_rows: list):
@@ -356,8 +359,20 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     if integer(meta.get('seed'), 'meta.seed') != seed:
         fail('metadata_mismatch', 'meta.seed가 다릅니다.')
     dt = finite(meta.get('timestep'), 'meta.timestep')
-    if dt <= 0 or not isinstance(meta.get('mujoco'), str) or not meta['mujoco']:
-        fail('missing_environment', '양수 timestep과 MuJoCo 버전이 필요합니다.')
+    # Other engines (e.g. Isaac Sim) name themselves in `simulator` and `engine_version`;
+    # MuJoCo results keep using the `mujoco` key. `repeat_index` tells same-seed reruns apart.
+    simulator = meta.get('simulator', 'MuJoCo')
+    engine_version = meta.get('engine_version', meta.get('mujoco'))
+    if dt <= 0 or not isinstance(engine_version, str) or not engine_version.strip():
+        fail('missing_environment', '양수 timestep과 시뮬레이터 버전(mujoco 또는 engine_version)이 필요합니다.')
+    if not isinstance(simulator, str) or not simulator.strip() or len(simulator) > 64 or len(engine_version) > 64:
+        fail('missing_environment', 'simulator와 engine_version은 64자 이하 문자열이어야 합니다.')
+    if 'mujoco' in meta and 'engine_version' in meta and simulator.strip().lower() == 'mujoco' \
+            and meta['mujoco'] != meta['engine_version']:
+        fail('metadata_mismatch', 'meta.json의 mujoco와 engine_version이 다릅니다.')
+    repeat_index = meta.get('repeat_index')
+    if repeat_index is not None and not 0 <= integer(repeat_index, 'meta.repeat_index') < 2**31:
+        fail('invalid_metadata', 'repeat_index는 0 이상의 정수여야 합니다.')
     ah = base['asset_sha256']
     # The shared probe writer exits before hashing when there is no cavity or
     # the source cannot be loaded. Preserve that fact; do not invent an asset hash.
@@ -376,7 +391,8 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         warnings.append('하네스에 commit하지 않은 수정이 있는 상태로 실행했습니다. commit만으로는 코드를 재현할 수 없습니다.')
     if not all(stamp.get(key) or meta.get(key) for key in COMMON_STAMP_FIELDS):
         warnings.append('원본의 공통규약 버전 또는 해시가 미기록입니다.')
-    warnings.append('실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.')
+    warnings.append('실행 시작·종료 시각은 미확인으로 표시합니다.' if repeat_index is not None
+                    else '실행 반복 번호와 시작·종료 시각은 미확인으로 표시합니다.')
     metrics, seen = [], set()
     for row in rows:
         name, raw, unit = row['metric'], row['value'], row['unit']
@@ -441,14 +457,17 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         fail('invalid_metadata', 'asset은 객체여야 합니다.')
     # The perturbation specification identifies the case; realized poses and predictions
     # belong to the run. Preserve both in raw_meta, never substitute import time for run time.
-    excluded = {'run_id', 'seed', 'mujoco', 'python', 'os', 'git_commit', V4_MARKER, 'error',
+    excluded = {'run_id', 'seed', 'mujoco', 'simulator', 'engine_version', 'repeat_index',
+                'python', 'os', 'git_commit', V4_MARKER, 'error',
                 'perturb', 'rest_pose_quat', 'rest_settled', 'prediction'}
     config = {k: v for k, v in meta.items() if k not in excluded}
     config.update(stamp)
     config['asset'] = {k:v for k,v in asset.items() if k != 'path'}
     return Bundle(path, sha256, manifest, base['run_id'] or 'import:'+sha256,
                   base['asset_id'], ah.lower() or None, seed, base['test'], base['status'],
-                  meta, config, metrics, warnings, base['condition'], profile, metric_rules, stamp)
+                  meta, config, metrics, warnings, base['condition'], profile, metric_rules, stamp,
+                  simulator.strip(), engine_version.strip(),
+                  None if repeat_index is None else integer(repeat_index, 'meta.repeat_index'))
 
 
 def media_type(name):

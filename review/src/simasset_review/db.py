@@ -100,7 +100,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
           bundle_sha256,origin,seed,repeat_index,simulator,engine_version,harness_commit,
           execution_status,source_status,status_reason,raw_meta,source_manifest,warnings)
           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-          (run,case,namespace,b.source_id,sha,origin,b.seed,None,'MuJoCo',b.meta['mujoco'],
+          (run,case,namespace,b.source_id,sha,origin,b.seed,b.repeat_index,b.simulator,b.engine_version,
            b.meta.get('git_commit') or None,STATUSES[b.status],b.status,b.meta.get('error'),
            Jsonb(b.meta),Jsonb(manifest),Jsonb(b.warnings)))
         for m in b.metrics:
@@ -121,7 +121,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
 def list_runs(settings, asset='', test='', version='', origin='', offset=0):
     with settings.connect() as conn:
         rows = conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
-         r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
+         r.execution_status,r.simulator,r.engine_version,r.repeat_index,r.imported_at,av.content_hash AS asset_version,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
          nullif(lower(c.config->>'common_hash'), '') AS common_hash,
          (SELECT count(*) FROM v_current_judgments j WHERE j.run_id=r.run_id) AS judgments,
