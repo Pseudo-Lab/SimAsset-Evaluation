@@ -259,3 +259,23 @@ def test_asset_list_has_latest_asset_judgment_and_run_links(database,bundle,name
     assert page.status_code==200 and page.json()['summary']['outcome']=='pass'
     assert [j['judgment_id'] for j in page.json()['history']]==[saved.json()['judgment_id']]
     assert missing.status_code==404
+
+
+def test_mujoco_same_seed_reruns_record_repeat(database, bundle, namespace, tmp_path):
+    def rerun(name, run_id, **meta):
+        copy = shutil.copytree(bundle, tmp_path/name)
+        edit_csv(copy/'summary.csv', lambda rows: [row.update(run_id=run_id) for row in rows])
+        edit_meta(copy/'meta.json', lambda data: data.update(run_id=run_id, **meta))
+        return import_bundle(database, copy, namespace, 'fixture')
+    first, second = rerun('r1', 'mj-r1', repeat=1), rerun('r2', 'mj-r2', repeat=2)
+    plain = rerun('plain', 'mj-plain')
+    assert [r['status'] for r in (first, second, plain)] == ['imported'] * 3
+    runs = [get_run(database, UUID(r['run_id'])) for r in (first, second, plain)]
+    assert [(r['simulator'], r['repeat_index'], r['repeat']) for r in runs] == [
+        ('MuJoCo', 1, 1), ('MuJoCo', 2, 2), ('MuJoCo', None, None)]
+    assert len({r['case_id'] for r in runs}) == 1   # the repeat number is a run fact
+    assert not any('반복 번호' in w for w in runs[0]['warnings']) and any('반복 번호' in w for w in runs[2]['warnings'])
+    listed = {r['run_id']: r for r in list_runs(database)}
+    assert listed[runs[1]['run_id']]['repeat'] == 2
+    for name, value in (('zero', 0), ('text', 'first')):
+        assert rerun(name, 'mj-'+name, repeat=value)['status'] == 'invalid'

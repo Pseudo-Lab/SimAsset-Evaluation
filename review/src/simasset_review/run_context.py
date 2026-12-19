@@ -27,4 +27,4 @@ def run_context(simulator, meta, repeat_index):
         return dict(engine='isaac_sim', engine_variant=meta.get('variant'), repeat=repeat_index,
                     batch=meta.get('batch'), physics_dt=meta.get('physics_dt'))
     return dict(engine='mujoco' if simulator == 'MuJoCo' else None,
-                engine_variant=None, repeat=None, batch=None, physics_dt=meta.get('timestep'))
+                engine_variant=None, repeat=repeat_index, batch=None, physics_dt=meta.get('timestep'))
