@@ -24,6 +24,8 @@ let view=generalView,myRoundId='',myFilter='all',sharedSort='default',sharedDeci
 const myQueue=new MyReviewQueue();
 const sharedLabels={evidence_required:'근거 확인 필요',evaluating:'평가 중',awaiting_more:'추가 평가 대기',
   mixed:'함께 검토',hold:'확인할 점이 있어요',different_reasons:'관찰 내용 공유',agreement:'합의 후보'};
+const decisionLabels={pass:'팀 결론: 통과',fail:'팀 결론: 불통과',inconclusive:'팀 결론: 보류'};
+const decisionBadge=outcome=>badge(decisionLabels[outcome]??'확정된 팀 결론',outcome);
 const reasonChecks={
   penetration:'외형과 충돌 형상을 비교하고 접촉 관통 깊이가 커지는 구간을 확인하세요.',
   stability:'초기 자세를 확인한 뒤 흔들림과 정지 여부를 보세요.',
@@ -393,7 +395,7 @@ function renderSharedQueue(){
     const item=button('',()=>showSharedReview(row,true),'run asset-row'+(current?' active':''));
     item.setAttribute('aria-current',String(current));
     const name=node('span',undefined,'run-top');
-    name.append(userText('strong',row.asset),badge(row.decided?'확정된 팀 결론':sharedLabels[row.status]));
+    name.append(userText('strong',row.asset),row.decided?decisionBadge(row.decision_outcome??undefined):badge(sharedLabels[row.status]));
     if(row.outcomes)name.append(badge(()=>t('불통과 {fail} · 보류 {hold} / {total}',sharedFailCount(row.outcomes)),'shared-fail-count'));
     item.append(name,node('small',join(row.round_id,' · ',versionText(row.asset_hash)),'my-review-hash'));
     list.append(item);
@@ -431,7 +433,7 @@ async function showSharedReview(row,focus=false){
       ui('p',decision.closed_at?m('운영자 마감 · {when}',{when:date(decision.closed_at)}):'운영자 마감 대기','hint'),
       ui('p','배정자 누구나 팀 결론을 기록할 수 있습니다.','hint'));
     const actions=node('div',undefined,'shared-heading-actions');
-    actions.append(badge(result.outcomes&&decision.decision?'확정된 팀 결론':sharedLabels[result.status]));
+    actions.append(result.outcomes&&decision.decision?decisionBadge(decision.decision.outcome):badge(sharedLabels[result.status]));
     if(decision.available)actions.append(button('팀 결론으로 이동',()=>root.querySelector('.team-decision')?.focus()));
     if(result.outcomes)actions.append(button('비교 화면 열기',()=>openDesk(row,writer)));
     head.append(identity,actions);root.append(head);

@@ -424,15 +424,24 @@ def test_pass_needs_no_key_evidence_and_queue_filters_decided(database, client, 
         return response.json()['files']
 
     [row] = queue()
-    assert row['decided'] is False and row['outcomes'] == {'pass': 1, 'fail': 0, 'inconclusive': 1}
+    assert row['decided'] is False and row['decision_outcome'] is None
+    assert row['outcomes'] == {'pass': 1, 'fail': 0, 'inconclusive': 1}
     assert queue(decision='undecided') == [row] and queue(decision='decided') == []
     saved = save(client, variant, bob, payload(manifest, ready))   # pass without key evidence
     assert client.get(variant).json()['summary']['judgment_id'] == saved['judgment_id']
     assert state(client, variant, manifest, alice)['decision']['details']['evidence'] == []
     [row] = queue(decision='decided')
     assert row['decided'] is True and queue(decision='undecided') == []
+    assert row['decision_outcome'] == 'pass' and queue(decision='pass') == [row]
+    assert queue(decision='fail') == [] and queue(decision='inconclusive') == []
 
     name = row['asset']
     assert queue(q=name[2:-2].upper()) == [row]
     assert queue(q='%') == [] and queue(q='no-such-asset') == []
+    assert queue(decision='pass', q=name, sort='fail_ratio') == [row] and queue(decision='pass', q='no-such-asset') == []
     assert client.get('/api/shared-review-queue', headers=alice, params={'decision': 'some'}).status_code == 422
+
+    close_round(database, manifest['round_id'], hold=True)   # a held round hides the outcome again
+    [row] = queue(decision='decided')
+    assert row['decided'] is True and row['decision_outcome'] is None and 'outcomes' not in row
+    assert queue(decision='pass') == []
