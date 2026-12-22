@@ -376,7 +376,7 @@ def create_app(settings: Settings | None = None):
                             limit: int = Query(default=12, ge=0, le=24),
                             sort: str = Query(default='default', pattern='^(default|fail_ratio|fail_ratio_asc)$'),
                             q: str = Query(default='', max_length=200),
-                            decision: str = Query(default='all', pattern='^(all|undecided|decided)$')):
+                            decision: str = Query(default='all', pattern='^(all|undecided|decided|pass|fail|inconclusive)$')):
         return read_shared_queue(settings, selection(request), offset, limit, sort, q.strip(), decision)
 
     @app.get('/api/variants/{variant_id}/shared-review')

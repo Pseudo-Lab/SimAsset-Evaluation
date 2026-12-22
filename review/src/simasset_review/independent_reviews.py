@@ -644,6 +644,10 @@ SHARED_SORTS = {'default': SHARED_ORDER, 'fail_ratio': fail_ratio_order('DESC'),
 
 SHARED_DECIDED = '''EXISTS (SELECT 1 FROM asset_review_decisions decided
     WHERE decided.round_id=t.round_id AND decided.variant_id=t.variant_id)'''
+# A held round hides its outcome, so filtering by outcome only covers public cases.
+SHARED_DECIDED_AS = f'''{SHARED_PUBLIC} AND EXISTS (SELECT 1 FROM asset_review_decisions decided
+    JOIN asset_judgments judgment USING(judgment_id)
+    WHERE decided.round_id=t.round_id AND decided.variant_id=t.variant_id AND judgment.outcome=%s)'''
 
 
 def read_shared_queue(settings, selection, offset, limit, sort='default', search='', decision='all'):
@@ -657,25 +661,31 @@ def read_shared_queue(settings, selection, offset, limit, sort='default', search
         decisions = has_decision_schema(conn)
     where, params = '', []
     if decision != 'all':
-        if not decisions and decision == 'decided':
-            where = ' AND false'
-        elif decisions:
+        if not decisions:
+            where = '' if decision == 'undecided' else ' AND false'
+        elif decision in ('decided', 'undecided'):
             where = (' AND ' if decision == 'decided' else ' AND NOT ') + SHARED_DECIDED
+        else:
+            where = ' AND ' + SHARED_DECIDED_AS
+            params.append(decision)
     if search:
         where += ' AND strpos(lower(asset.display_name), lower(%s))>0'
         params.append(search)
     scope = where + SHARED_SORTS[sort] + ' OFFSET %s LIMIT %s'
     cases, available, has_more = read_shared_cases(
         settings, selection, scope, (*params, offset, limit+1), limit=limit, cached=True)
-    decided = set()
+    decided = {}
     if decisions and cases:
         with settings.connect() as conn:
-            decided = {(row['round_id'], row['variant_id']) for row in conn.execute(
-                'SELECT round_id,variant_id FROM asset_review_decisions WHERE variant_id=ANY(%s)',
+            decided = {(row['round_id'], row['variant_id']): row['outcome'] for row in conn.execute(
+                '''SELECT d.round_id,d.variant_id,j.outcome FROM asset_review_decisions d
+                JOIN asset_judgments j USING(judgment_id) WHERE d.variant_id=ANY(%s)''',
                 ([target['variant_id'] for target, _ in cases],)).fetchall()}
     files = [{key: target[key] for key in ('round_id', 'variant_id', 'asset', 'asset_hash')} |
              {key: result[key] for key in ('status', 'outcomes') if key in result} |
-             {'decided': (target['round_id'], target['variant_id']) in decided} for target, result in cases]
+             {'decided': (target['round_id'], target['variant_id']) in decided,
+              'decision_outcome': decided.get((target['round_id'], target['variant_id']))
+              if 'outcomes' in result else None} for target, result in cases]
     return {'available': available, 'files': files, 'has_more': has_more}
 
 
