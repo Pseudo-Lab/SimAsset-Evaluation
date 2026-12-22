@@ -16,7 +16,7 @@ from .artifacts import video_fps
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
 from .independent_reviews import backfill_publications, guard_legacy_judgments, has_decision_schema, lock_asset, protected_variant_ids
 from .reviewers import Selection
-from .rubrics import load_rubrics
+from .rubrics import attach_rubrics, load_rubrics
 from .run_context import check_batch_path, run_context
 
 
@@ -249,6 +249,7 @@ def asset_review(conn, variant_id):
     history = conn.execute("""SELECT j.judgment_id,j.variant_id,j.outcome,j.reviewer,j.details,j.reviewed_at
         FROM asset_review_decisions d JOIN asset_judgments j USING(judgment_id)
         WHERE d.variant_id=%s ORDER BY j.reviewed_at DESC,j.judgment_id DESC""", (variant_id,)).fetchall()
+    attach_rubrics(conn, history)
     discussions = conn.execute("""SELECT n.round_id,n.note,n.recorder_name,n.recorded_at
         FROM asset_review_discussions n JOIN asset_review_decisions d USING(round_id,variant_id)
         WHERE n.variant_id=%s AND NOT EXISTS (

@@ -251,6 +251,8 @@ CREATE OR REPLACE VIEW v_asset_judgments AS
 CREATE OR REPLACE VIEW v_asset_reviews AS
  SELECT j.variant_id, j.asset, j.asset_version,
  CASE WHEN j.asset LIKE 'libero\_%' THEN 'LIBERO' WHEN j.asset LIKE 'palatial\_%' THEN 'Palatial'
+  -- Shapes made while building the tests. They are kept, but never put in a round.
+  WHEN j.asset ~ '^(blob_mesh|block_|bowl_cad|mug_cad|no_inertial|solid_cyl|sphere|tall_box|white_bowl_cadquery)' THEN 'Test shape'
   ELSE 'Other' END AS source,
  CASE WHEN j.outcome IS NOT NULL THEN 'reviewed'
   WHEN EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id) THEN 'in_review'

@@ -68,9 +68,7 @@
   "실행 미판정": "Runs not assessed",
   "검사 실행과 에셋 판정, 판정 루브릭을 한곳에서 확인합니다.": "Test runs, asset decisions and the decision rubric in one place.",
   "검토 완료 에셋": "Reviewed assets",
-  "팀 결론이나 최신 판정이 있는 에셋 파일 수입니다.": "Asset files with a team decision or a current assessment.",
   "검토중 에셋": "Assets in review",
-  "평가 회차에 배정됐지만 아직 결론이 없는 에셋 파일 수입니다.": "Asset files assigned to a round without a decision yet.",
   "결론이 통과인 에셋 파일 수입니다.": "Asset files decided as pass.",
   "결론이 불통과인 에셋 파일 수입니다.": "Asset files decided as fail.",
   "출처별 판정": "Decisions by source",
@@ -97,7 +95,6 @@
   "검토완료": "Reviewed",
   "미검토는 평가 회차에 넣지 않은 에셋입니다. 처음에는 숨깁니다.": "Unreviewed assets were never put in a round. They are hidden at first.",
   "에셋 출처": "Asset source",
-  "LIBERO : LIBERO, Palatial : Palatial, 기타 : Other": "LIBERO : LIBERO, Palatial : Palatial, Other : Other",
   "에셋 이름의 앞부분으로 나눕니다.": "Derived from the asset name prefix.",
   "통과 : pass, 불통과 : fail, 보류 : inconclusive, 판정 전 : none": "Pass : pass, Fail : fail, Inconclusive : inconclusive, Undecided : none",
   "고른 루브릭에 하나라도 걸린 에셋만 봅니다. -는 걸린 루브릭이 없는 에셋입니다.": "Shows assets matching any selected rubric. - means no rubric matched.",
@@ -115,5 +112,13 @@
   "집기 실패": "Grasp failure",
   "빗면 미끄러짐": "Slides on incline",
   "질량 판단 유보": "Mass not decisive",
-  "에셋 출처마다 통과·불통과·보류·판정 전 수를 보여줍니다.": "Pass, fail, inconclusive and undecided counts per asset source."
+  "LIBERO : LIBERO, Palatial : Palatial, 테스트용 도형 : Test shape, 기타 : Other": "LIBERO : LIBERO, Palatial : Palatial, Test shapes : Test shape, Other : Other",
+  "테스트용 도형": "Test shapes",
+  "전체 에셋": "All assets",
+  "미검토 에셋": "Unreviewed assets",
+  "등록된 에셋 파일 수입니다. 검토 완료·검토중·미검토의 합과 같고, 검토 상태 필터의 영향을 받지 않습니다.": "Registered asset files: reviewed, in review and unreviewed together. The review state filter does not apply.",
+  "평가 회차에 넣지 않은 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다.": "Asset files never put in a round. The review state filter does not apply.",
+  "팀 결론이나 최신 판정이 있는 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다.": "Asset files with a team decision or a current assessment. The review state filter does not apply.",
+  "평가 회차에 배정됐지만 아직 결론이 없는 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다.": "Asset files assigned to a round without a decision yet. The review state filter does not apply.",
+  "에셋 출처마다 통과·불통과·보류·판정 전 수를 보여줍니다. 합계는 전체 에셋 수와 같고, 검토 상태 필터의 영향을 받지 않습니다.": "Pass, fail, inconclusive and undecided counts per asset source. The total equals all assets. The review state filter does not apply."
 }

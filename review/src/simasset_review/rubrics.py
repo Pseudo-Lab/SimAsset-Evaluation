@@ -21,6 +21,31 @@ def load_rubrics(conn):
                  (version, [rubric['rubric_id'] for rubric in data['rubrics']]))
 
 
+def has_rubric_schema(conn):
+    # The app can start before init-db adds these tables.
+    return conn.execute("SELECT to_regclass('review.asset_judgment_rubrics') IS NOT NULL AS ready").fetchone()['ready']
+
+
+def rubric_options(conn):
+    if not has_rubric_schema(conn):
+        return []
+    version = json.loads(RUBRIC_FILE.read_text(encoding='utf-8'))['rubric_version']
+    return conn.execute("""SELECT rubric_id,name,criterion,outcome FROM review_rubrics
+        WHERE rubric_version=%s ORDER BY position""", (version,)).fetchall()
+
+
+def attach_rubrics(conn, judgments):
+    """Add the matched rubric names to each decision row that is about to be shown."""
+    names = {}
+    if judgments and has_rubric_schema(conn):
+        for row in conn.execute("""SELECT m.judgment_id,r.name FROM asset_judgment_rubrics m
+                JOIN review_rubrics r USING(rubric_version,rubric_id)
+                WHERE m.judgment_id=ANY(%s) ORDER BY m.position""", ([j['judgment_id'] for j in judgments],)).fetchall():
+            names.setdefault(row['judgment_id'], []).append(row['name'])
+    for judgment in judgments:
+        judgment['rubrics'] = names.get(judgment['judgment_id'], [])
+
+
 def tag_judgments(settings, path, *, check_only=False):
     """Replace the rubrics of each listed asset's latest team decision; all or nothing.
 

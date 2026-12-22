@@ -261,8 +261,8 @@
       "description": "Runs with a current assessment, counted once per run."
     },
     {
-      "id": 50,
-      "title": "Reviewed assets",
+      "id": 49,
+      "title": "All assets",
       "type": "stat",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -271,7 +271,7 @@
       "gridPos": {
         "x": 0,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -281,7 +281,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='reviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE true AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
           "format": "table",
           "rawQuery": true
         }
@@ -315,7 +315,64 @@
         },
         "overrides": []
       },
-      "description": "Asset files with a team decision or a current assessment."
+      "description": "Registered asset files: reviewed, in review and unreviewed together. The review state filter does not apply."
+    },
+    {
+      "id": 50,
+      "title": "Reviewed assets",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='reviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Asset files with a team decision or a current assessment. The review state filter does not apply."
     },
     {
       "id": 51,
@@ -326,9 +383,9 @@
         "uid": "simasset-local-postgres"
       },
       "gridPos": {
-        "x": 6,
+        "x": 8,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -338,7 +395,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='in_review' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='in_review' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
           "format": "table",
           "rawQuery": true
         }
@@ -372,7 +429,64 @@
         },
         "overrides": []
       },
-      "description": "Asset files assigned to a round without a decision yet."
+      "description": "Asset files assigned to a round without a decision yet. The review state filter does not apply."
+    },
+    {
+      "id": 58,
+      "title": "Unreviewed assets",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='unreviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Asset files never put in a round. The review state filter does not apply."
     },
     {
       "id": 52,
@@ -383,9 +497,9 @@
         "uid": "simasset-local-postgres"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -440,9 +554,9 @@
         "uid": "simasset-local-postgres"
       },
       "gridPos": {
-        "x": 18,
+        "x": 20,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -492,7 +606,7 @@
       "id": 54,
       "type": "barchart",
       "title": "Decisions by source",
-      "description": "Pass, fail, inconclusive and undecided counts per asset source.",
+      "description": "Pass, fail, inconclusive and undecided counts per asset source. The total equals all assets. The review state filter does not apply.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "simasset-local-postgres"
@@ -510,7 +624,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT source, nullif(count(*) FILTER (WHERE outcome='pass'),0) AS pass, nullif(count(*) FILTER (WHERE outcome='fail'),0) AS fail, nullif(count(*) FILTER (WHERE outcome='inconclusive'),0) AS inconclusive, nullif(count(*) FILTER (WHERE outcome IS NULL),0) AS none FROM review.v_asset_reviews WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY source ORDER BY count(*) DESC, source",
+          "rawSql": "SELECT source, nullif(count(*) FILTER (WHERE outcome='pass'),0) AS pass, nullif(count(*) FILTER (WHERE outcome='fail'),0) AS fail, nullif(count(*) FILTER (WHERE outcome='inconclusive'),0) AS inconclusive, nullif(count(*) FILTER (WHERE outcome IS NULL),0) AS none FROM review.v_asset_reviews WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY source ORDER BY count(*) DESC, source",
           "format": "table",
           "rawQuery": true
         }
@@ -559,6 +673,9 @@
                   {
                     "type": "value",
                     "options": {
+                      "Test shape": {
+                        "text": "Test shapes"
+                      },
                       "Other": {
                         "text": "Other"
                       }
@@ -825,7 +942,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 80
+                "value": 105
               },
               {
                 "id": "mappings",
@@ -833,6 +950,9 @@
                   {
                     "type": "value",
                     "options": {
+                      "Test shape": {
+                        "text": "Test shapes"
+                      },
                       "Other": {
                         "text": "Other"
                       }
@@ -2820,7 +2940,7 @@
         "label": "Asset source",
         "type": "custom",
         "description": "Derived from the asset name prefix.",
-        "query": "LIBERO : LIBERO, Palatial : Palatial, Other : Other",
+        "query": "LIBERO : LIBERO, Palatial : Palatial, Test shapes : Test shape, Other : Other",
         "multi": true,
         "includeAll": true,
         "current": {

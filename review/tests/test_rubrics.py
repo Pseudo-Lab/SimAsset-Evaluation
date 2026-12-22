@@ -36,10 +36,21 @@ def test_every_dashboard_query_follows_the_filters():
     dashboard, panels = raw_dashboard()
     queries = [p['targets'][0]['rawSql'] for panel in dashboard['panels']
                for p in [panel, *panel.get('panels', [])] if p.get('targets')]
+    totals = {panels[i]['targets'][0]['rawSql'] for i in (49, 50, 51, 58, 54)}   # these always add up to every asset
     for sql in queries:
-        assert all('${%s:sqlstring}' % name in sql for name in ('state', 'source', 'outcome', 'rubric'))
+        assert all('${%s:sqlstring}' % name in sql for name in ('source', 'outcome', 'rubric'))
+        assert ('${state:sqlstring}' in sql) == (sql not in totals)
     [review_state] = [v for v in dashboard['templating']['list'] if v['name'] == 'state']
     assert review_state['current']['value'] == ['in_review', 'reviewed']   # unreviewed starts hidden
+
+
+def test_source_and_state_counts_add_up_to_every_asset(database, client, case):
+    panels = raw_dashboard()[1]
+    with database.connect() as conn:
+        everything = conn.execute('SELECT count(*) AS n FROM asset_variants').fetchone()['n']
+        count = lambda panel: conn.execute(select(panels[panel]['targets'][0]['rawSql'], state=['reviewed'])).fetchall()
+        assert count(49)[0]['assets'] == everything == sum(count(panel)[0]['assets'] for panel in (50, 51, 58))
+        assert everything == sum(row[key] or 0 for row in count(54) for key in ('pass', 'fail', 'inconclusive', 'none'))
 
 
 def test_tags_drive_the_dashboard_without_changing_the_decision(database, client, case, selected, tmp_path):
@@ -69,6 +80,7 @@ def test_tags_drive_the_dashboard_without_changing_the_decision(database, client
     with pytest.raises(ValueError, match='팀 결론이 없습니다'):
         tag(['not_settling'])
     ready = state(client, variant, manifest, bob)
+    assert [r['rubric_id'] for r in ready['rubrics']] == [r['rubric_id'] for r in RUBRICS['rubrics']]   # reference list
     evidence = [run['artifacts'][0]['artifact_id']]
     save(client, variant, bob, payload(manifest, ready, outcome='fail', evidence_ids=evidence))
     before = client.get(variant).json()['summary']
@@ -88,6 +100,9 @@ def test_tags_drive_the_dashboard_without_changing_the_decision(database, client
     names = {r['rubric_id']: r['name'] for r in RUBRICS['rubrics']}
     assert rows(5)[0]['rubrics'] == f"{names['not_settling']}, {names['penetration']}"
     assert client.get(variant).json()['summary'] == before
+    shown = [names['not_settling'], names['penetration']]
+    assert client.get(variant).json()['history'][0]['rubrics'] == shown
+    assert state(client, variant, manifest, alice)['decision']['rubrics'] == shown
 
     with database.connect() as conn:
         counts = {r['name']: r['assets'] for r in conn.execute(dashboard_queries()[57]).fetchall()}

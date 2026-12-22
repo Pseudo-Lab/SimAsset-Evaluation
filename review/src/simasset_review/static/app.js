@@ -472,6 +472,7 @@ function teamDecisionItem(judgment){
   item.append(badge(judgment.outcome==='inconclusive'?'팀 보류':outcomes[judgment.outcome],judgment.outcome),
     ui('p',m('회차 {round} · 기준 {rubric}',{round:details.round_id,rubric:details.rubric_version}),'hint'),
     ui('p',m('기록 담당 {reviewer}',{reviewer:judgment.reviewer}),'hint'),userText('p',details.memo));
+  if(judgment.rubrics?.length)item.append(ui('p',m('걸린 루브릭 · {names}',{names:judgment.rubrics.join(', ')}),'hint'));
   if(details.followup)item.append(ui('p',m('다음 확인 · {reviewer} · {date}',
     {reviewer:details.followup.reviewer,date:details.followup.date}),'hint'),userText('p',details.followup.check));
   const list=node('ul',undefined,'shared-findings');
@@ -520,6 +521,13 @@ function teamDecisionForm(row,result,state,writer){
   confirmFields.append(ui('legend','확정할 항목'));
   outcome.append(option(m('팀 결론 선택'),''),option(m('통과'),'pass'),option(m('불통과'),'fail'),option(m('팀 보류'),'inconclusive'));
   outcome.required=true;outcome.value=draft.outcome??'';outcomeLabel.append(outcome);confirmFields.append(outcomeLabel);
+  const rubricBox=node('details',undefined,'evidence');   // reference only; nothing here is saved
+  rubricBox.append(ui('summary','판정 루브릭 참고'));
+  for(const rubric of state.rubrics??[]){
+    const line=node('div',undefined,'personal-evidence-run'),name=node('span');
+    name.append(userText('strong',rubric.name),' ',badge(outcomes[rubric.outcome],rubric.outcome));
+    line.append(name,userText('small',rubric.criterion));rubricBox.append(line);
+  }
   const evidence=node('details',undefined,'evidence'),evidenceTitle=node('summary');evidence.open=true;evidence.append(evidenceTitle);
   for(const run of result.runs){
     const scope=node('div',undefined,'personal-evidence-run');
@@ -551,6 +559,7 @@ function teamDecisionForm(row,result,state,writer){
   const confirmed=node('input'),accept=node('label',undefined,'team-accept');
   confirmed.type='checkbox';confirmed.required=true;
   accept.append(confirmed,ui('span','논의한 결론과 근거를 확인했습니다.'));
+  if(state.rubrics?.length)confirmFields.append(rubricBox);
   confirmFields.append(evidence,followup,accept);
   const submit=ui('button',m('{reviewer} · 팀 기록 저장',{reviewer:writer.name}),'primary');
   submit.type='submit';form.append(mode,reasonLabel,confirmFields,submit);

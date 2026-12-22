@@ -261,8 +261,8 @@
       "description": "최신 판정이 있는 실행 수입니다. 같은 실행은 한 번만 셉니다."
     },
     {
-      "id": 50,
-      "title": "검토 완료 에셋",
+      "id": 49,
+      "title": "전체 에셋",
       "type": "stat",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -271,7 +271,7 @@
       "gridPos": {
         "x": 0,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -281,7 +281,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='reviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE true AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
           "format": "table",
           "rawQuery": true
         }
@@ -315,7 +315,64 @@
         },
         "overrides": []
       },
-      "description": "팀 결론이나 최신 판정이 있는 에셋 파일 수입니다."
+      "description": "등록된 에셋 파일 수입니다. 검토 완료·검토중·미검토의 합과 같고, 검토 상태 필터의 영향을 받지 않습니다."
+    },
+    {
+      "id": 50,
+      "title": "검토 완료 에셋",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='reviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "팀 결론이나 최신 판정이 있는 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다."
     },
     {
       "id": 51,
@@ -326,9 +383,9 @@
         "uid": "simasset-local-postgres"
       },
       "gridPos": {
-        "x": 6,
+        "x": 8,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -338,7 +395,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='in_review' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='in_review' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
           "format": "table",
           "rawQuery": true
         }
@@ -372,7 +429,64 @@
         },
         "overrides": []
       },
-      "description": "평가 회차에 배정됐지만 아직 결론이 없는 에셋 파일 수입니다."
+      "description": "평가 회차에 배정됐지만 아직 결론이 없는 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다."
+    },
+    {
+      "id": 58,
+      "title": "미검토 에셋",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='unreviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "평가 회차에 넣지 않은 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다."
     },
     {
       "id": 52,
@@ -383,9 +497,9 @@
         "uid": "simasset-local-postgres"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -440,9 +554,9 @@
         "uid": "simasset-local-postgres"
       },
       "gridPos": {
-        "x": 18,
+        "x": 20,
         "y": 5,
-        "w": 6,
+        "w": 4,
         "h": 3
       },
       "targets": [
@@ -492,7 +606,7 @@
       "id": 54,
       "type": "barchart",
       "title": "출처별 판정",
-      "description": "에셋 출처마다 통과·불통과·보류·판정 전 수를 보여줍니다.",
+      "description": "에셋 출처마다 통과·불통과·보류·판정 전 수를 보여줍니다. 합계는 전체 에셋 수와 같고, 검토 상태 필터의 영향을 받지 않습니다.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "simasset-local-postgres"
@@ -510,7 +624,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT source, nullif(count(*) FILTER (WHERE outcome='pass'),0) AS pass, nullif(count(*) FILTER (WHERE outcome='fail'),0) AS fail, nullif(count(*) FILTER (WHERE outcome='inconclusive'),0) AS inconclusive, nullif(count(*) FILTER (WHERE outcome IS NULL),0) AS none FROM review.v_asset_reviews WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY source ORDER BY count(*) DESC, source",
+          "rawSql": "SELECT source, nullif(count(*) FILTER (WHERE outcome='pass'),0) AS pass, nullif(count(*) FILTER (WHERE outcome='fail'),0) AS fail, nullif(count(*) FILTER (WHERE outcome='inconclusive'),0) AS inconclusive, nullif(count(*) FILTER (WHERE outcome IS NULL),0) AS none FROM review.v_asset_reviews WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY source ORDER BY count(*) DESC, source",
           "format": "table",
           "rawQuery": true
         }
@@ -559,6 +673,9 @@
                   {
                     "type": "value",
                     "options": {
+                      "Test shape": {
+                        "text": "테스트용 도형"
+                      },
                       "Other": {
                         "text": "기타"
                       }
@@ -825,7 +942,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 80
+                "value": 105
               },
               {
                 "id": "mappings",
@@ -833,6 +950,9 @@
                   {
                     "type": "value",
                     "options": {
+                      "Test shape": {
+                        "text": "테스트용 도형"
+                      },
                       "Other": {
                         "text": "기타"
                       }
@@ -2820,7 +2940,7 @@
         "label": "에셋 출처",
         "type": "custom",
         "description": "에셋 이름의 앞부분으로 나눕니다.",
-        "query": "LIBERO : LIBERO, Palatial : Palatial, 기타 : Other",
+        "query": "LIBERO : LIBERO, Palatial : Palatial, 테스트용 도형 : Test shape, 기타 : Other",
         "multi": true,
         "includeAll": true,
         "current": {
