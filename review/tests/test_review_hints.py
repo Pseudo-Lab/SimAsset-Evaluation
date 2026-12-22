@@ -46,20 +46,23 @@ def test_closed_opt_in_assessment(case, database, client, monkeypatch):
 
 
 @pytest.mark.parametrize('text',['fail','0','{"index":-1}', '{"index":true}', '{"index":0,"assessment":"within"}',
-                                 '{"index":0,"assessment":"exceeds"}'])
+                                 '{"index":"0"}', '{"index":"1"}'])
 def test_only_allow_evidence_index(text, monkeypatch):
     from io import BytesIO
     hints.select_measurement.cache_clear()
     monkeypatch.setenv('SIMASSET_HINT_API_KEY','mock')
     monkeypatch.setattr(hints,'_requests',0)
     def fake(req,timeout):
-        assert json.loads(req.data)['store'] is False
+        body = json.loads(req.data)
+        assert body['store'] is False
+        assert list(json.loads(body['input'])) == ['1']
+        assert body['text']['format']['schema']['properties']['index']['enum'] == ['1']
         return BytesIO(json.dumps({'status':'completed','output':[{'content':[
             {'type':'output_text','text':text}]}]}).encode())
     monkeypatch.setattr(hints,'urlopen',fake)
-    payload=json.dumps([dict(metric='settle_time_s',value=8.01,unit='s')])
-    if 'exceeds' in text:
-        assert hints.select_measurement(payload)==0
+    payload=json.dumps([dict(metric='settle_time_s',value=v,unit='s') for v in (0.202,8.01)])
+    if text=='{"index":"1"}':
+        assert hints.select_measurement(payload)==1
     else:
         with pytest.raises(ValueError):
             hints.select_measurement(payload)

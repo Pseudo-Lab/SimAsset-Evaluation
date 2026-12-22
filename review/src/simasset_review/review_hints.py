@@ -50,19 +50,20 @@ def select_measurement(payload):
     if _requests >= 250:
         raise HTTPException(429, 'Hint limit reached')
     _requests += 1
+    samples = json.loads(payload)
+    priority = ['exceeds', 'within', 'insufficient']
+    group = min(map(assess, samples), key=priority.index)
+    candidates = {str(i): sample for i, sample in enumerate(samples) if assess(sample) == group}
     body = {
         'model': 'gpt-4.1-mini', 'store': False, 'max_output_tokens': 48,
-        'instructions': ('Review one numeric criterion from a simulation. Prioritize exceeds, then within, '
-                         'then insufficient. settle_time_s limit 8 s, grip_pen_mm, lift_slip_mm and '
-                         'transport_slip_mm provisional limits 5 mm. Equality is within. Negative, '
-                         'wrong unit and other metrics are insufficient. Return zero-based index and assessment.'),
+        'instructions': ('Select the single measurement most useful for inspecting physical simulation '
+                         'evidence. Prefer unusually large deviations or borderline values. Return its exact '
+                         'key. The application computes all threshold comparisons.'),
         'text': {'format': {'type': 'json_schema', 'name': 'metric_review', 'strict': True,
                             'schema': {'type': 'object', 'additionalProperties': False,
-                                       'properties': {'index': {'type': 'integer'},
-                                                      'assessment': {'type': 'string', 'enum':
-                                                                     ['within','exceeds','insufficient']}},
-                                       'required': ['index','assessment']}}},
-        'input': payload,
+                                       'properties': {'index': {'type': 'string', 'enum': list(candidates)}},
+                                       'required': ['index']}}},
+        'input': json.dumps(candidates),
     }
     req = Request('https://api.openai.com/v1/responses', data=json.dumps(body).encode(),
                   headers={'Content-Type':'application/json',
@@ -74,17 +75,10 @@ def select_measurement(payload):
     answer, = [part['text'] for item in data['output'] for part in item.get('content', [])
                if part['type']=='output_text']
     result = json.loads(answer)
-    if not isinstance(result, dict) or set(result) != {"index", "assessment"}:
+    if (not isinstance(result, dict) or set(result) != {'index'}
+            or not isinstance(result['index'], str) or result['index'] not in candidates):
         raise ValueError
-    samples = json.loads(payload)
-    index = result['index']
-    if type(index) is not int or not 0 <= index < len(samples):
-        raise ValueError
-    actual = assess(samples[index])
-    priority = ['exceeds', 'within', 'insufficient']
-    if result['assessment'] != actual or actual != min(map(assess, samples), key=priority.index):
-        raise ValueError
-    return index
+    return int(result['index'])
 
 
 def hint(settings, variant_id, assignment):
