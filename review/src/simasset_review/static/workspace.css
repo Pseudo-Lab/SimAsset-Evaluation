@@ -298,3 +298,55 @@
 }
 [data-personal-review-hints] small { line-height: 1.5; }
 [data-personal-review-hints] strong { overflow-wrap: anywhere; }
+
+/* Personal observations are full sentences, unlike the short condition chips. */
+@media (min-width:1024px) {
+  .columns.asset-page:has(.personal-reason-links) {
+    grid-template-columns:minmax(0,1fr) clamp(310px,28vw,440px);
+  }
+}
+.asset-card:has(.personal-reason-links) .reason-options {
+  display:grid;
+  min-width:0;
+  grid-template-columns:minmax(0,1fr);
+  gap:3px;
+  margin-top:12px;
+}
+.asset-card:has(.personal-reason-links) .reason-options label {
+  min-width:0;
+  white-space:normal;
+  word-break:keep-all;
+  overflow-wrap:anywhere;
+  font-size:12px;
+  line-height:1.45;
+  padding:6px 8px;
+  align-items:flex-start;
+  gap:8px;
+  border-color:transparent;
+  color:var(--text);
+  background:transparent;
+}
+.asset-card:has(.personal-reason-links) .reason-options input {
+  flex:none;
+  margin:2px 0 0;
+  accent-color:var(--accent);
+}
+.asset-card:has(.personal-reason-links) .reason-options label:hover {
+  background:var(--raised);
+}
+.asset-card:has(.personal-reason-links) .reason-options label:has(:checked) {
+  background:color-mix(in srgb,var(--accent) 8%,var(--surface));
+  border-color:color-mix(in srgb,var(--accent) 40%,var(--border));
+}
+.personal-reason-links fieldset {
+  border:1px solid var(--border);
+  border-radius:7px;
+  padding:8px 10px 10px;
+  margin:12px 0 0;
+}
+.personal-reason-links legend { max-width:100%; font-size:12px; padding-inline:4px; }
+.personal-reason-links .personal-evidence-run label { min-width:0; color:var(--muted); }
+.personal-reason-links select { width:100%; }
+.personal-reason-links button { font-size:12px; padding:6px; }
+[data-personal-review-hints] small { color:var(--muted); font-size:11px; }
+[data-personal-review-hints] button { padding:4px 8px; font-size:12px; }
