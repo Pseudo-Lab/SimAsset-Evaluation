@@ -1,4 +1,4 @@
-"""Optional second look. The model selects a measurement, never a verdict."""
+"""Opt-in assessment of a numeric criterion after publication. No vote is recorded."""
 from functools import lru_cache
 import json
 import math
@@ -28,6 +28,22 @@ def enabled():
     return os.getenv('SIMASSET_AI_HINTS') == '1' and bool(os.getenv('SIMASSET_HINT_API_KEY','').strip())
 
 
+# Only one confirmed time limit. Pick thresholds remain v2 proposals.
+LIMITS = {
+    ('settle_time_s', 's'): 8,
+    ('grip_pen_mm', 'mm'): 5,
+    ('lift_slip_mm', 'mm'): 5,
+    ('transport_slip_mm', 'mm'): 5,
+}
+
+
+def assess(sample):
+    limit = LIMITS.get((sample['metric'], sample['unit']))
+    if limit is None or sample['value'] < 0:
+        return 'insufficient'
+    return 'exceeds' if sample['value'] > limit else 'within'
+
+
 @lru_cache(maxsize=256)
 def select_measurement(payload):
     global _requests
@@ -36,8 +52,16 @@ def select_measurement(payload):
     _requests += 1
     body = {
         'model': 'gpt-4.1-mini', 'store': False, 'max_output_tokens': 48,
-        'instructions': ('Choose one measurement worth cross-checking in a robotics simulation replay. '
-                         'Prefer implausible timings or mismatches. Return only its zero-based array index.'),
+        'instructions': ('Review one numeric criterion from a simulation. Prioritize exceeds, then within, '
+                         'then insufficient. settle_time_s limit 8 s, grip_pen_mm, lift_slip_mm and '
+                         'transport_slip_mm provisional limits 5 mm. Equality is within. Negative, '
+                         'wrong unit and other metrics are insufficient. Return zero-based index and assessment.'),
+        'text': {'format': {'type': 'json_schema', 'name': 'metric_review', 'strict': True,
+                            'schema': {'type': 'object', 'additionalProperties': False,
+                                       'properties': {'index': {'type': 'integer'},
+                                                      'assessment': {'type': 'string', 'enum':
+                                                                     ['within','exceeds','insufficient']}},
+                                       'required': ['index','assessment']}}},
         'input': payload,
     }
     req = Request('https://api.openai.com/v1/responses', data=json.dumps(body).encode(),
@@ -49,17 +73,23 @@ def select_measurement(payload):
         raise ValueError
     answer, = [part['text'] for item in data['output'] for part in item.get('content', [])
                if part['type']=='output_text']
-    if not answer.strip().isascii() or not answer.strip().isdigit():
+    result = json.loads(answer)
+    if not isinstance(result, dict) or set(result) != {"index", "assessment"}:
         raise ValueError
-    index = int(answer)
-    if index >= len(json.loads(payload)):
+    samples = json.loads(payload)
+    index = result['index']
+    if type(index) is not int or not 0 <= index < len(samples):
+        raise ValueError
+    actual = assess(samples[index])
+    priority = ['exceeds', 'within', 'insufficient']
+    if result['assessment'] != actual or actual != min(map(assess, samples), key=priority.index):
         raise ValueError
     return index
 
 
 def hint(settings, variant_id, assignment):
-    if not assignment or not assignment['history']:
-        raise HTTPException(409, 'Save a personal review first')
+    if not assignment or not assignment.get('closed_at') or not assignment['history']:
+        raise HTTPException(409, 'Closed round and prior submission required')
     if not enabled():
         raise HTTPException(503, 'Hints disabled')
     runs = {r['run_id']:r for r in assignment['runs']
@@ -78,7 +108,7 @@ def hint(settings, variant_id, assignment):
             continue
         try:
             value = float(row['raw_value'])
-        except ValueError:
+        except (ValueError, TypeError):
             continue
         if math.isfinite(value):
             samples.append(dict(test=run['test_type'], metric=name, value=value, unit=unit,
@@ -90,6 +120,9 @@ def hint(settings, variant_id, assignment):
     payload = json.dumps([{k:s[k] for k in ('test','metric','value','unit')} for s in samples])
     try:
         with _lock:
-            return samples[select_measurement(payload)]
+            selected = samples[select_measurement(payload)]
+        return {**selected, 'assessment': assess(selected),
+                'limit': LIMITS.get((selected['metric'], selected['unit'])),
+                'sample_count': len(samples)}
     except (ValueError, KeyError, TypeError, OSError, IndexError):
         raise HTTPException(502, 'Hint unavailable') from None

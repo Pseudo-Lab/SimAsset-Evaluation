@@ -29,7 +29,10 @@ test('only an explicit click loads the hint, and a closed response is discarded'
   const next=toggle.onclick();
   finish({test:'drop',metric:'first_contact_s',unit:'s',value:0.452,seed:0,condition:'base'});
   await next;
-  assert.match(body.children[0].textContent,/0.452 s/);
-  await toggle.onclick();await toggle.onclick();
-  assert.equal(calls,2);
+  assert.match(body.children[1].children[1].textContent,/0.452 s/);
+  await toggle.onclick();
+  const reopened=toggle.onclick();
+  finish({test:"drop",value:1,assessment:"insufficient"});
+  await reopened;
+  assert.equal(calls,3);
 });

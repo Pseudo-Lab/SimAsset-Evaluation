@@ -402,7 +402,11 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/variants/{variant_id}/shared-review')
     def shared_review(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
         try:
-            return read_shared_detail(settings, variant_id, round_id, selection(request))
+            from .review_hints import enabled
+            result = read_shared_detail(settings, variant_id, round_id, selection(request))
+            if result.get('opinions') and enabled():
+                result['hints_enabled'] = True
+            return result
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 공동 검토 사례가 없습니다.') from error
 
@@ -431,20 +435,23 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/variants/{variant_id}/personal-review')
     def personal_review(variant_id: UUID, request: Request, round_id: str | None = Query(default=None, pattern=ROUND_ID_PATTERN)):
         try:
-            from .review_hints import enabled as hints_enabled
-            result = read_personal_review(settings, variant_id, selection(request), round_id)
-            if result['assignment'] and hints_enabled():
-                result['assignment']['hints_enabled'] = True
-            return result
+            return read_personal_review(settings, variant_id, selection(request), round_id)
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 개인 평가 배정이 없습니다.') from error
 
     @app.post('/api/variants/{variant_id}/review-hint')
     def review_hint(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
         from .review_hints import hint
+        def published():
+            if not shared_review(variant_id, request, round_id).get('opinions'):
+                raise HTTPException(409, 'Closed, published reviews required')
+
+        published()
         assignment = personal_review(variant_id, request, round_id)['assignment']
         try:
-            return hint(settings, variant_id, assignment)
+            result = hint(settings, variant_id, assignment)
+            published()
+            return result
         except ArtifactIntegrityError as error:
             raise HTTPException(409, 'Review evidence has changed') from error
 

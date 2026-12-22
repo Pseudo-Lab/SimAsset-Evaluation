@@ -95,3 +95,9 @@
 @media(max-width:860px) {
   .shared-scene-workspace { grid-template-columns:minmax(0,1fr); }
 }
+
+.shared-assessment { margin-block: 14px; padding: 16px; border: 1px solid var(--border); background: var(--surface); }
+.shared-assessment > small { display: inline-block; margin: 6px 12px; color: var(--muted); }
+.shared-assessment [role=status]:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr)); gap:16px; border-top:1px solid var(--border); margin-top:12px; padding-top:14px; }
+.shared-assessment strong { display:block; color:var(--text); font-size:14px; }
+.shared-assessment strong + strong { font:13px/1.6 ui-monospace,monospace; margin-top:6px; overflow-wrap:anywhere; color:var(--muted); }

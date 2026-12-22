@@ -447,6 +447,13 @@ async function showSharedReview(row,focus=false){
     else root.append(ui('p',result.status==='evidence_required'
       ?'고정된 근거를 확인할 때까지 비교할 수 없습니다.'
       :'공개 조건이 충족되면 익명 결과와 근거를 확인할 수 있습니다.','hint'));
+    if(result.hints_enabled&&result.opinions?.length){
+      const host=node('section',undefined,'panel shared-assessment');
+      root.append(host);
+      mountHint(host,signal=>request(sharedPath(row,'review-hint'),{
+        method:'POST',headers:session.headers(writer),cache:'no-store',signal,
+      }),result.outcomes,decision.decision?.outcome,id=>showRun(id));
+    }
     if(decision.available)root.append(teamDecisionPanel(row,result,decision,writer));
   }catch(error){
     if(ticket!==loading||!session.checkWriter(writer))return;
@@ -1604,10 +1611,16 @@ function detailTabs(d){
 function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick,options,personal=false}){
   const radios=node('fieldset',undefined,'verdicts');radios.append(ui('legend','사람 판정'));
   Object.entries(outcomes).forEach(([value,text])=>{const label=node('label'),radio=node('input');radio.type='radio';radio.name='outcome';radio.value=value;radio.required=personal;radio.checked=value===(outcome||(personal?null:'inconclusive'));label.append(radio,ui('span',text));radios.append(label);});
-  const box=node('fieldset',undefined,'reason-options');box.append(ui('legend',personal?'관찰 사유 · 여러 개 선택':options?'사유 · 문제가 보인 검사 조건 (여러 개 선택)':'사유 · 여러 개 선택'));
+  const box=node('fieldset',undefined,'reason-options');box.append(ui('legend',personal?'관찰 사유':options?'사유 · 문제가 보인 검사 조건 (여러 개 선택)':'사유 · 여러 개 선택'));
   if(options&&!options.length)box.append(ui('p','실행된 검사 조건이 없습니다. 메모에 사유를 적어주세요.','hint'));
-  (options?options.map(value=>[value,()=>reasonLabel(value)]):Object.entries(reasonLabels).filter(([value])=>includePick||value!=='pick'||reasons.includes(value))).forEach(([value,text])=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='reasons';check.value=value;check.checked=reasons.includes(value);label.append(check,ui('span',text));box.append(label);});
-  const memoLabel=ui('label','메모','reason-label'),input=node('textarea');input.name=memoName;multilingual(input,5000);input.value=memo;attribute(input,'placeholder',m('어떤 장면이나 측정값을 근거로 판단했나요?'));memoLabel.append(input);
+  const reasonSlots=new Map();
+  (options?options.map(value=>[value,()=>reasonLabel(value)]):Object.entries(reasonLabels).filter(([value])=>includePick||value!=='pick'||reasons.includes(value))).forEach(([value,text])=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='reasons';check.value=value;check.checked=reasons.includes(value);label.append(check,ui('span',text));
+    if(personal){
+      const slot=node('div',undefined,'personal-reason');slot.append(label);
+      reasonSlots.set(value,slot);box.append(slot);
+    }else box.append(label);
+  });
+  const memoLabel=ui('label','메모','reason-label'),input=node('textarea');input.name=memoName;multilingual(input,5000);input.value=memo;attribute(input,'placeholder',m(personal?'평가 내용을 간단히 적어주세요.':'어떤 장면이나 측정값을 근거로 판단했나요?'));memoLabel.append(input);
   const counter=node('div',undefined,'reason-counter');
   const sync=()=>{
     const value={outcome:new FormData(form).get('outcome'),reasons:[...form.querySelectorAll('[name=reasons]:checked')].map(x=>x.value),memo:input.value};
@@ -1618,7 +1631,7 @@ function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick,opt
     validateText(input);
     setText(counter,`${codePointLength(input.value).toLocaleString()} / 5,000`);return value;
   };
-  return {nodes:[radios,box,memoLabel,counter],sync};
+  return {nodes:[radios,box,memoLabel,counter],reasonSlots,sync};
 }
 function judgmentForm(d){
   const writer=session.writer;
@@ -1665,7 +1678,7 @@ function judgmentForm(d){
   return form;
 }
 function personalReviewForm(variantId,assignment){
-  const writer=session.writer,form=node('form',undefined,'verdict-card asset-card');
+  const writer=session.writer,form=node('form',undefined,'verdict-card asset-card personal-review-form');
   form.append(ui('h3','내 에셋 평가'));
   if(!writer?.reviewer_id)return browsing(form);
   if(!assignment){
@@ -1678,10 +1691,18 @@ function personalReviewForm(variantId,assignment){
   const [current,...earlier]=assignment.history;
   const scope=ui('p',m('회차 {round} · 기준 {rubric}',{round:assignment.round_id,rubric:assignment.rubric_version}),'hint personal-scope');
   const hash=ui('p',m('에셋 해시 {version}',{version:assignment.asset_hash}),'hint personal-scope');
-  form.append(scope,hash);
+  const executionInfo=node('details',undefined,'personal-execution-info');
+  executionInfo.append(ui('summary','실행 상세 정보'),scope,hash);
+  const runLabel=run=>join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),
+    ' · ',m('seed {seed} · 실행 {id}',{seed:run.seed,id:run.run_id.slice(0,8)}));
+  for(const run of assignment.runs){
+    const link=ui('a',runLabel(run));link.href='#'+run.run_id;
+    link.onclick=event=>{event.preventDefault();showRun(run.run_id);};
+    executionInfo.append(link,ui('p',join(m('공통규약 해시'),' ',run.common_hash??m('미기록')),'hint personal-scope'));
+  }
   if(assignment.closed_at){
     personalDrafts.delete(key);dirtyRuns.delete(key);
-    form.append(ui('p','마감된 평가 회차입니다.','hint'));
+    form.append(ui('p','마감된 평가 회차입니다.','hint'),executionInfo);
     appendPersonalHistory(form,assignment.history,'내 평가 이력',assignment.runs);
     form.append(publicationPanel(variantId,assignment.round_id,writer));
     return form;
@@ -1690,17 +1711,15 @@ function personalReviewForm(variantId,assignment){
   // Keep the revision the reviewer saw even when refreshing a dirty draft.
   const base=personalDrafts.has(key)?draft.supersedes_review_id:current?.review_id??null;
   form.append(reviewerField(writer,draft).label);
-  const hints=node('div');hints.dataset.personalReviewHints='';
-  if(current && assignment.hints_enabled)mountHint(hints,signal=>request(
-    '/api/variants/'+variantId+'/review-hint?'+new URLSearchParams({round_id:assignment.round_id}),
-    {method:'POST',headers:session.headers(writer),cache:'no-store',signal}));
   const options=personalReasonOptions(draft.reasons);
   const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons,memo:draft.memo||'',memoName:'memo',
     options,personal:true});
-  const linked=node('div',undefined,'personal-reason-links');
   const groups=options.map(reason=>{
-    const group=node('fieldset',undefined,'personal-evidence-run');
-    group.append(ui('legend',m('{reason} · 근거 장면',{reason:()=>reasonLabel(reason)})));
+    const details=node('details',undefined,'personal-reason-details');
+    const summary=ui('summary','근거 연결');
+    const group=node('fieldset',undefined,'personal-reason-editor');
+    attribute(group,'aria-label',m('{reason} · 근거 장면',{reason:()=>reasonLabel(reason)}));
+    details.append(summary,group);
     const matches=reasonEvidenceChoices(assignment.runs,reason).filter(run=>run.artifacts.length);
     const rows=[];
     function add(point={},focus=false){
@@ -1711,7 +1730,7 @@ function personalReviewForm(variantId,assignment){
       runLabel.append(runSelect);fileLabel.append(fileSelect);timeLabel.append(timeCaption,time);
       runSelect.append(option(m('실행 선택'),''));
       for(const run of matches)runSelect.append(option(join(m(testLabel(run.test_type)),' · ',
-        m(conditionLabel(run.condition)),' · seed ',run.seed,' · ',run.run_id.slice(0,8)),run.run_id));
+        m(conditionLabel(run.condition)),' · ',m('seed {seed}',{seed:run.seed}),' · ',run.run_id.slice(0,8)),run.run_id));
       runSelect.value=point.run_id||'';
       time.type='number';time.min='0';time.max='86400';time.step='any';
       const find=button('시점 찾기',()=>{
@@ -1759,12 +1778,12 @@ function personalReviewForm(variantId,assignment){
       group.insertBefore(row,addButton);
       if(focus)runSelect.focus();
     }
-    const addButton=button('이 사유에 근거 연결',()=>add({},true));
+    const addButton=button('근거 추가',()=>add({},true));
     group.append(addButton);
     addButton.disabled=!matches.length;
     for(const point of draft.reason_evidence||[])if(point.reason===reason)add(point);
-    linked.append(group);
-    return {reason,group,rows};
+    fields.reasonSlots.get(reason).append(details);
+    return {reason,details,group,summary,rows};
   });
   const evidence=node('details',undefined,'evidence');
   evidence.hidden=!(draft.evidence_ids||[]).length;
@@ -1816,31 +1835,51 @@ function personalReviewForm(variantId,assignment){
     }
     evidence.append(scope);
   }
-  const text=m(current?'{reviewer} · 내 평가 정정':'{reviewer} · 내 평가 제출',{reviewer:writer.name});
+  const text=m(current?'평가 정정':'평가 제출');
   const submit=ui('button',text,'primary'),state=ui('p',dirtyRuns.has(key)?'미저장':'','draft-state dirty');
   submit.type='submit';
-  form.append(fields.nodes[0],hints,...fields.nodes.slice(1),linked,evidence,state,submit);
+  form.append(...fields.nodes,executionInfo,evidence);
   appendPersonalHistory(form,earlier,'내 이전 평가',assignment.runs);
-  form.append(publicationPanel(variantId,assignment.round_id,writer));
+  const actions=node('div',undefined,'personal-review-actions');
+  state.setAttribute('role','status');
+  actions.append(state,submit);
+  form.append(publicationPanel(variantId,assignment.round_id,writer),actions);
 
   function remember(dirty=false){
     if(writer!==session.writer)return;
     const verdict=fields.sync(),scopes=[...evidence.querySelectorAll('.personal-evidence-run')];
     scopes.forEach(scope=>{scope.hidden=!verdict.reasons.includes(scope.dataset.reason)&&
       !scope.querySelector('[name=evidence]:checked');});
-    for(const {reason,group} of groups){
-      group.hidden=!verdict.reasons.includes(reason);group.disabled=group.hidden;
+    const reasonEvidence=selectedReasonEvidence(verdict.reasons,groups.flatMap(({rows})=>rows.map(read=>read())));
+    for(const {reason,details,group,summary} of groups){
+      details.hidden=!verdict.reasons.includes(reason);group.disabled=details.hidden;
+      const links=reasonEvidence.filter(link=>link.reason===reason);
+      setText(summary,()=>{
+        const first=links[0];
+        if(!first)return t('근거 연결');
+        const run=assignment.runs.find(candidate=>candidate.run_id===first.run_id);
+        const artifact=run?.artifacts.find(file=>file.artifact_id===first.artifact_id);
+        if(!artifact)return t('근거 연결');
+        const time=first.seconds==null?t('시점 미기록'):t(artifact.artifact_type==='video'
+          ?'영상 {seconds}초':'시뮬레이션 {seconds}초',{seconds:first.seconds});
+        return [t(testLabel(run.test_type)),t(conditionLabel(run.condition)),time,
+          links.length>1?t('외 {count}개',{count:links.length-1}):''].filter(Boolean).join(' · ');
+      });
     }
     const shown=':not([hidden]) > ';evidenceEmpty.hidden=scopes.some(scope=>!scope.hidden);
     const value={...verdict,round_id:assignment.round_id,supersedes_review_id:base,
       evidence_ids:[...evidence.querySelectorAll(shown+'label > [name=evidence]:checked')].map(input=>input.value),
       evidence_points:[...evidence.querySelectorAll(shown+'label > [name=evidence-time]:enabled')].filter(input=>input.value!=='')
         .map(input=>({artifact_id:input.dataset.artifact,seconds:input.valueAsNumber})),
-      reason_evidence:selectedReasonEvidence(verdict.reasons,groups.flatMap(({rows})=>rows.map(read=>read())))};
+      reason_evidence:reasonEvidence};
     setText(evidenceTitle,value.evidence_ids.length?m('회차 근거 선택 · {count}개 선택',{count:value.evidence_ids.length}):m('회차 근거 선택'));
     if(dirty){personalDrafts.set(key,value);dirtyRuns.add(key);setText(state,m('미저장'));}
     return value;
   }
+  form.addEventListener('invalid',event=>{
+    const details=event.target.closest('details');
+    if(details)details.open=true;
+  },true);
   form.addEventListener('input',()=>remember(true));
   form.addEventListener('change',()=>remember(true));
   remember();

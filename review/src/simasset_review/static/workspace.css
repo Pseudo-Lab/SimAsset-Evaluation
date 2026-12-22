@@ -290,29 +290,26 @@
 .comparison-dialog { width:100vw; max-width:none; height:100dvh; max-height:none; margin:0; padding:0; border:0; }
 .comparison-dialog iframe { display:block; border:0; width:100%; height:100%; }
 
-[data-personal-review-hints]:not(:empty) {
-  display: grid;
-  justify-items: start;
-  gap: .4rem;
-  padding-block: .5rem;
-}
-[data-personal-review-hints] small { line-height: 1.5; }
-[data-personal-review-hints] strong { overflow-wrap: anywhere; }
-
-/* Personal observations are full sentences, unlike the short condition chips. */
 @media (min-width:1024px) {
-  .columns.asset-page:has(.personal-reason-links) {
+  .columns.asset-page:has(.personal-review-form) {
     grid-template-columns:minmax(0,1fr) clamp(310px,28vw,440px);
   }
+  .verdict-column:has(.personal-review-form) { scroll-padding-bottom:4rem; }
 }
-.asset-card:has(.personal-reason-links) .reason-options {
+.personal-review-form {
+  min-width:0;
+  overflow:visible;
+}
+.personal-review-form .reason-options {
   display:grid;
   min-width:0;
   grid-template-columns:minmax(0,1fr);
   gap:3px;
   margin-top:12px;
 }
-.asset-card:has(.personal-reason-links) .reason-options label {
+.personal-reason { min-width:0; }
+.personal-reason > label {
+  display:flex;
   min-width:0;
   white-space:normal;
   word-break:keep-all;
@@ -326,27 +323,72 @@
   color:var(--text);
   background:transparent;
 }
-.asset-card:has(.personal-reason-links) .reason-options input {
+.personal-reason > label > input {
   flex:none;
   margin:2px 0 0;
   accent-color:var(--accent);
 }
-.asset-card:has(.personal-reason-links) .reason-options label:hover {
+.personal-reason > label:hover {
   background:var(--raised);
 }
-.asset-card:has(.personal-reason-links) .reason-options label:has(:checked) {
+.personal-reason > label:has(:checked) {
   background:color-mix(in srgb,var(--accent) 8%,var(--surface));
   border-color:color-mix(in srgb,var(--accent) 40%,var(--border));
 }
-.personal-reason-links fieldset {
+.personal-reason-details {
+  min-width:0;
+  margin:2px 0 5px 24px;
   border:1px solid var(--border);
   border-radius:7px;
-  padding:8px 10px 10px;
-  margin:12px 0 0;
+  background:var(--surface);
 }
-.personal-reason-links legend { max-width:100%; font-size:12px; padding-inline:4px; }
-.personal-reason-links .personal-evidence-run label { min-width:0; color:var(--muted); }
-.personal-reason-links select { width:100%; }
-.personal-reason-links button { font-size:12px; padding:6px; }
-[data-personal-review-hints] small { color:var(--muted); font-size:11px; }
-[data-personal-review-hints] button { padding:4px 8px; font-size:12px; }
+.personal-reason-details[hidden],
+.personal-reason-editor [hidden] { display:none; }
+.personal-reason-details > summary {
+  padding:7px 9px;
+  color:var(--accent);
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+.personal-reason-editor {
+  min-width:0;
+  border:0;
+  margin:0;
+  padding:0 9px 8px;
+}
+.personal-reason-editor .personal-evidence-run {
+  gap:6px;
+  padding-block:8px;
+  border-top:1px solid var(--border);
+}
+.personal-reason-editor .personal-evidence-run label {
+  min-width:0;
+  display:grid;
+  gap:3px;
+  color:var(--muted);
+}
+.personal-reason-editor .personal-evidence-run label[hidden] { display:none; }
+.personal-reason-editor select { width:100%; min-width:0; margin:0; }
+.personal-reason-editor button { justify-self:start; font-size:12px; padding:5px 8px; }
+.personal-execution-info {
+  margin-block:12px;
+  border-block:1px solid var(--border);
+  padding-block:8px;
+}
+.personal-execution-info summary { cursor:pointer; }
+.personal-execution-info a { display:block; }
+.personal-review-actions {
+  position:sticky;
+  bottom:0;
+  z-index:1;
+  padding:8px 0 2px;
+  border-top:1px solid var(--border);
+  background:var(--verdict-bg);
+}
+.personal-review-actions .draft-state { margin:0 0 4px; }
+.personal-review-actions .draft-state:empty { display:none; }
+.personal-review-actions .primary { width:100%; padding:9px; }
