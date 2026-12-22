@@ -2,7 +2,7 @@
   "uid": "simasset-local-review-en",
   "title": "SimAsset · Test results",
   "schemaVersion": 39,
-  "version": 6,
+  "version": 7,
   "editable": false,
   "refresh": "30s",
   "timezone": "browser",
@@ -55,7 +55,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT coalesce(sum(run_count),0)::bigint AS runs FROM review.v_test_coverage",
+          "rawSql": "SELECT coalesce(sum(run_count),0)::bigint AS runs FROM review.v_test_coverage WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
           "format": "table",
           "rawQuery": true
         }
@@ -111,7 +111,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT count(DISTINCT asset) AS assets FROM review.v_test_coverage",
+          "rawSql": "SELECT count(DISTINCT asset) AS assets FROM review.v_test_coverage WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
           "format": "table",
           "rawQuery": true
         }
@@ -168,7 +168,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT coalesce(sum(run_count) FILTER(WHERE execution_status='error'),0)::bigint AS errors FROM review.v_test_coverage",
+          "rawSql": "SELECT coalesce(sum(run_count) FILTER(WHERE execution_status='error'),0)::bigint AS errors FROM review.v_test_coverage WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
           "format": "table",
           "rawQuery": true
         }
@@ -224,7 +224,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT count(DISTINCT run_id) AS reviewed FROM review.v_current_judgments",
+          "rawSql": "SELECT count(DISTINCT run_id) AS reviewed FROM review.v_current_judgments WHERE run_id IN (SELECT run_id FROM review.v_run_assets WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]))",
           "format": "table",
           "rawQuery": true
         }
@@ -261,12 +261,1487 @@
       "description": "Runs with a current assessment, counted once per run."
     },
     {
+      "id": 49,
+      "title": "All assets",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE true AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Registered asset files: reviewed, in review and unreviewed together. The review state filter does not apply."
+    },
+    {
+      "id": 50,
+      "title": "Reviewed assets",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='reviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Asset files with a team decision or a current assessment. The review state filter does not apply."
+    },
+    {
+      "id": 51,
+      "title": "Assets in review",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='in_review' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Asset files assigned to a round without a decision yet. The review state filter does not apply."
+    },
+    {
+      "id": 58,
+      "title": "Unreviewed assets",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE review_state='unreviewed' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Asset files never put in a round. The review state filter does not apply."
+    },
+    {
+      "id": 52,
+      "title": "Pass",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE outcome='pass' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Asset files decided as pass."
+    },
+    {
+      "id": 53,
+      "title": "Fail",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 5,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT count(*) AS assets FROM review.v_asset_reviews WHERE outcome='fail' AND variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 46
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Asset files decided as fail."
+    },
+    {
+      "id": 54,
+      "type": "barchart",
+      "title": "Decisions by source",
+      "description": "Pass, fail, inconclusive and undecided counts per asset source. The total equals all assets. The review state filter does not apply.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 9,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT source, nullif(count(*) FILTER (WHERE outcome='pass'),0) AS pass, nullif(count(*) FILTER (WHERE outcome='fail'),0) AS fail, nullif(count(*) FILTER (WHERE outcome='inconclusive'),0) AS inconclusive, nullif(count(*) FILTER (WHERE outcome IS NULL),0) AS none FROM review.v_asset_reviews WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY source ORDER BY count(*) DESC, source",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "showValue": "always",
+        "barWidth": 0.7,
+        "groupWidth": 0.7,
+        "xTickLabelRotation": 0,
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "text": {
+          "valueSize": 13
+        },
+        "stacking": "none",
+        "xField": "source",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Test shape": {
+                        "text": "Test shapes"
+                      },
+                      "Other": {
+                        "text": "Other"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pass"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Pass"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fail"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Fail"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "inconclusive"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Inconclusive"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "none"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Undecided"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 55,
+      "type": "barchart",
+      "title": "Failed rubrics, most common first",
+      "description": "Assets per rubric. An asset can match several rubrics, so the total exceeds the failed assets.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 8,
+        "w": 15,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT r.name, count(*) AS assets FROM review.v_asset_reviews a JOIN review.v_rubrics r ON r.rubric_id=ANY(a.rubrics) WHERE r.outcome='fail' AND a.variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY r.name,r.position ORDER BY assets DESC,r.position",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "showValue": "always",
+        "barWidth": 0.7,
+        "groupWidth": 0.7,
+        "xTickLabelRotation": 0,
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "text": {
+          "valueSize": 13
+        },
+        "stacking": "none",
+        "xField": "name",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "assets"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Assets"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 56,
+      "type": "table",
+      "title": "Asset × rubric",
+      "description": "A colored cell marks a rubric the asset matched. Red is a fail reason, green a reason to pass. Select an asset to open it in the review screen.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 16
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT asset, source, outcome, CASE WHEN 'gap_filled'=ANY(rubrics) THEN 1 END AS gap_filled, CASE WHEN 'collision_hidden'=ANY(rubrics) THEN 1 END AS collision_hidden, CASE WHEN 'parts_fused'=ANY(rubrics) THEN 1 END AS parts_fused, CASE WHEN 'rigid_material'=ANY(rubrics) THEN 1 END AS rigid_material, CASE WHEN 'size_off'=ANY(rubrics) THEN 1 END AS size_off, CASE WHEN 'axis_deviation'=ANY(rubrics) THEN 1 END AS axis_deviation, CASE WHEN 'not_settling'=ANY(rubrics) THEN 1 END AS not_settling, CASE WHEN 'odd_pose'=ANY(rubrics) THEN 1 END AS odd_pose, CASE WHEN 'penetration'=ANY(rubrics) THEN 1 END AS penetration, CASE WHEN 'slip_rotation'=ANY(rubrics) THEN 1 END AS slip_rotation, CASE WHEN 'one_side_contact'=ANY(rubrics) THEN 1 END AS one_side_contact, CASE WHEN 'grasp_failure'=ANY(rubrics) THEN 1 END AS grasp_failure, CASE WHEN 'incline_slide'=ANY(rubrics) THEN 1 END AS incline_slide, CASE WHEN 'mass_only'=ANY(rubrics) THEN 1 END AS mass_only, variant_id FROM review.v_asset_reviews a WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) ORDER BY array_position(ARRAY['fail','inconclusive','pass'],outcome), (SELECT min(position) FROM review.v_rubrics WHERE rubric_id=a.rubrics[1]), asset",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "enablePagination": false,
+        "frozenColumns": {
+          "left": 1
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "center",
+            "minWidth": 50,
+            "filterable": false,
+            "wrapHeaderText": true
+          },
+          "noValue": "",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "asset"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Asset"
+              },
+              {
+                "id": "custom.width",
+                "value": 300
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in the review screen",
+                    "url": "http://127.0.0.1:8765/?lang=en#asset-${__data.fields.variant_id}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Source"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Test shape": {
+                        "text": "Test shapes"
+                      },
+                      "Other": {
+                        "text": "Other"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "outcome"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Assessment"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pass": {
+                        "text": "Pass",
+                        "color": "green"
+                      },
+                      "fail": {
+                        "text": "Fail",
+                        "color": "red"
+                      },
+                      "inconclusive": {
+                        "text": "Inconclusive",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "variant_id"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "viz": true,
+                  "legend": true,
+                  "tooltip": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gap_filled"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Gap filled"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "collision_hidden"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Collision not visible"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "parts_fused"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Parts fused"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rigid_material"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rigid material"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "size_off"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Size off"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "axis_deviation"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Axis deviation"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "not_settling"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Does not settle"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "odd_pose"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Odd resting pose"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "penetration"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Deep penetration"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "slip_rotation"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Slip or rotation"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "one_side_contact"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "One-sided contact"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "grasp_failure"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Grasp failure"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "incline_slide"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Slides on incline"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mass_only"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Mass not decisive"
+              },
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": " ",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 57,
+      "type": "table",
+      "title": "Decision rubric (v2 draft)",
+      "description": "Criteria for passing or failing an asset. Thresholds other than 8 seconds are proposals. Matching any fail rubric fails the asset.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "simasset-local-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 16
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "simasset-local-postgres"
+          },
+          "rawSql": "SELECT category,name,criterion,threshold,tests,outcome,(SELECT count(*) FROM review.v_asset_reviews a WHERE r.rubric_id=ANY(a.rubrics) AND a.variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])) AS assets FROM review.v_rubrics r ORDER BY position",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "enablePagination": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "minWidth": 55,
+            "filterable": false
+          },
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "category"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Area"
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "name"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rubric"
+              },
+              {
+                "id": "custom.width",
+                "value": 145
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "criterion"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Criterion"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "threshold"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Threshold (proposed)"
+              },
+              {
+                "id": "custom.width",
+                "value": 300
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tests"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Tests to check"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "outcome"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Result"
+              },
+              {
+                "id": "custom.width",
+                "value": 75
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pass": {
+                        "text": "Pass",
+                        "color": "green"
+                      },
+                      "fail": {
+                        "text": "Fail",
+                        "color": "red"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "assets"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Assets"
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 1,
       "title": "Execution status",
       "type": "bargauge",
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 50,
         "w": 12,
         "h": 7
       },
@@ -281,7 +1756,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT execution_status, sum(run_count)::bigint AS runs FROM review.v_test_coverage GROUP BY execution_status ORDER BY execution_status",
+          "rawSql": "SELECT execution_status, sum(run_count)::bigint AS runs FROM review.v_test_coverage WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY execution_status ORDER BY execution_status",
           "format": "table",
           "rawQuery": true
         }
@@ -401,7 +1876,7 @@
       "type": "table",
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 50,
         "w": 12,
         "h": 7
       },
@@ -416,7 +1891,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT outcome,reviewer,array_to_string(ARRAY(SELECT jsonb_array_elements_text(reasons)),', ') AS reasons,protocol_version,run_id FROM review.v_current_judgments ORDER BY reviewed_at DESC LIMIT 50",
+          "rawSql": "SELECT outcome,reviewer,array_to_string(ARRAY(SELECT jsonb_array_elements_text(reasons)),', ') AS reasons,protocol_version,run_id FROM review.v_current_judgments WHERE run_id IN (SELECT run_id FROM review.v_run_assets WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])) ORDER BY reviewed_at DESC LIMIT 50",
           "format": "table",
           "rawQuery": true
         }
@@ -571,7 +2046,7 @@
       "type": "table",
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 57,
         "w": 24,
         "h": 8
       },
@@ -586,7 +2061,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT asset,left(asset_version,8) AS asset_version,outcome,details->>'round_id' AS decision_round,reviewer,CASE WHEN details->>'kind'='team_decision' THEN details->>'memo' ELSE array_to_string(ARRAY(SELECT jsonb_array_elements_text(details->'reasons')),', ') END AS reasons,pass_runs,fail_runs,inconclusive_runs,runs-reviewed_runs AS unreviewed_runs FROM review.v_asset_judgments ORDER BY outcome IS NULL,reviewed_at DESC,asset LIMIT 200",
+          "rawSql": "SELECT asset,(SELECT string_agg(r.name,', ' ORDER BY array_position(a.rubrics,r.rubric_id)) FROM review.v_asset_reviews a JOIN review.v_rubrics r ON r.rubric_id=ANY(a.rubrics) WHERE a.variant_id=v_asset_judgments.variant_id) AS rubrics,left(asset_version,8) AS asset_version,outcome,details->>'round_id' AS decision_round,reviewer,CASE WHEN details->>'kind'='team_decision' THEN details->>'memo' ELSE array_to_string(ARRAY(SELECT jsonb_array_elements_text(details->'reasons')),', ') END AS reasons,pass_runs,fail_runs,inconclusive_runs,runs-reviewed_runs AS unreviewed_runs FROM review.v_asset_judgments WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) ORDER BY outcome IS NULL,reviewed_at DESC,asset LIMIT 200",
           "format": "table",
           "rawQuery": true
         }
@@ -786,6 +2261,22 @@
                 "value": 95
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rubrics"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rubric"
+              },
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
           }
         ]
       },
@@ -797,7 +2288,7 @@
       "type": "table",
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 65,
         "w": 24,
         "h": 9
       },
@@ -812,7 +2303,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT asset, sum(run_count)::bigint AS runs, count(DISTINCT source_namespace) AS batches, execution_status,source_status,test_type,origin,asset_version FROM review.v_test_coverage GROUP BY asset,asset_version,test_type,origin,execution_status,source_status ORDER BY asset,test_type,asset_version,origin,execution_status,source_status",
+          "rawSql": "SELECT asset, sum(run_count)::bigint AS runs, count(DISTINCT source_namespace) AS batches, execution_status,source_status,test_type,origin,asset_version FROM review.v_test_coverage WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY asset,asset_version,test_type,origin,execution_status,source_status ORDER BY asset,test_type,asset_version,origin,execution_status,source_status",
           "format": "table",
           "rawQuery": true
         }
@@ -1064,7 +2555,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 74,
         "w": 24,
         "h": 1
       },
@@ -1075,7 +2566,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 30,
+            "y": 75,
             "w": 24,
             "h": 12
           },
@@ -1090,7 +2581,7 @@
                 "type": "grafana-postgresql-datasource",
                 "uid": "simasset-local-postgres"
               },
-              "rawSql": "SELECT asset,metric_name,metric_value,unit,valid,invalid_reason,metric_text,seed,run_id,asset_version,test_type,origin FROM review.v_run_metrics ORDER BY asset,run_id,metric_name LIMIT 1000",
+              "rawSql": "SELECT asset,metric_name,metric_value,unit,valid,invalid_reason,metric_text,seed,run_id,asset_version,test_type,origin FROM review.v_run_metrics WHERE run_id IN (SELECT run_id FROM review.v_run_assets WHERE variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}])) ORDER BY asset,run_id,metric_name LIMIT 1000",
               "format": "table",
               "rawQuery": true
             }
@@ -1424,9 +2915,87 @@
     "list": []
   },
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "state",
+        "label": "Review state",
+        "type": "custom",
+        "description": "Unreviewed assets were never put in a round. They are hidden at first.",
+        "query": "Unreviewed : unreviewed, In review : in_review, Reviewed : reviewed",
+        "multi": true,
+        "includeAll": false,
+        "current": {
+          "text": [
+            "In review",
+            "Reviewed"
+          ],
+          "value": [
+            "in_review",
+            "reviewed"
+          ]
+        }
+      },
+      {
+        "name": "source",
+        "label": "Asset source",
+        "type": "custom",
+        "description": "Derived from the asset name prefix.",
+        "query": "LIBERO : LIBERO, Palatial : Palatial, Test shapes : Test shape, Other : Other",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "name": "outcome",
+        "label": "Assessment",
+        "type": "custom",
+        "description": "",
+        "query": "Pass : pass, Fail : fail, Inconclusive : inconclusive, Undecided : none",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "name": "rubric",
+        "label": "Rubric",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "simasset-local-postgres"
+        },
+        "query": "SELECT __text, __value FROM (SELECT name AS __text, rubric_id AS __value, position FROM review.v_rubrics UNION ALL SELECT '-', 'none', 1000) o ORDER BY position",
+        "definition": "SELECT name FROM review.v_rubrics",
+        "refresh": 1,
+        "sort": 0,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "description": "Shows assets matching any selected rubric. - means no rubric matched."
+      }
+    ]
   },
-  "description": "Test runs and assessments in one place.",
+  "description": "Test runs, asset decisions and the decision rubric in one place.",
   "timepicker": {
     "hidden": true,
     "refresh_intervals": [

@@ -118,6 +118,7 @@ export const english = {
   '정렬':'Sort', '기본 순서':'Default order', '불통과 비율 높은 순':'Highest fail ratio first', '불통과 비율 낮은 순':'Lowest fail ratio first', '불통과 {fail} · 보류 {hold} / {total}':'Fail {fail} · Hold {hold} / {total}', '팀 결론 전':'Not yet decided', '팀 결론 확정됨':'Team decision confirmed', '팀 결론: 통과':'Team decision: Pass', '팀 결론: 불통과':'Team decision: Fail', '팀 결론: 보류':'Team decision: Inconclusive', '이름 검색':'Search by name', '에셋 이름 검색':'Search asset name', '조건에 맞는 공동 검토 사례가 없습니다.':'No shared review cases match.', '목록 너비 조절':'Resize list', '끌어서 목록 너비 조절 · 두 번 누르면 기본 너비':'Drag to resize the list · double-click to reset', '핵심 근거 선택 (통과는 선택 사항)':'Choose key evidence (optional for pass)',
   '독립 평가':'Independent review', '판정 가림':'Assessments hidden',
   '독립 평가 대상입니다. 기존 판정은 저장할 수 없습니다.':'This file is part of independent review. Legacy assessments cannot be saved.',
+  '판정 루브릭 참고':'Decision rubric (reference)', '걸린 루브릭 · {names}':'Matched rubrics · {names}',
   '독립 평가 DB를 먼저 초기화해주세요.':'Initialize the independent review database first.',
   '에셋 화면에서 내 평가와 공개 요약을 확인할 수 있습니다.':'Open the asset page for your assessment and the released summary.',
   '공개 요약 확인':'Check released summary',

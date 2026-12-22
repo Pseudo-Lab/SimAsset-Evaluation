@@ -143,6 +143,9 @@ def test_legacy_schema_upgrade_and_rollback_keep_asset_view_and_judgments(tmp_pa
     for column in ('reviewed_runs','pass_runs','fail_runs','inconclusive_runs'):
         legacy_schema = legacy_schema.replace(f'CASE WHEN hidden.variant_id IS NULL THEN coalesce(runs.{column},0) END',
                                               f'coalesce(runs.{column},0)')
+    # The dashboard views read tables that this older schema does not have.
+    start = legacy_schema.index('-- One row per asset file for dashboard filters')
+    legacy_schema = legacy_schema[:start] + legacy_schema[legacy_schema.index('-- Servers set up before these views', start):]
     asset_columns = {'variant_id','asset','asset_version','runs','reviewed_runs','pass_runs','fail_runs',
                      'inconclusive_runs','judgment_id','outcome','reviewer','details','reviewed_at'}
 

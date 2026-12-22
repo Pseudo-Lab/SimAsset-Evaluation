@@ -151,6 +151,21 @@ CREATE TABLE IF NOT EXISTS asset_review_decisions (
  FOREIGN KEY(round_id, variant_id) REFERENCES asset_review_publications
 );
 ALTER TABLE asset_review_decisions ADD COLUMN IF NOT EXISTS followup_reviewer_id text REFERENCES reviewers;
+-- Decision rubric. init-db loads rubric.json; edit the file, not the rows.
+CREATE TABLE IF NOT EXISTS review_rubrics (
+ rubric_version text NOT NULL, rubric_id text NOT NULL, position integer NOT NULL,
+ category text NOT NULL, name text NOT NULL, criterion text NOT NULL,
+ threshold text NOT NULL, tests text NOT NULL,
+ outcome text NOT NULL CHECK(outcome IN ('pass','fail')),
+ PRIMARY KEY(rubric_version, rubric_id)
+);
+-- Which rubrics a confirmed asset judgment matched. The judgment row itself stays unchanged.
+CREATE TABLE IF NOT EXISTS asset_judgment_rubrics (
+ judgment_id uuid NOT NULL REFERENCES asset_judgments ON DELETE CASCADE,
+ rubric_version text NOT NULL, rubric_id text NOT NULL, position integer NOT NULL,
+ PRIMARY KEY(judgment_id, rubric_id),
+ FOREIGN KEY(rubric_version, rubric_id) REFERENCES review_rubrics
+);
 CREATE TABLE IF NOT EXISTS import_attempts (
  attempt_id uuid PRIMARY KEY, source_path text NOT NULL, source_namespace text NOT NULL,
  bundle_sha256 text, run_id uuid REFERENCES test_runs,
@@ -197,10 +212,10 @@ CREATE OR REPLACE VIEW v_current_judgments AS
 CREATE OR REPLACE VIEW v_test_coverage AS
  SELECT a.display_name AS asset, p.test_type, r.origin, r.execution_status, r.source_status,
  count(*) AS run_count, count(DISTINCT r.seed) AS distinct_seeds,
- av.content_hash AS asset_version, a.source_namespace
+ av.content_hash AS asset_version, a.source_namespace, av.variant_id
  FROM test_runs r JOIN test_cases c USING(case_id) JOIN asset_variants av USING(variant_id)
  JOIN assets a USING(asset_id) JOIN test_protocols p USING(protocol_id)
- GROUP BY a.display_name,p.test_type,r.origin,r.execution_status,r.source_status,av.content_hash,a.source_namespace;
+ GROUP BY a.display_name,p.test_type,r.origin,r.execution_status,r.source_status,av.content_hash,a.source_namespace,av.variant_id;
 -- Per asset file: run counts by the latest judgment of each run, and the latest asset judgment.
 CREATE OR REPLACE VIEW v_asset_judgments AS
  WITH latest_run AS (
@@ -232,9 +247,27 @@ CREATE OR REPLACE VIEW v_asset_judgments AS
  FROM asset_variants av JOIN assets a USING(asset_id)
  LEFT JOIN runs USING(variant_id) LEFT JOIN latest USING(variant_id)
  LEFT JOIN protected hidden USING(variant_id);
--- Servers set up before this view: let the existing Grafana reader see it without a new password.
+-- One row per asset file for dashboard filters. Judgments hidden above stay hidden here.
+CREATE OR REPLACE VIEW v_asset_reviews AS
+ SELECT j.variant_id, j.asset, j.asset_version,
+ CASE WHEN j.asset LIKE 'libero\_%' THEN 'LIBERO' WHEN j.asset LIKE 'palatial\_%' THEN 'Palatial'
+  -- Shapes made while building the tests. They are kept, but never put in a round.
+  WHEN j.asset ~ '^(blob_mesh|block_|bowl_cad|mug_cad|no_inertial|solid_cyl|sphere|tall_box|white_bowl_cadquery)' THEN 'Test shape'
+  ELSE 'Other' END AS source,
+ CASE WHEN j.outcome IS NOT NULL THEN 'reviewed'
+  WHEN EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id) THEN 'in_review'
+  ELSE 'unreviewed' END AS review_state,
+ j.outcome,
+ ARRAY(SELECT m.rubric_id FROM asset_judgment_rubrics m WHERE m.judgment_id=j.judgment_id
+  ORDER BY m.position) AS rubrics
+ FROM v_asset_judgments j;
+CREATE OR REPLACE VIEW v_run_assets AS
+ SELECT r.run_id, c.variant_id FROM test_runs r JOIN test_cases c USING(case_id);
+CREATE OR REPLACE VIEW v_rubrics AS
+ SELECT rubric_version, rubric_id, position, category, name, criterion, threshold, tests, outcome FROM review_rubrics;
+-- Servers set up before these views: let the existing Grafana reader see them without a new password.
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='simasset_grafana_reader') THEN
-  GRANT SELECT ON review.v_asset_judgments TO simasset_grafana_reader;
+  GRANT SELECT ON review.v_asset_judgments, review.v_asset_reviews, review.v_run_assets, review.v_rubrics TO simasset_grafana_reader;
  END IF;
 END $$;
