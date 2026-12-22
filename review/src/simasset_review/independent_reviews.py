@@ -382,7 +382,8 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
                 info = active if active and assigned(conn, variant_id, active['round_id'], reviewer) else None
             if info:
                 history = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids,
-                       coalesce(to_jsonb(p)->'evidence_points', '[]') AS evidence_points, supersedes_review_id, submitted_at
+                       coalesce(to_jsonb(p)->'evidence_points', '[]') AS evidence_points,
+                       coalesce(to_jsonb(p)->'reason_evidence', '[]') AS reason_evidence, supersedes_review_id, submitted_at
                     FROM personal_asset_reviews p WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
                     ORDER BY revision DESC''', (info['round_id'], variant_id, reviewer)).fetchall()
                 assignment = {**info, 'history': history}
@@ -497,16 +498,32 @@ def shared_evidence(runs, reviews, *, closed=False):
     references, cited, scenes, opinions = {}, Counter(), {}, []
     for review in reviews:
         counted = set()
-        evidence_points = []
+        evidence_points, reason_evidence, cited_by_review = [], [], set()
+        marks, explicit = {}, {}
         for artifact_id, seconds, channel in submitted_evidence(review, pinned):
+            # Legacy evidence chosen under a condition reason belongs to that reason only.
+            own = run_reason.get(artifact_id)
+            marks[(artifact_id, seconds, channel)] = {own} if own in review['reasons'] else set(review['reasons'])
+        for link in review.get('reason_evidence') or []:
+            artifact_id, seconds, reason = link['artifact_id'], link['seconds'], link['reason']
+            if artifact_id not in pinned or reason not in review['reasons']:
+                continue
+            _, run, artifact = pinned[artifact_id]
+            channel = evidence_channel(run, artifact)
+            if link['run_id'] != run['run_id'] or (seconds is not None and (
+                    not channel or type(seconds) not in (int, float) or not 0 <= seconds <= MAX_EVIDENCE_SECONDS)):
+                continue
+            reason_evidence.append(link)
+            explicit.setdefault((artifact_id, seconds, channel), set()).add(reason)
+        marks.update(explicit)
+        for (artifact_id, seconds, channel), reasons in marks.items():
             order, run, item = pinned[artifact_id]
             if closed:
                 evidence_points.append({'run_id': run['run_id'], 'artifact_id': artifact_id, 'seconds': seconds})
-            # Evidence chosen under a condition reason belongs to that reason only.
-            own = run_reason.get(artifact_id)
-            reasons = {own} if own in review['reasons'] else set(review['reasons'])
             references.setdefault(artifact_id, {}).setdefault(seconds, set()).update(reasons)
-            cited[artifact_id] += 1
+            if artifact_id not in cited_by_review:
+                cited[artifact_id] += 1
+                cited_by_review.add(artifact_id)
             if not channel:
                 continue  # meta.json, plot.png and the like stay in the fixed file list only
             # Both clips of one run share a timeline, so the same second is one scene.
@@ -520,7 +537,7 @@ def shared_evidence(runs, reviews, *, closed=False):
                 scene['reviews'] += 1
         if closed:
             opinions.append({**review['author'], 'outcome': review['outcome'], 'reasons': review['reasons'],
-                             'evidence_points': evidence_points})
+                             'evidence_points': evidence_points, 'reason_evidence': reason_evidence})
 
     def artifacts_for(run):
         for item in run['artifacts']:
@@ -572,6 +589,7 @@ def read_shared_cases(settings, selection, scope, params, *, limit, cached=False
     if include_evidence:
         opinion_fields += """,'evidence_ids',opinion.evidence_ids,
             'evidence_points',coalesce(to_jsonb(opinion)->'evidence_points','[]'),
+            'reason_evidence',coalesce(to_jsonb(opinion)->'reason_evidence','[]'),
             'author',CASE WHEN r.closed_at IS NOT NULL THEN
                 jsonb_build_object('reviewer_id',opinion.reviewer_id,'reviewer_name',rv.name,'memo',opinion.memo)
             END"""
@@ -730,37 +748,56 @@ def save_personal_review(settings, variant_id, selection, data):
         evidence = sorted({str(item) for item in data.evidence_ids})
         points = sorted(({'artifact_id': str(point.artifact_id), 'seconds': point.seconds}
                          for point in data.evidence_points), key=lambda point: point['artifact_id'])
-        channels = {item['artifact_id']: evidence_channel(run, item) for run in runs for item in run['artifacts']}
+        pinned = {item['artifact_id']: (run, evidence_channel(run, item))
+                  for run in runs for item in run['artifacts']}
+        channels = {artifact_id: channel for artifact_id, (_, channel) in pinned.items()}
+        links = sorted((link.model_dump(mode='json') for link in data.reason_evidence),
+                       key=lambda link: (link['reason'], link['run_id'], link['artifact_id'],
+                                         link['seconds'] is not None, link['seconds'] or 0))
+        for link in links:
+            run, channel = pinned.get(link['artifact_id'], (None, None))
+            if not run or run['run_id'] != link['run_id'] or (link['seconds'] is not None and not channel):
+                raise ValueError('사유의 근거는 같은 회차에 고정된 실행과 파일이어야 하며, 지원되는 파일에만 시점을 기록할 수 있습니다.')
+            if ':' in link['reason'] and condition_reason(run) != link['reason']:
+                raise ValueError('검사 조건 사유는 같은 조건의 실행에만 연결할 수 있습니다.')
         if any(point['artifact_id'] not in evidence or not channels.get(point['artifact_id']) for point in points):
             raise ValueError('시점은 선택한 영상이나 지원되는 시계열에만 기록할 수 있습니다.')
         conditions = {condition_reason(run) for run in runs if run.get('execution_status') == 'completed'}
         if any(':' in reason and reason not in conditions for reason in data.reasons):
             raise ValueError('사유는 이 회차에서 실행된 검사 조건에서만 고를 수 있습니다.')
         check_frozen_run_metadata(conn, variant_id, target)
-        if not conn.execute("""SELECT 1 FROM pg_attribute WHERE attrelid='personal_asset_reviews'::regclass
-            AND attname='evidence_points' AND NOT attisdropped""").fetchone():
+        columns = {row['attname'] for row in conn.execute("""SELECT attname FROM pg_attribute
+            WHERE attrelid='personal_asset_reviews'::regclass
+            AND attname IN ('evidence_points', 'reason_evidence') AND NOT attisdropped""").fetchall()}
+        if 'evidence_points' not in columns or (links and 'reason_evidence' not in columns):
             raise ValueError('독립 평가 DB를 먼저 초기화해주세요.')
 
         scope = (target['round_id'], variant_id, reviewer)
-        latest = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids, evidence_points FROM personal_asset_reviews
+        latest = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids, evidence_points,
+            coalesce(to_jsonb(p)->'reason_evidence', '[]') AS reason_evidence FROM personal_asset_reviews p
             WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
             ORDER BY revision DESC LIMIT 1''', scope).fetchone()
         if (latest['review_id'] if latest else None) != data.supersedes_review_id:
             raise ValueError('내 판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.')
-        if latest and (latest['outcome'], latest['reasons'], latest['memo'], latest['evidence_ids'], latest['evidence_points']) == (
-                data.outcome, data.reasons, data.memo, evidence, points):
+        if latest and (latest['outcome'], latest['reasons'], latest['memo'], latest['evidence_ids'],
+                       latest['evidence_points'], latest['reason_evidence']) == (
+                data.outcome, data.reasons, data.memo, evidence, points, links):
             raise ValueError('이전 제출과 같은 내용입니다.')
 
-        verify_frozen_artifacts(conn, settings.state/'objects', runs, evidence)
+        verify_frozen_artifacts(conn, settings.state/'objects', runs,
+                                sorted(set(evidence) | {link['artifact_id'] for link in links}))
         # The lock may have taken time. Recheck expiry before writing.
         selection.check(conn, touch=True)
         review_id = uuid4()
         revision = latest['revision'] + 1 if latest else 1
-        conn.execute('''INSERT INTO personal_asset_reviews
+        column = ', reason_evidence' if 'reason_evidence' in columns else ''
+        slot = ', %s' if column else ''
+        values = (review_id, *scope, revision, data.outcome, Jsonb(data.reasons), data.memo,
+                  Jsonb(evidence), Jsonb(points), data.supersedes_review_id)
+        conn.execute(f'''INSERT INTO personal_asset_reviews
             (review_id, round_id, variant_id, reviewer_id, revision, outcome, reasons, memo,
-             evidence_ids, evidence_points, supersedes_review_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-            (review_id, *scope, revision, data.outcome, Jsonb(data.reasons), data.memo,
-             Jsonb(evidence), Jsonb(points), data.supersedes_review_id))
+             evidence_ids, evidence_points, supersedes_review_id{column})
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s{slot})''',
+            (*values, Jsonb(links)) if column else values)
         freeze_publication(conn, target['round_id'], variant_id)
         return {'review_id': review_id, 'revision': revision}

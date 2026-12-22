@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import shutil
+from uuid import uuid4
 
 import pytest
 
@@ -45,6 +46,53 @@ def submit(client, path, key, manifest, *, expected=201, **fields):
     if expected == 201:
         assert response.headers['cache-control'] == 'no-store'
     return response.json()
+
+
+def test_personal_observations_keep_explicit_scene_links_and_prior_revisions(database, client, case):
+    variant, path, run, manifest = case
+    configure(database, ROSTER)
+    open_round(database, manifest)
+    alice = choose(client)
+    bob = choose(client, B, browser='2'*32)
+    fixed = client.get(path, headers=alice).json()['assignment']['runs'][0]
+    files = {file['filename']: file['artifact_id'] for file in fixed['artifacts']}
+    point = {'reason':'gap_blocked', 'run_id':fixed['run_id'], 'artifact_id':files['timeseries.csv'], 'seconds':0}
+    second = {**point, 'reason':'persistent_motion', 'seconds':0.002}
+    fields = {'reasons':['gap_blocked','persistent_motion'], 'memo':'관찰 메모', 'reason_evidence':[point, second]}
+    for links, status in (([{**point, 'run_id':str(uuid4())}], 409),
+                          ([{**point, 'artifact_id':files['meta.json']}], 409),
+                          ([{**point, 'reason':'rotation_axis_deviation'}], 422),
+                          ([point, point], 422)):
+        submit(client, path, alice, manifest, expected=status, **{**fields, 'reason_evidence':links})
+    submit(client, path, alice, manifest, expected=422, reasons=['other_observation'], memo='  ')
+    stored = database.state/'objects'/run['bundle_sha256']/'timeseries.csv'
+    original = stored.read_bytes()
+    try:
+        stored.write_bytes(original + b'changed')
+        submit(client, path, alice, manifest, expected=409, **fields)
+    finally:
+        stored.write_bytes(original)
+    previous = submit(client, path, alice, manifest, **fields)
+    assert client.get(path, headers=bob).json()['assignment']['history'] == []
+    revision = submit(client, path, alice, manifest, supersedes_review_id=previous['review_id'],
+                      **{**fields, 'reason_evidence':[point, {**second, 'seconds':None}]})
+    history = client.get(path, headers=alice).json()['assignment']['history']
+    assert [entry['review_id'] for entry in history] == [revision['review_id'], previous['review_id']]
+    assert history[0]['reason_evidence'] == [point, {**second, 'seconds':None}]
+    assert history[1]['reason_evidence'] == [point, second]
+    assert history[0]['outcome'] == 'pass' and history[0]['memo'] == '관찰 메모'
+    submit(client, path, bob, manifest, reasons=['mass_uncertain'])
+    shared_path = variant+'/shared-review'
+    params = {'round_id':manifest['round_id']}
+    result = client.get(shared_path, params=params, headers=alice).json()
+    assert 'opinions' not in result
+    assert {scene['seconds']:scene['reasons'] for scene in result['scenes']} == {
+        0:['gap_blocked'], None:['persistent_motion'],
+    }
+    close_round(database, manifest['round_id'])
+    opinions = client.get(shared_path, params=params, headers=alice).json()['opinions']
+    assert next(opinion for opinion in opinions if opinion['reviewer_id']==A)['reason_evidence'] == history[0]['reason_evidence']
+    assert next(opinion for opinion in opinions if opinion['reviewer_id']==B)['reason_evidence'] == []
 
 
 def test_review_starts_off_and_active_round_only_exposes_my_reviews(database, client, case):

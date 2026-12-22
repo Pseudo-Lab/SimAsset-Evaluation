@@ -8,7 +8,7 @@ import re
 import shutil
 import tarfile
 import tempfile
-from typing import Literal
+from typing import ClassVar, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -64,6 +64,10 @@ def unpack_run(tar_path: Path, target: Path):
 
 # Reasons chosen for a fail or hold. The order here is the order they are stored in.
 REASONS = ('penetration','stability','motion','cavity','pick')
+OBSERVATION_REASONS = (
+    'gap_blocked', 'mass_uncertain', 'parts_move_together', 'rotation_axis_deviation',
+    'persistent_motion', 'grip_slip_uncertain', 'incline_motion_mismatch', 'other_observation',
+)
 # Asset-level reasons name a test condition: "<test>:<condition>", e.g. "drop:base".
 CONDITION_REASON = re.compile(r'(settle|drop|incline|spin|pick|probe):[a-z0-9_]{0,40}')
 MAX_REASONS = 40
@@ -79,16 +83,17 @@ def clean_text(v):
 
 class VerdictFields(BaseModel):
     """An outcome and the accompanying reasons or memo."""
+    reason_codes: ClassVar[tuple[str, ...]] = REASONS
     outcome: Literal['pass','fail','inconclusive']
     reasons: list[str] = Field(default_factory=list,max_length=MAX_REASONS)
 
     @field_validator('reasons')
     @classmethod
     def ordered(cls,v):
-        bad = [r for r in v if r not in REASONS and not CONDITION_REASON.fullmatch(r)]
+        bad = [r for r in v if r not in cls.reason_codes and not CONDITION_REASON.fullmatch(r)]
         if bad:
             raise ValueError('알 수 없는 사유입니다: '+', '.join(bad[:3]))
-        return [r for r in REASONS if r in v] + sorted({r for r in v if r not in REASONS})
+        return [r for r in cls.reason_codes if r in v] + sorted({r for r in v if r not in cls.reason_codes})
 
     def require_reason(self, note):
         if self.outcome != 'pass' and not self.reasons and not note:
@@ -156,13 +161,23 @@ class EvidencePoint(BaseModel):
     seconds: float = Field(ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False)
 
 
+class ReasonEvidence(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str
+    run_id: UUID
+    artifact_id: UUID
+    seconds: float | None = Field(default=None, ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False, strict=True)
+
+
 class PersonalReview(VerdictFields):
     model_config = ConfigDict(extra='forbid')
+    reason_codes = REASONS + OBSERVATION_REASONS
 
     round_id: str = Field(pattern=ROUND_ID_PATTERN)
     memo: str = Field(default='', max_length=5000)
     evidence_ids: list[UUID] = Field(default_factory=list, max_length=20)
     evidence_points: list[EvidencePoint] = Field(default_factory=list, max_length=20)
+    reason_evidence: list[ReasonEvidence] = Field(default_factory=list, max_length=20)
     supersedes_review_id: UUID | None = None
 
     @field_validator('memo')
@@ -174,6 +189,11 @@ class PersonalReview(VerdictFields):
     def reason_or_memo(self):
         if len({point.artifact_id for point in self.evidence_points}) != len(self.evidence_points):
             raise ValueError('근거 파일 하나에는 시점을 하나만 기록할 수 있습니다.')
+        links = {(p.reason, p.run_id, p.artifact_id, p.seconds) for p in self.reason_evidence}
+        if len(links) != len(self.reason_evidence) or any(p.reason not in self.reasons for p in self.reason_evidence):
+            raise ValueError('선택한 사유에 서로 다른 근거만 연결할 수 있습니다.')
+        if 'other_observation' in self.reasons and not self.memo:
+            raise ValueError('기타 관찰을 선택하면 메모에 내용을 적어주세요.')
         return self.require_reason(self.memo)
 
 

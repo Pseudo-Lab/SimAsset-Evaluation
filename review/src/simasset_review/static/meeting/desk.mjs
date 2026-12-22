@@ -1,3 +1,5 @@
+import { observationReasonLabels } from '../personal-review-reasons.mjs';
+import { observationCounts, linkedReasons } from '../observation-filter.mjs';
 import { checkFiles } from './side.mjs';
 import { togglePin, noteKey, renderNote } from './discussion.mjs';
 import { $, btn, esc, icon, fact, name, nameRun } from './ui.mjs';
@@ -473,9 +475,16 @@ function opinion(item) {
   verdict.textContent = label[item.outcome];
   verdict.classList.add(item.outcome);
   row.querySelector('p').textContent = item.memo || '별도 메모가 없습니다.';
+  const tags = (item.reasons ?? []).filter(id => Object.hasOwn(observationReasonLabels, id));
+  if (tags.length) {
+    const tag = document.createElement('small');
+    tag.textContent = tags.map(id => observationReasonLabels[id]).join(' · ');
+    row.querySelector('p').before(tag);
+  }
   const links = row.querySelector('.op-links');
   for (const r of shared.runs) {
-    if (!item.reasons?.includes(r.test_type + ':' + r.condition)) continue;
+    const tagged = item.reason_evidence?.some(link => link.run_id === r.run_id);
+    if (!tagged && !item.reasons?.includes(r.test_type + ':' + r.condition)) continue;
     const b = control(runLabel(r) + ' ›', () => select(r));
     b.setAttribute('aria-pressed', run === r);
     links.append(b);
@@ -484,6 +493,8 @@ function opinion(item) {
     if (point.run_id !== run.run_id || !pair || !namedMark(shared, item, point)) continue;
     const target = document.createElement('div');
     const channel = point.artifact_id === verified.v ? '외형' : '충돌';
+    const reasons = linkedReasons(item, point).map(id => observationReasonLabels[id] ?? id);
+    if (reasons.length) target.textContent = reasons.join(' · ') + ' ';
     target.append(control(channel + ' ' + point.seconds.toFixed(3) + '초', () => openMark(point)));
     if (meeting)
       for (const slot of ['A', 'B']) target.append(control(slot + '에 고정', () => openMark(point, slot)));
@@ -518,7 +529,12 @@ function renderOpinions() {
         .insertAdjacentHTML('beforeend', '<i style="--t:var(--' + color + ');flex:' + n + '"></i>');
     $('opFilter').add(new Option(label[code], code));
   }
+  for (const [id, count] of observationCounts(shared.opinions ?? [])) {
+    $('opFilter').add(new Option(observationReasonLabels[id] + ' · ' + count + '명', id));
+  }
   $('opFilter').value = filter;
+  if (!$('opFilter').value) $('opFilter').value = filter = 'all';
+  $('opFilter').title = $('opFilter').selectedOptions[0].text;
   $('opFilter').onchange = () => {
     filter = $('opFilter').value;
     renderOpinions();
@@ -592,7 +608,7 @@ function renderOpinions() {
     for (const reason of shared.reasons) {
       const r = shared.runs.find((r) => r.test_type + ':' + r.condition === reason.reason);
       if (r) box.append(control(runLabel(r) + ' · ' + reason.count + '명', () => select(r), 'reason'));
-      else box.insertAdjacentHTML('beforeend', fact(reason.reason, reason.count + '명'));
+      else box.insertAdjacentHTML('beforeend', fact(observationReasonLabels[reason.reason] ?? reason.reason, reason.count + '명'));
     }
     box.insertAdjacentHTML(
       'beforeend',
@@ -601,7 +617,7 @@ function renderOpinions() {
   } else {
     const folded = document.createElement('details');
     folded.className = 'rest';
-    const matched = opinions.filter((o) => filter === 'all' || filter === o.outcome);
+    const matched = opinions.filter((o) => filter === 'all' || filter === o.outcome || o.reasons?.includes(filter));
     for (const item of matched) {
       const include = item.memo?.trim() || item.reasons?.length || item.evidence_points?.length;
       (include ? box : folded).append(opinion(item));
