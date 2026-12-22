@@ -1,0 +1,336 @@
+"""Isaac Sim 공통 실행 코드 (runner.py)
+
+에셋 하나를 받아, 고른 검사(settle, drop)의 모든 condition × seed 를 Isaac Sim 한 번 켠 상태에서 돌립니다.
+결과 형식은 MuJoCo 와 같습니다 (result_writer.py, 공통규약 v4 7장).
+
+출발점: 김건동님 낙하 kit(matrix.py, 2026-12-16 Brev L4 실행 확인)를 여러 에셋·검사용으로 일반화
+작성: 2026-12-22 (KST) 홍주영 + Claude / 상태: 초안. GPU에서 아직 한 번도 실행하지 않았습니다
+
+컨테이너 안에서 (run.sh 가 대신 실행)
+    ./python.sh /work/runner.py --asset D00048 --tests settle,drop
+
+GPU 없이 계획만 확인 (Isaac 없이 실행됨, 노트북에서도 가능)
+    python3 runner.py --asset D00048 --tests settle,drop --dry-run \
+        --assets-csv assets.csv --assets-root ./assets --mujoco-root ./mujoco_results --out-root ./results
+
+흐름
+  1. conditions.yaml, assets.csv 읽기 → 실행 목록(검사 × condition × seed) 만들기
+  2. 시작 자세: MuJoCo 기록 timeseries.csv 첫 줄 (Isaac 단독 에셋은 MuJoCo 와 같은 방식으로 직접 만듦)
+  3. Isaac 시작 → 바닥(결합 방식 min/max) → 에셋 → 변형(variant) 적용 → 검사별 반복
+  4. 실행마다 summary.csv / timeseries.csv / timeseries_{test}.csv / meta.json, 시드 0은 영상 프레임
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from common.geometry import origin_from_com, qmul, qnorm, ts_row  # noqa: E402
+from common.mujoco_ref import read_start  # noqa: E402
+from common.settle_detect import SettleDetector  # noqa: E402
+from result_writer import EXTRA_COLS, TS_COLS, Writer  # noqa: E402
+from tests_isaac._common import pct_diag  # noqa: E402
+from tests_isaac.drop import Drop  # noqa: E402
+from tests_isaac.settle import Settle  # noqa: E402
+
+SPECS = {"settle": Settle, "drop": Drop}            # 빗면(incline)은 강민경님 incline.py 가 붙을 자리
+
+
+# ---------------------------------------------------------------- 입력
+
+def read_assets(path) -> dict:
+    with open(path, encoding="utf-8") as f:
+        rows = [r for r in csv.DictReader(f) if r.get("asset_id") and not r["asset_id"].startswith("#")]
+    return {r["asset_id"]: r for r in rows}
+
+
+def sha256_file(p) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def parse_seeds(s: str | None, n: int) -> list[int]:
+    if not s:
+        return list(range(n))
+    out = []
+    for part in s.split(","):
+        if "-" in part:
+            a, b = part.split("-")
+            out += list(range(int(a), int(b) + 1))
+        else:
+            out.append(int(part))
+    return out
+
+
+def synthetic_start(seed, test, tcfg, ccfg, cond_common):
+    """Isaac 단독 에셋: MuJoCo 와 같은 규칙으로 시작 자세를 만듭니다 (흔들기 ±2°, ±1 mm, 높이).
+
+    MuJoCo 와 난수 생성 방식이 달라 같은 seed 라도 값은 같지 않습니다. 비교용이 아닙니다.
+    반환: (q, dxy_m, height_m, perturb_info). 실제 원점은 Isaac 에서 바운딩박스로 계산합니다.
+    """
+    rng = np.random.default_rng(seed)
+    p = cond_common.get("perturb", {"tilt_deg": 2.0, "pos_mm": 1.0})
+    tilt = np.radians(p["tilt_deg"])
+    phi = rng.uniform(0, 2 * np.pi)
+    ang = rng.uniform(-tilt, tilt)
+    axis = np.array([np.cos(phi), np.sin(phi), 0.0])
+    q_pert = np.array([np.cos(ang / 2), *(axis * np.sin(ang / 2))])
+    dxy = rng.uniform(-p["pos_mm"] / 1000, p["pos_mm"] / 1000, size=2)
+    q = q_pert
+    if test == "drop":
+        t0 = np.radians(ccfg.get("tilt_deg", 0.0))
+        q = qmul(q_pert, np.array([np.cos(t0 / 2), 0.0, np.sin(t0 / 2), 0.0]))
+        h = tcfg["drop_height_m"]
+    else:
+        h = tcfg["place_height_m"]
+    info = dict(tilt_deg=float(np.degrees(ang)), axis_phi_deg=float(np.degrees(phi)),
+                dx_mm=float(dxy[0] * 1000), dy_mm=float(dxy[1] * 1000), source="isaac_synthetic")
+    return qnorm(q), dxy, float(h), info
+
+
+def plan_jobs(args, cond, asset):
+    """실행 목록. MuJoCo 기록이 필요한 에셋인데 기록이 없으면 여기서 바로 멈춥니다 (GPU 켜기 전에)."""
+    isaac_only = str(asset.get("isaac_only", "0")).strip() in ("1", "true", "yes")
+    seeds = parse_seeds(args.seeds, int(cond["common"]["n_seeds"]))
+    jobs, missing = [], []
+    for test in args.tests:
+        tcfg = cond["tests"][test]
+        for condition, ccfg in tcfg["conditions"].items():
+            for seed in seeds:
+                job = dict(test=test, condition=condition, ccfg=ccfg or {}, seed=seed, isaac_only=isaac_only)
+                if not isaac_only:
+                    try:
+                        job["ref"] = read_start(args.mujoco_root, test, asset["mujoco_asset_id"] or asset["asset_id"],
+                                                asset.get("mujoco_material") or "file", condition, seed)
+                    except FileNotFoundError as e:
+                        missing.append(str(e))
+                        continue
+                jobs.append(job)
+    return jobs, missing
+
+
+# ---------------------------------------------------------------- 실행 한 번
+
+def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
+    test, condition, seed = job["test"], job["condition"], job["seed"]
+    out = writer.run_dir(test, asset["asset_id"], condition, seed)
+    base = writer.base(asset["asset_id"], asset_sha, test, condition, seed)
+    meta_extra = dict(asset_usd=asset["usd_path"], body_prim=scene.body_path,
+                      asset_materials=scene.materials, surface_combine=scene.surface_combine,
+                      colliders=len(scene.colliders),
+                      colliders_without_material=scene.colliders_without_material,
+                      isaac_only=job["isaac_only"], condition_settings=job["ccfg"],
+                      velocity_source="finite difference of COM position and orientation",
+                      contact_source="net contact force > 1e-4 N")
+    t_wall = time.monotonic()
+    scene.reset()
+    diag = scene.bbox_diag_m()
+
+    # 시작 자세
+    if job["isaac_only"]:
+        q, dxy, h, pert = synthetic_start(seed, test, cond["tests"][test], job["ccfg"], cond["common"])
+        origin = np.array([dxy[0], dxy[1], 0.0])         # body 원점 수평 위치 = 흔들기만큼
+        origin[2] = h - scene.lowest_z(np.zeros(3), q)   # 충돌 형상 최저점이 높이 h
+        meta_extra.update(start_pose_source="isaac_synthetic", perturb=pert)
+    else:
+        ref = job["ref"]
+        q = ref.quat
+        origin = origin_from_com(ref.com_m, q, scene.com_local)
+        meta_extra.update(start_pose_source="mujoco", mujoco_run_folder=str(ref.folder),
+                          mujoco_run_id=ref.run_id, mujoco_status=ref.status,
+                          mujoco_mass_kg=ref.mass_kg, mujoco_bbox_diag_mm=ref.bbox_diag_mm)
+    scene.place(origin, q)
+    s = scene.sample()
+    com_start = s["com"].copy()
+    if not job["isaac_only"]:
+        err_mm = float(np.linalg.norm(com_start - job["ref"].com_m) * 1000)
+        meta_extra["start_com_error_mm"] = err_mm
+        if err_mm > 0.01:
+            raise RuntimeError(f"시작 질량 중심이 MuJoCo 기록과 {err_mm:.4f} mm 다릅니다")
+    # 크기 대비 % 와 jitter 반지름에 쓰는 대각선: MuJoCo 기록값이 있으면 그 값을 씀 (MuJoCo 는 놓인 자세의
+    # 충돌 형상 world 바운딩박스라 자세마다 다름). Isaac 단독은 충돌 형상 바운딩박스(body 좌표)로 계산
+    isaac_diag = diag
+    if not job["isaac_only"] and job["ref"].bbox_diag_mm:
+        diag = job["ref"].bbox_diag_mm / 1000
+    meta_extra.update(bbox_diag_source="mujoco" if diag != isaac_diag else "isaac")
+    meta_extra.update(start_origin_m=origin.tolist(), start_quat_wxyz=qnorm(q).tolist(),
+                      isaac_mass_kg=scene.mass, isaac_com_local_m=scene.com_local.tolist(),
+                      isaac_bbox_diag_mm=isaac_diag * 1000, energy_rotation_included=scene.inertia is not None)
+
+    # 영상 (시드 0, conditions.yaml video 설정)
+    vcfg = cond["video"]
+    want_video = out_video and seed in vcfg["seeds"] and test in vcfg["tests"]
+    frames_dir = out / "frames_visual"
+    if want_video:
+        frames_dir.mkdir(exist_ok=True)
+        cam = vcfg["cameras"][test]
+        dist = max(diag * cam["dist_factor"], cam.get("min_dist_m", 0.6))
+        if test == "drop":                               # 착지 지점 (MuJoCo drop 카메라와 같은 생각)
+            target = np.array([com_start[0], com_start[1], 0.35 * dist * np.tan(np.radians(22.5))])
+        else:
+            target = com_start.copy()
+        el = np.radians(cam.get("elevation_deg", 10))
+        pos = target + dist * np.array([0.0, -np.cos(el), np.sin(el)])   # -y 쪽에서 봄
+        scene.start_camera(pos, target, vcfg["width"], vcfg["height"])
+        meta_extra["camera"] = dict(position=pos.tolist(), look_at=target.tolist(), note="임시 카메라. camera.py 로 교체 예정")
+    next_frame, frame_i = 0.0, 0
+
+    det = SettleDetector.from_cfg(cond["common"])
+    e0 = scene.energy(s)
+    e_max = e0
+    e_limit = e0 + cond["common"]["diverge_energy_pct"] / 100.0 * abs(e0)
+    rows, extra = [], []
+    status, t_contact, t_settled = "ok", None, None
+    max_t = spec.max_time_s()
+    try:
+        while s["t"] < max_t - 1e-9:
+            rows.append(ts_row(s["t"], s["com"], s["quat"], s["v"], s["w"], s.get("ncon", s["on_floor"]),
+                               s["max_pen_mm"]))
+            extra.append(spec.extra_row(s))
+            if s["on_floor"] and t_contact is None:
+                t_contact = s["t"]
+            if want_video and s["t"] >= next_frame - 1e-9:   # 시뮬레이션 시간 1/fps 마다
+                scene.capture(frames_dir / f"{frame_i:05d}.png")
+                frame_i += 1
+                next_frame = frame_i / vcfg["fps"]
+            scene.step()
+            s = scene.sample()
+            if not (np.all(np.isfinite(s["com"])) and np.all(np.isfinite(s["quat"]))):
+                status = "diverged"
+                break
+            e_max = max(e_max, scene.energy(s))
+            if e_max > e_limit:
+                status = "diverged"
+                break
+            if t_contact is not None:
+                t_settled = det.update(s["t"], float(np.linalg.norm(s["v"])), float(np.linalg.norm(s["w"])))
+                if spec.should_stop(s["t"], t_contact, t_settled):
+                    break
+    finally:
+        if want_video:
+            scene.stop_camera()
+    if status == "ok" and t_settled is None:
+        status = "unsettled"
+
+    metrics = [("mass_kg", scene.mass, "kg"), ("bbox_diag_mm", diag * 1000, "mm"),
+               ("energy_increase_pct", (e_max - e0) / abs(e0) * 100 if e0 else float("nan"), "%")]
+    if test == "drop":
+        metrics.insert(2, ("drop_height_mm", cond["tests"]["drop"]["drop_height_m"] * 1000, "mm"))
+    if status != "diverged" and rows:
+        metrics += spec.analyse(rows, extra, diag, t_contact, t_settled, com_start)
+        if getattr(scene, "pen_source", "") == "contact_force_data":   # 관통 깊이를 실제로 읽었을 때만
+            pen = np.asarray(rows, float)[:, 15]
+            metrics += [("peak_pen", float(pen.max()), "mm")]
+            if t_settled is not None:
+                tt = np.asarray(rows, float)[:, 0]
+                rest = (tt >= t_settled) & (tt <= t_settled + 0.5)
+                if rest.sum() > 10:
+                    metrics += [("rest_pen", float(pen[rest].mean()), "mm")]
+            metrics += pct_diag(metrics, ("peak_pen", "rest_pen"), diag)
+    elif status == "diverged" and test == "settle":
+        metrics += [("settle_class", "diverged", ""), ("settle_class_ko", "발산", "")]
+
+    meta_extra.update(n_steps=len(rows), video_frames=frame_i, wall_s=time.monotonic() - t_wall,
+                      penetration_source=getattr(scene, "pen_source", "unavailable"))
+    writer.write_summary(out / "summary.csv", base, status, metrics)
+    writer.write_timeseries(out / "timeseries.csv", TS_COLS, rows)
+    writer.write_timeseries(out / f"timeseries_{test}.csv", ["t", *EXTRA_COLS[test]],
+                            [[r[0], *e] for r, e in zip(rows, extra)])
+    writer.write_meta(out / "meta.json", base, extra=meta_extra)
+    return status, out
+
+
+# ---------------------------------------------------------------- 진입점
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Isaac Sim 공통 실행 (settle, drop)")
+    ap.add_argument("--asset", required=True, help="assets.csv 의 asset_id")
+    ap.add_argument("--tests", default="settle,drop")
+    ap.add_argument("--variant", default=None, help="conditions.yaml variants (기본 native)")
+    ap.add_argument("--repeat", type=int, default=None)
+    ap.add_argument("--date", default=None, help="묶음 이름의 날짜 YYYYMMDD (같은 묶음에 모으려면 고정)")
+    ap.add_argument("--seeds", default=None, help="예: 0-9 또는 0,3")
+    ap.add_argument("--no-video", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="Isaac 없이 실행 목록과 입력만 확인")
+    ap.add_argument("--conditions", default=str(HERE / "conditions.yaml"))
+    ap.add_argument("--assets-csv", default="/work/assets.csv")
+    ap.add_argument("--assets-root", default="/assets")
+    ap.add_argument("--mujoco-root", default="/mujoco")
+    ap.add_argument("--out-root", default="/results")
+    args = ap.parse_args(argv)
+    args.tests = [t.strip() for t in args.tests.split(",") if t.strip()]
+    for t in args.tests:
+        if t not in SPECS:
+            raise SystemExit(f"지원하지 않는 검사: {t} (가능: {list(SPECS)})")
+
+    writer = Writer(args.conditions, variant=args.variant, repeat=args.repeat, date=args.date, root=args.out_root)
+    cond = writer.cond
+    assets = read_assets(args.assets_csv)
+    if args.asset not in assets:
+        raise SystemExit(f"assets.csv 에 없는 asset_id: {args.asset}")
+    asset = assets[args.asset]
+    usd = Path(args.assets_root) / asset["usd_path"]
+    if not usd.is_file():
+        raise SystemExit(f"USD 파일이 없습니다: {usd}")
+    asset_sha = sha256_file(usd)
+    if asset.get("usd_sha256") and asset["usd_sha256"] != asset_sha:
+        raise SystemExit(f"USD 해시가 assets.csv 와 다릅니다: {usd}")
+
+    jobs, missing = plan_jobs(args, cond, asset)
+    print(f"PLAN asset={args.asset} batch={writer.batch_name()} jobs={len(jobs)} missing_mujoco={len(missing)}", flush=True)
+    for m in missing[:5]:
+        print("MISSING", m, flush=True)
+    if missing:
+        raise SystemExit("MuJoCo 기록이 빠진 실행이 있어 멈춥니다. GPU 를 켜기 전에 --mujoco-root 를 확인해 주세요")
+    if args.dry_run:
+        for j in jobs:
+            print("JOB", j["test"], j["condition"], j["seed"],
+                  "mujoco" if not j["isaac_only"] else "synthetic", flush=True)
+        return 0
+
+    from common import isaac_scene
+    isaac_scene.start_app(cond["video"]["width"], cond["video"]["height"])
+    summary = {}
+    try:
+        scene = isaac_scene.Scene(cond)
+        scene.add_floor()
+        scene.load_asset(usd, asset.get("body_prim") or None)
+        scene.apply_variant(cond["variants"][writer.variant])
+        scene.add_rigid()
+        print("MATERIALS", json.dumps(scene.materials, ensure_ascii=False), flush=True)
+        print("SURFACE", scene.surface_combine, flush=True)
+        for j in jobs:
+            spec = SPECS[j["test"]](cond["tests"][j["test"]], cond["common"])
+            try:
+                st, out = run_job(scene, spec, j, writer, asset, asset_sha, cond, not args.no_video)
+            except Exception:
+                traceback.print_exc()
+                st = "error"
+                out = writer.run_dir(j["test"], asset["asset_id"], j["condition"], j["seed"])
+                (out / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+                writer.write_summary(out / "summary.csv",
+                                     writer.base(asset["asset_id"], asset_sha, j["test"], j["condition"], j["seed"]),
+                                     "error", [])
+            summary[st] = summary.get(st, 0) + 1
+            print("RUN", j["test"], j["condition"], j["seed"], st, flush=True)
+    finally:
+        isaac_scene.close_app()
+    print("DONE", json.dumps(summary), flush=True)
+    return 0 if "error" not in summary else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
