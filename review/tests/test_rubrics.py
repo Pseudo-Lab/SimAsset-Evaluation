@@ -36,21 +36,23 @@ def test_every_dashboard_query_follows_the_filters():
     dashboard, panels = raw_dashboard()
     queries = [p['targets'][0]['rawSql'] for panel in dashboard['panels']
                for p in [panel, *panel.get('panels', [])] if p.get('targets')]
-    totals = {panels[i]['targets'][0]['rawSql'] for i in (49, 50, 51, 58, 54)}   # these always add up to every asset
     for sql in queries:
-        assert all('${%s:sqlstring}' % name in sql for name in ('source', 'outcome', 'rubric'))
-        assert ('${state:sqlstring}' in sql) == (sql not in totals)
+        assert all('${%s:sqlstring}' % name in sql for name in ('state', 'source', 'outcome', 'rubric'))
     [review_state] = [v for v in dashboard['templating']['list'] if v['name'] == 'state']
     assert review_state['current']['value'] == ['in_review', 'reviewed']   # unreviewed starts hidden
 
 
-def test_source_and_state_counts_add_up_to_every_asset(database, client, case):
+def test_source_and_state_counts_add_up_under_any_filter(database, client, case):
     panels = raw_dashboard()[1]
     with database.connect() as conn:
         everything = conn.execute('SELECT count(*) AS n FROM asset_variants').fetchone()['n']
-        count = lambda panel: conn.execute(select(panels[panel]['targets'][0]['rawSql'], state=['reviewed'])).fetchall()
-        assert count(49)[0]['assets'] == everything == sum(count(panel)[0]['assets'] for panel in (50, 51, 58))
-        assert everything == sum(row[key] or 0 for row in count(54) for key in ('pass', 'fail', 'inconclusive', 'none'))
+        for chosen in (['unreviewed', 'in_review', 'reviewed'], ['in_review', 'reviewed'], ['unreviewed']):
+            count = lambda panel: conn.execute(select(panels[panel]['targets'][0]['rawSql'], state=chosen)).fetchall()
+            total = count(49)[0]['assets']
+            assert total == sum(count(panel)[0]['assets'] for panel in (50, 51, 58))
+            assert total == sum(row[key] or 0 for row in count(54) for key in ('pass', 'fail', 'inconclusive', 'none'))
+            assert total == everything or len(chosen) < 3
+            assert count(58)[0]['assets'] == 0 or 'unreviewed' in chosen
 
 
 def test_tags_drive_the_dashboard_without_changing_the_decision(database, client, case, selected, tmp_path):
