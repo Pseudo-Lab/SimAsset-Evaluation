@@ -289,3 +289,12 @@
 
 .comparison-dialog { width:100vw; max-width:none; height:100dvh; max-height:none; margin:0; padding:0; border:0; }
 .comparison-dialog iframe { display:block; border:0; width:100%; height:100%; }
+
+[data-personal-review-hints]:not(:empty) {
+  display: grid;
+  justify-items: start;
+  gap: .4rem;
+  padding-block: .5rem;
+}
+[data-personal-review-hints] small { line-height: 1.5; }
+[data-personal-review-hints] strong { overflow-wrap: anywhere; }

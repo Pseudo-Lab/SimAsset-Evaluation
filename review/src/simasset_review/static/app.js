@@ -1,3 +1,4 @@
+import {mountHint} from './review-hints.mjs';
 import {observationCounts,linkedReasons} from './observation-filter.mjs';
 import {formDraft} from './meeting/discussion.mjs';
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics,engineNames,knownEngine} from './view-model.mjs';
@@ -1690,6 +1691,9 @@ function personalReviewForm(variantId,assignment){
   const base=personalDrafts.has(key)?draft.supersedes_review_id:current?.review_id??null;
   form.append(reviewerField(writer,draft).label);
   const hints=node('div');hints.dataset.personalReviewHints='';
+  if(current && assignment.hints_enabled)mountHint(hints,signal=>request(
+    '/api/variants/'+variantId+'/review-hint?'+new URLSearchParams({round_id:assignment.round_id}),
+    {method:'POST',headers:session.headers(writer),cache:'no-store',signal}));
   const options=personalReasonOptions(draft.reasons);
   const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons,memo:draft.memo||'',memoName:'memo',
     options,personal:true});
