@@ -16,6 +16,7 @@ from .artifacts import video_fps
 from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
 from .independent_reviews import backfill_publications, guard_legacy_judgments, has_decision_schema, lock_asset, protected_variant_ids
 from .reviewers import Selection
+from .rubrics import load_rubrics
 from .run_context import check_batch_path, run_context
 
 
@@ -46,6 +47,7 @@ def initialize(settings: Settings):
     with settings.connect() as conn:
         conn.execute(Path(__file__).with_name('schema.sql').read_text())
         backfill_publications(conn)
+        load_rubrics(conn)
 
 
 def attempt(conn, source, namespace, sha, run, status, details):

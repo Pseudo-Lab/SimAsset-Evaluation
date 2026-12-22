@@ -131,7 +131,7 @@ def test_explicit_team_decision_and_re_review(database, client, case):
     with database.connect() as conn:
         conn.execute('CREATE ROLE simasset_sa06_fixture_reader NOLOGIN')
         conn.execute('GRANT USAGE ON SCHEMA review TO simasset_sa06_fixture_reader')
-        conn.execute('GRANT SELECT ON v_asset_judgments,v_current_judgments TO simasset_sa06_fixture_reader')
+        conn.execute('GRANT SELECT ON v_asset_judgments,v_current_judgments,v_asset_reviews,v_rubrics TO simasset_sa06_fixture_reader')
         try:
             with conn.transaction():
                 conn.execute('SET LOCAL ROLE simasset_sa06_fixture_reader')
@@ -311,6 +311,9 @@ def test_sa05_schema_upgrade_preserves_rounds_views_and_legacy_history(tmp_path,
     old = old[:start] + (
         '  WHERE NOT EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id)\n'
     ) + old[end:]
+    # The dashboard views read tables that this older schema does not have.
+    start = old.index('-- One row per asset file for dashboard filters')
+    old = old[:start] + old[old.index('-- Servers set up before these views', start):]
     with disposable_database(tmp_path) as settings:
         with settings.connect() as conn:
             conn.execute(old)

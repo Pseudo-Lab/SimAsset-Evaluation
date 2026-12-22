@@ -8,6 +8,7 @@ from .db import Settings, initialize, import_bundle
 from .batch import audit, discover
 from .bundle import InvalidBundle
 from .reviewers import configure, read_roster
+from .rubrics import tag_judgments
 from .independent_reviews import apply_round, close_round, read_round, reopen_round, round_candidates
 
 
@@ -27,6 +28,9 @@ def main():
     operation.add_argument('--close',metavar='ROUND_ID',help='회차 제출을 마감하고 판정 이력을 보존합니다.')
     operation.add_argument('--hold',metavar='ROUND_ID',help='회차 제출을 마감하고 공개를 보류합니다.')
     operation.add_argument('--reopen',metavar='ROUND_ID',help='마감한 회차를 다시 열어 개인 의견을 받습니다.')
+    tagger=sub.add_parser('tag-rubrics',help='확정된 팀 결론에 걸린 루브릭을 연결합니다.')
+    tagger.add_argument('path',type=Path,metavar='TAGS.json')
+    tagger.add_argument('--check',action='store_true',help='저장하지 않고 검증만 합니다.')
     imp=sub.add_parser('import')
     imp.add_argument('paths',nargs='+',type=Path)
     imp.add_argument('--namespace',required=True)
@@ -78,6 +82,12 @@ def main():
             parser.error(error.json(include_input=False, include_context=False, include_url=False))
         except (ValueError,OSError) as error:
             parser.error(str(error))
+    elif args.command=='tag-rubrics':
+        try:
+            count=tag_judgments(settings,args.path,check_only=args.check)
+        except (KeyError,ValueError,OSError) as error:
+            parser.error(str(error))
+        print(f'루브릭 연결 {"검증 완료" if args.check else "저장"} · 에셋 {count}개')
     elif args.command=='import':
         paths=discover(args.paths,args.recursive)
         results=[]
