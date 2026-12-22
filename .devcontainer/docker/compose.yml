@@ -72,6 +72,8 @@ services:
     <<: *app
     environment:
       <<: *review_env
+      SIMASSET_CASE_OPENAI: ${SIMASSET_CASE_OPENAI:-0}
+      OPENAI_API_KEY: ${SIMASSET_CASE_API_KEY:-}
       SIMASSET_AI_HINTS: ${SIMASSET_AI_HINTS:-0}
       SIMASSET_HINT_API_KEY: ${SIMASSET_HINT_API_KEY:-}
     restart: unless-stopped
