@@ -116,9 +116,9 @@
   "테스트용 도형": "Test shapes",
   "전체 에셋": "All assets",
   "미검토 에셋": "Unreviewed assets",
-  "등록된 에셋 파일 수입니다. 검토 완료·검토중·미검토의 합과 같고, 검토 상태 필터의 영향을 받지 않습니다.": "Registered asset files: reviewed, in review and unreviewed together. The review state filter does not apply.",
-  "평가 회차에 넣지 않은 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다.": "Asset files never put in a round. The review state filter does not apply.",
-  "팀 결론이나 최신 판정이 있는 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다.": "Asset files with a team decision or a current assessment. The review state filter does not apply.",
-  "평가 회차에 배정됐지만 아직 결론이 없는 에셋 파일 수입니다. 검토 상태 필터의 영향을 받지 않습니다.": "Asset files assigned to a round without a decision yet. The review state filter does not apply.",
-  "에셋 출처마다 통과·불통과·보류·판정 전 수를 보여줍니다. 합계는 전체 에셋 수와 같고, 검토 상태 필터의 영향을 받지 않습니다.": "Pass, fail, inconclusive and undecided counts per asset source. The total equals all assets. The review state filter does not apply."
+  "등록된 에셋 파일 수입니다. 필터로 고른 검토 완료·검토중·미검토의 합과 같습니다.": "Registered asset files. Equals the selected reviewed, in-review and unreviewed files.",
+  "팀 결론이나 최신 판정이 있는 에셋 파일 수입니다.": "Asset files with a team decision or a current assessment.",
+  "평가 회차에 배정됐지만 아직 결론이 없는 에셋 파일 수입니다.": "Asset files assigned to a round without a decision yet.",
+  "평가 회차에 넣지 않은 에셋 파일 수입니다. 검토 상태 필터에서 미검토를 고르기 전에는 0입니다.": "Asset files never put in a round. Stays 0 until Unreviewed is selected in the review state filter.",
+  "에셋 출처마다 통과·불통과·보류·판정 전 수를 보여줍니다. 합계는 전체 에셋 수와 같습니다.": "Pass, fail, inconclusive and undecided counts per asset source. The total equals all assets."
 }
