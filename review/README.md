@@ -219,7 +219,7 @@ uv run simasset-review review-rounds --reopen demo-round-1   # 마감 취소
 
 여러 조건을 한 번에 적용할 수 없다는 안내가 나오면 관찰 현상이나 그리퍼를 직접 선택합니다. 예를 들어 `F4를 제외하고 F5`는 한 실행의 코드와 에셋 전체의 제외 조건이 섞일 수 있어 확인을 요청합니다.
 
-기본값은 로컬 키워드와 조건 검색입니다. 판정·단계 등으로 해석된 질문과 식별자 검색은 임베딩을 호출하지 않습니다. OpenAI 의미 검색을 추가하려면 서버 환경에만 `OPENAI_API_KEY`를 설정하고 `SIMASSET_CASE_OPENAI=1`로 검토 서버를 시작합니다. [임베딩 API](https://developers.openai.com/api/reference/resources/embeddings/methods/create/) 요청만 가능한 프로젝트 키로 충분합니다. 첫 의미 검색 때 공개된 개인·팀 메모와 질문을 외부로 보내므로 사용 범위를 먼저 확인합니다. 이름 필드·링크·영상은 전송 대상에서 제외하며, 자유 서술 안의 개인 정보는 완전히 제거되지 않을 수 있습니다. 키·내보낸 자료·벡터 캐시는 저장소에 올리지 않습니다.
+기본값은 로컬 키워드와 조건 검색입니다. 판정·단계 등으로 해석된 질문과 식별자 검색은 임베딩을 호출하지 않습니다. OpenAI 의미 검색을 추가하려면 서버 환경에만 `OPENAI_API_KEY`를 설정하고 `SIMASSET_CASE_OPENAI=1`로 검토 서버를 시작합니다. Docker 서버에서는 [OpenAI 기능 켜기](../.devcontainer/README.md#openai-기능-켜기-선택)를 따릅니다. [임베딩 API](https://developers.openai.com/api/reference/resources/embeddings/methods/create/) 요청만 가능한 프로젝트 키로 충분합니다. 첫 의미 검색 때 공개된 개인·팀 메모와 질문을 외부로 보내므로 사용 범위를 먼저 확인합니다. 이름 필드·링크·영상은 전송 대상에서 제외하며, 자유 서술 안의 개인 정보는 완전히 제거되지 않을 수 있습니다. 키·내보낸 자료·벡터 캐시는 저장소에 올리지 않습니다.
 
 사용 모델은 `text-embedding-3-small` 512차원입니다. 문서 벡터는 서버 상태 폴더의 `vectors.sqlite3`에 원문 해시와 함께 저장합니다. 질문 벡터는 프로세스 메모리에서만 최대 64개 보관합니다. API 장애 또는 프로세스별 250회 요청 상한 도달 시 키워드 검색을 유지합니다. 서비스에 설정한 월별 한도와는 별개입니다.
 
@@ -392,17 +392,13 @@ python3 scripts/build_grafana_languages.py --check
 
 기존 DB는 백업 후 [컨테이너 안내](../.devcontainer/README.md)에 따라 bootstrap의 init-db를 먼저 실행합니다. 개인 평가의 사유별 근거 열과 루브릭의 규칙 열이 추가됩니다.
 
-AI 의견은 기본값이 꺼짐입니다. 켜려면 서버의 검토 앱 환경에 아래 값을 넣습니다. 키에는 Responses 쓰기 권한이 필요하며, 키와 설정 출력은 저장소에 올리지 않습니다.
+AI 의견은 기본값이 꺼짐입니다. 서버에서 켜고 끄는 방법은 [OpenAI 기능 켜기](../.devcontainer/README.md#openai-기능-켜기-선택)를 따릅니다. 앱이 읽는 값은 아래와 같습니다. 키에는 Responses 쓰기 권한이 필요하며, 키와 설정 출력은 저장소에 올리지 않습니다.
 
 | 변수 | 값 |
 | --- | --- |
 | `SIMASSET_AI_HINTS` | `1`이면 켜짐 |
 | `SIMASSET_HINT_API_KEY` | AI 의견 전용 키 |
 | `SIMASSET_HINT_MODEL` | 비우면 `gpt-6-luna` |
-| `SIMASSET_CASE_OPENAI`, `SIMASSET_CASE_API_KEY` | 사례 의미 검색용. AI 의견과 별개입니다. 앱에는 `OPENAI_API_KEY`로 전달됩니다. |
+| `SIMASSET_CASE_OPENAI`, `OPENAI_API_KEY` | 사례 의미 검색용. AI 의견과 별개입니다. 홈 폴더 파일 대신 프로젝트 `.env`에 적을 때는 키 이름을 `SIMASSET_CASE_API_KEY`로 씁니다. |
 
-```bash
-.devcontainer/docker/compose.sh up -d --no-deps --force-recreate app
-```
-
-끄려면 `SIMASSET_AI_HINTS`를 `0`으로 바꾸고 같은 명령을 실행합니다. 프로세스당 최대 250회 요청하며 재시작하면 초기화됩니다. 월간 결제 한도와는 별개입니다.
+프로세스당 최대 250회 요청하며 재시작하면 초기화됩니다. 월간 결제 한도와는 별개입니다.

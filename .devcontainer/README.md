@@ -137,6 +137,42 @@ MinIO 버킷과 공용 계정은 MinIO 관리자가 처음 한 번만 만듭니�
 .devcontainer/docker/compose.sh up -d
 ```
 
+## OpenAI 기능 켜기 (선택)
+
+사례 의미 검색과 AI 의견은 기본값이 꺼짐입니다. 서버에서 켤 때는 저장소 밖 **홈 폴더에 파일 두 개**를 둡니다. 두 파일 모두 `chmod 600`으로 본인만 읽게 하고 저장소에 올리지 않습니다.
+
+`~/SimAsset-OpenAI.env`에는 키를 넣습니다. 앞은 의미 검색용, 뒤는 AI 의견용입니다.
+
+```text
+OPENAI_API_KEY=<키>
+SIMASSET_HINT_API_KEY=<키>
+```
+
+`~/SimAsset-AI.yml`은 두 기능을 켜고 위 파일을 앱에만 전달합니다.
+
+```yaml
+services:
+  app:
+    env_file:
+      - ${HOME}/SimAsset-OpenAI.env
+    environment:
+      SIMASSET_CASE_OPENAI: "1"
+      SIMASSET_AI_HINTS: "1"
+      OPENAI_API_KEY: !reset null
+      SIMASSET_HINT_API_KEY: !reset null
+```
+
+`compose.sh`는 `~/SimAsset-AI.yml`이 있으면 항상 함께 읽습니다. `-f`를 따로 붙이지 않아도 앱을 다시 만들 때 두 기능이 유지됩니다. 파일을 넣거나 고친 뒤에는 앱만 다시 만듭니다.
+
+```bash
+.devcontainer/docker/compose.sh up -d --no-deps --force-recreate app
+```
+
+- 한 기능만 끄려면 해당 값을 `"0"`으로 바꾸고, 모두 끄려면 `SimAsset-AI.yml`의 이름을 바꾼 뒤 위 명령을 실행합니다.
+- 두 파일은 `compose.sh`를 실행하는 계정의 홈 폴더에 둡니다. `compose.sh`를 거치지 않는 VS Code **Reopen in Container**로 앱을 다시 만들면 두 기능이 꺼지므로 위 명령을 다시 실행합니다.
+- `compose.sh config`는 키를 그대로 출력하므로 결과를 공유하지 않습니다.
+- 외부로 보내는 내용은 [의미 검색](../review/README.md#실패-사례-검색)과 [AI 의견](../review/README.md#회차-마감-후-루브릭별-점검과-ai-의견) 안내에서 확인합니다.
+
 ## 결과 가져오기와 테스트
 
 결과 폴더와 예상 목록을 호스트의 `SIMASSET_RESULTS_DIR` 아래에 둡니다. 컨테이너에서는 이 폴더를 `/data/results`로 읽습니다. 아래 명령의 경로를 실제 배치와 목록 이름으로 바꾼 뒤 먼저 `audit` 결과를 확인합니다. 오류 코드와 인계할 항목은 [결과 묶음 점검](../review/docs/결과_묶음_점검.md)을 참고하세요.
