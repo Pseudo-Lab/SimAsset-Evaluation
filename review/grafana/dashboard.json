@@ -767,8 +767,8 @@
     {
       "id": 55,
       "type": "barchart",
-      "title": "불통과 루브릭 순위",
-      "description": "루브릭마다 걸린 에셋 수입니다. 한 에셋이 여러 루브릭에 걸릴 수 있어 합계는 불통과 에셋 수보다 큽니다.",
+      "title": "불통과 루브릭 순위 (주된 사유)",
+      "description": "에셋마다 주된 사유 하나만 셉니다. 함께 걸린 루브릭은 아래 표에서 봅니다.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "simasset-local-postgres"
@@ -786,7 +786,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT r.name, count(*) AS assets FROM review.v_asset_reviews a JOIN review.v_rubrics r ON r.rubric_id=ANY(a.rubrics) WHERE r.outcome='fail' AND a.variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY r.name,r.position ORDER BY assets DESC,r.position",
+          "rawSql": "SELECT r.name, count(*) AS assets FROM review.v_asset_reviews a JOIN review.v_rubrics r ON r.rubric_id=a.rubrics[1] WHERE r.outcome='fail' AND a.variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY r.name,r.position ORDER BY assets DESC,r.position",
           "format": "table",
           "rawQuery": true
         }

@@ -767,8 +767,8 @@
     {
       "id": 55,
       "type": "barchart",
-      "title": "Failed rubrics, most common first",
-      "description": "Assets per rubric. An asset can match several rubrics, so the total exceeds the failed assets.",
+      "title": "Failed rubrics by main reason",
+      "description": "Counts one main reason per asset. See the table below for every matched rubric.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "simasset-local-postgres"
@@ -786,7 +786,7 @@
             "type": "grafana-postgresql-datasource",
             "uid": "simasset-local-postgres"
           },
-          "rawSql": "SELECT r.name, count(*) AS assets FROM review.v_asset_reviews a JOIN review.v_rubrics r ON r.rubric_id=ANY(a.rubrics) WHERE r.outcome='fail' AND a.variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY r.name,r.position ORDER BY assets DESC,r.position",
+          "rawSql": "SELECT r.name, count(*) AS assets FROM review.v_asset_reviews a JOIN review.v_rubrics r ON r.rubric_id=a.rubrics[1] WHERE r.outcome='fail' AND a.variant_id IN (SELECT variant_id FROM review.v_asset_reviews WHERE review_state IN (${state:sqlstring}) AND source IN (${source:sqlstring}) AND coalesce(outcome,'none') IN (${outcome:sqlstring}) AND coalesce(nullif(rubrics,'{}'),ARRAY['none']) && ARRAY[${rubric:sqlstring}]) GROUP BY r.name,r.position ORDER BY assets DESC,r.position",
           "format": "table",
           "rawQuery": true
         }

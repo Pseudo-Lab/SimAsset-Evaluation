@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS personal_asset_reviews (
  CHECK((revision=1) = (supersedes_review_id IS NULL))
 );
 ALTER TABLE personal_asset_reviews ADD COLUMN IF NOT EXISTS evidence_points jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE personal_asset_reviews ADD COLUMN IF NOT EXISTS reason_evidence jsonb NOT NULL DEFAULT '[]';
 CREATE TABLE IF NOT EXISTS asset_review_publications (
  round_id text NOT NULL, variant_id uuid NOT NULL,
  review_ids uuid[] NOT NULL CHECK(cardinality(review_ids)>=2),
@@ -159,6 +160,8 @@ CREATE TABLE IF NOT EXISTS review_rubrics (
  outcome text NOT NULL CHECK(outcome IN ('pass','fail')),
  PRIMARY KEY(rubric_version, rubric_id)
 );
+-- Numeric checks and related test types from rubric.json, kept per version so a round keeps its own rules.
+ALTER TABLE review_rubrics ADD COLUMN IF NOT EXISTS rules jsonb NOT NULL DEFAULT '{}';
 -- Which rubrics a confirmed asset judgment matched. The judgment row itself stays unchanged.
 CREATE TABLE IF NOT EXISTS asset_judgment_rubrics (
  judgment_id uuid NOT NULL REFERENCES asset_judgments ON DELETE CASCADE,

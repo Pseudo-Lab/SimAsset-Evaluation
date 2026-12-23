@@ -25,7 +25,7 @@ x-app: &app
   network_mode: service:db
   user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
   working_dir: /workspace/review
-  environment:
+  environment: &review_env
     TZ: ${TZ:-Asia/Seoul}
     SIMASSET_STATE_DIR: /workspace/review/.state
     SIMASSET_DATABASE_URL: postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@127.0.0.1:${POSTGRES_INTERNAL_PORT:-55438}/${POSTGRES_DB:?}
@@ -70,6 +70,13 @@ services:
   # 결과 검토 화면 (README의 `simasset-review serve` 그대로). VS Code 개발 컨테이너도 여기 붙습니다.
   app:
     <<: *app
+    environment:
+      <<: *review_env
+      SIMASSET_CASE_OPENAI: ${SIMASSET_CASE_OPENAI:-0}
+      OPENAI_API_KEY: ${SIMASSET_CASE_API_KEY:-}
+      SIMASSET_AI_HINTS: ${SIMASSET_AI_HINTS:-0}
+      SIMASSET_HINT_API_KEY: ${SIMASSET_HINT_API_KEY:-}
+      SIMASSET_HINT_MODEL: ${SIMASSET_HINT_MODEL:-}
     restart: unless-stopped
     command: ["simasset-review", "serve"]
     depends_on:
