@@ -1550,8 +1550,8 @@
     {
       "id": 57,
       "type": "table",
-      "title": "Decision rubric (v2 draft)",
-      "description": "Criteria for passing or failing an asset. Thresholds other than 8 seconds are proposals. Matching any fail rubric fails the asset.",
+      "title": "Decision rubric (v2)",
+      "description": "Criteria used when reviewing an asset. A flag value only marks something to check on video; passing it does not mean the asset fails.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "simasset-local-postgres"
@@ -1648,7 +1648,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "Threshold (proposed)"
+                "value": "Flag value"
               },
               {
                 "id": "custom.width",

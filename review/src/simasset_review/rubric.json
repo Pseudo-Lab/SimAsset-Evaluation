@@ -105,7 +105,7 @@
       "test_types": ["drop", "pick"],
       "checks": [
         {"label": "낙하 관통", "tests": ["drop"], "metric": "peak_pen", "op": ">", "value": 30, "unit": "mm"},
-        {"label": "그리퍼 관통", "tests": ["pick"], "metric": "grip_pen_mm", "op": ">", "value": 5, "unit": "mm"}
+        {"label": "외형보다 좁게 닫힌 그리퍼 폭", "tests": ["pick"], "metric": "visual_gap_mm", "op": "<", "value": -5, "unit": "mm"}
       ]
     },
     {

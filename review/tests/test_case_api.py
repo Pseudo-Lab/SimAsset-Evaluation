@@ -1,4 +1,5 @@
 """Real application, disposable PostgreSQL fixtures. No network requests."""
+import pytest
 from uuid import uuid4
 
 from test_team_decisions import payload, recorder_manifest, save, state
@@ -175,3 +176,21 @@ def test_semantic_failure_keeps_keyword_results(tmp_path, monkeypatch):
             assert response["semantic_status"] == "unavailable"
             assert response["results"] == base["results"]
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize("code,rejected", [(401, True), (403, True), (429, False)])
+def test_an_expired_key_falls_back_to_keywords_with_a_reason(tmp_path, monkeypatch, code, rejected):
+    class Connection:
+        def __init__(self, *_, **__): pass
+        def request(self, *_): pass
+        def getresponse(self): return type("Response", (), {"status": code})
+        def close(self): pass
+    monkeypatch.setattr("simasset_review.case_embeddings.http.client.HTTPSConnection", Connection)
+    client = Embeddings("expired", tmp_path/"cache.sqlite")
+    row = {"id":"test","team":None,"s":{"opinions":[{"reviewer_id":"one","reviewer_name":"Alice","memo":"slipping"}]}}
+    assert client.scores([row], "sliding") is None and client.key_rejected is rejected
+    assert client.scores([row], "sliding") is None and client.key_rejected is rejected   # still paused
+    # A new key works again without leaving the warning behind.
+    client.retry_at = 0
+    monkeypatch.setattr(client, "request", lambda texts: [[1.0] + [0.0] * (DIMENSIONS - 1) for _ in texts])
+    assert client.scores([row], "sliding") and client.key_rejected is False

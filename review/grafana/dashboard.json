@@ -1550,8 +1550,8 @@
     {
       "id": 57,
       "type": "table",
-      "title": "판정 루브릭 (v2 초안)",
-      "description": "에셋을 통과·불통과로 정하는 기준입니다. 기준값은 8초를 빼고 팀에서 확정하지 않은 제안입니다. 하나라도 불통과 루브릭에 걸리면 불통과입니다.",
+      "title": "판정 루브릭 (v2)",
+      "description": "에셋을 볼 때 쓰는 기준 문장입니다. 관심 기준은 영상에서 직접 확인할 항목을 찾는 값이며, 넘었다고 바로 불통과는 아닙니다.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "simasset-local-postgres"
@@ -1648,7 +1648,7 @@
             "properties": [
               {
                 "id": "displayName",
-                "value": "기준값 (제안)"
+                "value": "관심 기준"
               },
               {
                 "id": "custom.width",

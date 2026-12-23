@@ -1,5 +1,8 @@
 from io import BytesIO
 import json
+from pathlib import Path
+import re
+from urllib.error import HTTPError
 
 import pytest
 
@@ -62,6 +65,13 @@ def test_limits_and_units(value, unit, expected):
     assert statuses([run('drop')], {'dropbase': {'settle_time_s': (0.1, 's'), 'peak_pen': (value, unit)}})['penetration'] == expected
 
 
+@pytest.mark.parametrize('gap,expected', [(-8.5, 'hit'), (-5, 'clear'), (5.6, 'clear')])
+def test_a_gripper_closing_inside_the_surface_is_flagged(gap, expected):
+    results = hints.check_rubrics(RUBRICS, [run('pick', 'a')], {'picka': {'visual_gap_mm': (gap, 'mm')}})
+    [found] = [r for r in results if r['rubric_id'] == 'penetration']
+    assert found['status'] == expected and found['findings'][0]['value'] == gap
+
+
 def test_conditions_and_all_runs():
     spin = lambda condition: ([run('spin', condition)], {'spin'+condition: {'axis_dev_max_deg': (170, 'deg')}})
     assert statuses(*spin('geom_axis_mid'))['axis_deviation'] == 'not_run'   # the middle axis flips on good assets
@@ -107,6 +117,31 @@ def test_ai_can_only_name_a_matched_rubric_and_gets_no_ids(ai):
     assert reply(good, status='incomplete') == {'status': 'unavailable'}
     ai.setattr(hints, '_requests', hints.MAX_REQUESTS)
     assert reply(good) == {'status': 'unavailable'}
+
+
+def test_ai_gets_the_names_shown_on_screen(ai):
+    script = (Path(hints.__file__).parent/'static/view-model.mjs').read_text(encoding='utf-8')
+    for name, labels in (('testLabel', hints.TEST_LABELS), ('conditionLabel', hints.CONDITION_LABELS)):
+        shown = re.search(name+r' = value => \(\{(.*?)\}', script, re.S)[1]
+        assert dict(re.findall(r"(\w+):'([^']+)'", shown)) == labels
+    sent = []
+
+    def send(request, timeout):
+        sent.append(json.loads(json.loads(request.data)['input']))
+        raise OSError
+    ai.setattr(hints, 'urlopen', send)
+    hints.ai_summary(hit_results())
+    [measurement] = sent[0][0]['measurements']
+    assert (measurement['test'], measurement['condition']) == ('빗면 검사', '기본 자세')
+    assert 'incline' not in json.dumps(sent[0][0]['measurements'])
+
+
+@pytest.mark.parametrize('code,status', [(401, 'key_rejected'), (403, 'key_rejected'), (429, 'unavailable'), (500, 'unavailable')])
+def test_an_expired_key_is_a_warning(ai, code, status):
+    def send(request, timeout):
+        raise HTTPError(request.full_url, code, 'refused', {}, BytesIO())
+    ai.setattr(hints, 'urlopen', send)
+    assert hints.ai_summary(hit_results()) == {'status': status}
 
 
 def test_ai_is_not_called_without_a_key_or_a_match(ai):

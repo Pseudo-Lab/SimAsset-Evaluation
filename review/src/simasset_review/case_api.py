@@ -91,7 +91,7 @@ def register(app, source, state):
         def rank_prose(visible, query):
             nonlocal status
             scores = semantic.scores(visible, query)
-            status = "active" if scores is not None else "unavailable"
+            status = "active" if scores is not None else "key_rejected" if semantic.key_rejected else "unavailable"
             return scores
 
         rank = rank_prose if data.semantic and data.query.strip() else None

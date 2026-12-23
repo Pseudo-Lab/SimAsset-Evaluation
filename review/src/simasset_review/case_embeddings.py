@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import logging
 import math
 from pathlib import Path
 import re
@@ -13,6 +14,10 @@ import time
 
 MODEL = "text-embedding-3-small"
 DIMENSIONS = 512
+
+
+class KeyRejected(ValueError):
+    """The provider refused the key: expired, revoked or without permission."""
 
 
 def documents(rows):
@@ -52,6 +57,7 @@ class Embeddings:
         self.query_vectors = {}
         self.lock = threading.Lock()
         self.retry_at = 0
+        self.key_rejected = False
 
     def request(self, texts):
         if self.remaining < 1:
@@ -63,6 +69,8 @@ class Embeddings:
                 "input": texts, "model": MODEL, "dimensions": DIMENSIONS, "encoding_format": "float"
             }).encode(), {"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
             response = conn.getresponse()
+            if response.status in (401, 403):
+                raise KeyRejected
             if response.status != 200:
                 raise ValueError("embedding provider unavailable")
             data = json.load(response)
@@ -123,9 +131,16 @@ class Embeddings:
                     if len(self.query_vectors) >= 64:
                         self.query_vectors.pop(next(iter(self.query_vectors)))
                     self.query_vectors[question] = self.request([question])[0]
+                self.key_rejected = False
                 q = self.query_vectors[question]
                 return {k: max(sum(a * b for a, b in zip(q, vectors[p])) for p in parts)
                         for k, parts in docs.items()}
+            except KeyRejected:
+                self.key_rejected = True
+                self.retry_at = time.monotonic() + 30
+                logging.getLogger('uvicorn.error').warning('OpenAI rejected OPENAI_API_KEY; using keyword search only')
+                return None
             except (OSError, ValueError, KeyError, TypeError, IndexError, http.client.HTTPException, sqlite3.Error):
+                self.key_rejected = False
                 self.retry_at = time.monotonic() + 30
                 return None
