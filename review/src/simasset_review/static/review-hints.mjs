@@ -1,7 +1,7 @@
 import {testLabel,conditionLabel} from './view-model.mjs';
 import {m,setText} from './i18n.mjs';
 
-const labels={hit:['걸림','fail'],video:['영상 확인','inconclusive'],clear:['안 걸림','pass'],not_run:['결과 없음','']};
+const labels={hit:['관심 항목','inconclusive'],video:['영상 확인',''],clear:['기준 이내','pass'],not_run:['결과 없음','']};
 const outcomes={pass:'통과',fail:'불통과',inconclusive:'보류'};
 
 function node(tag,text,cls){
@@ -17,7 +17,7 @@ export function findingLines(findings) {
   const groups=new Map();
   for(const item of findings){
     const value=['>','<'].includes(item.op)?` ${short(item.value)} ${item.unit}`:'';
-    const limit=value?m(item.op==='>'?' (기준 {limit} {unit} 초과)':' (기준 {limit} {unit} 미만)',{limit:item.limit,unit:item.unit}):'';
+    const limit=value?m(item.op==='>'?' (관심 기준 {limit} {unit} 초과)':' (관심 기준 {limit} {unit} 미만)',{limit:item.limit,unit:item.unit}):'';
     const key=JSON.stringify([item.test_type,item.label,value]);
     if(!groups.has(key))groups.set(key,{...item,value,limit,conditions:new Set()});
     groups.get(key).conditions.add(item.condition||null);
@@ -54,7 +54,7 @@ function comparison(result,{outcomes:counts={},team}){
   }else if(result.ai.status==='key_rejected')ai.append(node('span',m('확인 필요'),'badge inconclusive'),
     node('p',m('OpenAI 키가 만료되었거나 거부되어 AI 의견을 만들지 못했습니다. 운영자에게 새 키를 요청해 주세요. 아래 점검 결과는 그대로 볼 수 있습니다.')));
   else ai.append(node('p',m(result.ai.status==='no_match'
-    ?'수치로 걸린 루브릭이 없어 AI에 보내지 않았습니다.':'AI 의견을 불러오지 못했습니다. 아래 점검 결과는 그대로 볼 수 있습니다.')));
+    ?'수치로 찾은 관심 항목이 없어 AI에 보내지 않았습니다.':'AI 의견을 불러오지 못했습니다. 아래 점검 결과는 그대로 볼 수 있습니다.')));
   box.append(ai);return box;
 }
 
@@ -80,15 +80,15 @@ export function mountRubricChecks(host,load,{ai=false,outcomes:counts,team,openR
       const rows=status=>by(status).map(rubric=>rubricRow(rubric,openRun));
       const video=node('details'),rest=node('details');
       video.append(node('summary',m('영상으로 확인할 루브릭 {count}개',{count:by('video').length})),...rows('video'));
-      rest.append(node('summary',m('안 걸림 {clear}개 · 결과 없음 {none}개',{clear:by('clear').length,none:by('not_run').length})),...rows('clear'),...rows('not_run'));
+      rest.append(node('summary',m('기준 이내 {clear}개 · 결과 없음 {none}개',{clear:by('clear').length,none:by('not_run').length})),...rows('clear'),...rows('not_run'));
       body.replaceChildren(comparison(result,{outcomes:counts,team}),
-        ...(by('hit').length?rows('hit'):[node('p',m('수치로 걸린 루브릭이 없습니다.'))]),video,rest);
+        ...(by('hit').length?rows('hit'):[node('p',m('수치로 찾은 관심 항목이 없습니다.'))]),video,rest);
     }catch{
       if(pending!==task)return;
       body.replaceChildren(node('p',m('점검 결과를 불러오지 못했습니다. 팀 결론은 그대로입니다.')));
     }
   };
   host.append(toggle,node('small',m(ai
-    ?'열면 걸린 루브릭의 이름·기준과 관련 측정값만 OpenAI로 보냅니다. 팀 결론은 바뀌지 않습니다.'
-    :'저장된 측정값을 루브릭 기준과 비교합니다. 팀 결론은 바뀌지 않습니다.')),body);
+    ?'직접 확인해 볼 관심 항목이며 합불 기준이 아닙니다. 열면 관심 항목의 루브릭과 측정값만 OpenAI로 보냅니다.'
+    :'저장된 측정값에서 직접 확인해 볼 관심 항목을 찾습니다. 합불 기준이 아닙니다.')),body);
 }

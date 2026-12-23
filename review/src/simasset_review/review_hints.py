@@ -48,7 +48,8 @@ def check_rule(rule, runs, metrics):
                 found.append(finding)
         elif value is not None and unit == rule.get('unit', unit):
             seen.append(finding)
-            if OPERATORS[rule['op']](abs(value), rule['value']):
+            # '<' looks for negative values such as a gripper closing inside the surface; the others compare size.
+            if OPERATORS[rule['op']](value if rule['op'] == '<' else abs(value), rule['value']):
                 found.append(finding)
     if rule.get('all_runs') and len(found) != len(seen):
         found = []
@@ -56,7 +57,7 @@ def check_rule(rule, runs, metrics):
 
 
 def check_rubrics(rubrics, runs, metrics):
-    """Status per rubric: hit, clear, not_run (no usable result) or video (no numeric rule)."""
+    """Status per rubric: hit (worth a look, not a failure), clear, not_run (no usable result) or video (no numeric rule)."""
     completed = [run for run in runs if run['execution_status'] == 'completed']
     results = []
     for rubric in rubrics:
@@ -72,7 +73,8 @@ def check_rubrics(rubrics, runs, metrics):
         # For a clear rubric, show the values closest to a limit.
         nearest = {}
         for item in seen:
-            if item['op'] == '>' and (item['metric'] not in nearest or abs(item['value']) > abs(nearest[item['metric']]['value'])):
+            size = {'>': lambda item: abs(item['value']), '<': lambda item: -item['value']}.get(item['op'])
+            if size and (item['metric'] not in nearest or size(item) > size(nearest[item['metric']])):
                 nearest[item['metric']] = item
         results.append({field: rubric[field] for field in ('rubric_id', 'name', 'criterion')} |
                        {'status': status, 'findings': found or list(nearest.values())})
@@ -97,9 +99,9 @@ def summarize(payload, model):
     fields = {'main_rubric': {'type': 'string', 'enum': ids}, 'summary': {'type': 'string'}, 'look_for': {'type': 'string'}}
     body = {
         'model': model, 'store': False, 'max_output_tokens': 2000, 'reasoning': {'effort': 'low'},
-        'instructions': ('The input lists rubrics that a simulation asset matched, with the measurements the server '
-                         'compared. A null value means the object did not come to rest within the time limit. '
-                         'Pick the rubric that best explains the problem as main_rubric. Write summary as one short, '
+        'instructions': ('The input lists rubrics worth checking by eye for a simulation asset, with the measurements '
+                         'that raised them. They are not failures. A null value means the object did not come to rest '
+                         'within the time limit. Pick the rubric most worth checking first as main_rubric. Write summary as one short, '
                          'natural Korean sentence that only restates the given measurements, and look_for as one short '
                          'Korean sentence telling the reviewer which movement to watch in the video, without repeating '
                          'summary. Both end in the polite -습니다 or -세요 form. Copy the test and condition names exactly '

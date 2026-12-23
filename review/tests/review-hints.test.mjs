@@ -21,7 +21,7 @@ const result=ai=>({ai,rubrics:[
 test('findings join conditions and state the limit',()=>{
   const {rubrics:[hit,clear]}=result();
   assert.deepEqual(findingLines(hit.findings).map(line=>line()),['빗면 검사 · 기본 자세, 90° 돌려 놓기: 제한 시간 안에 멈춘 기록 없음']);
-  assert.match(findingLines(clear.findings)[0](),/낙하 관통 15.1 mm \(기준 30 mm 초과\)/);
+  assert.match(findingLines(clear.findings)[0](),/낙하 관통 15.1 mm \(관심 기준 30 mm 초과\)/);
 });
 
 test('nothing loads before a click, a closed panel discards its response, and AI failure keeps the checks',async()=>{

@@ -65,6 +65,13 @@ def test_limits_and_units(value, unit, expected):
     assert statuses([run('drop')], {'dropbase': {'settle_time_s': (0.1, 's'), 'peak_pen': (value, unit)}})['penetration'] == expected
 
 
+@pytest.mark.parametrize('gap,expected', [(-8.5, 'hit'), (-5, 'clear'), (5.6, 'clear')])
+def test_a_gripper_closing_inside_the_surface_is_flagged(gap, expected):
+    results = hints.check_rubrics(RUBRICS, [run('pick', 'a')], {'picka': {'visual_gap_mm': (gap, 'mm')}})
+    [found] = [r for r in results if r['rubric_id'] == 'penetration']
+    assert found['status'] == expected and found['findings'][0]['value'] == gap
+
+
 def test_conditions_and_all_runs():
     spin = lambda condition: ([run('spin', condition)], {'spin'+condition: {'axis_dev_max_deg': (170, 'deg')}})
     assert statuses(*spin('geom_axis_mid'))['axis_deviation'] == 'not_run'   # the middle axis flips on good assets
