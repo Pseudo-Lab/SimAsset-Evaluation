@@ -1,4 +1,4 @@
-import { observationReasonLabels } from '../personal-review-reasons.mjs';
+import { reasonName, useRubrics } from '../personal-review-reasons.mjs';
 import { observationCounts, linkedReasons } from '../observation-filter.mjs';
 import { checkFiles } from './side.mjs';
 import { togglePin, noteKey, renderNote } from './discussion.mjs';
@@ -158,6 +158,7 @@ async function choose(row, resume) {
     const fresh = await bridge.read(row, task.signal);
     if (task.signal.aborted) return;
     shared = fresh.shared;
+    useRubrics(shared.rubrics);
     decision = fresh.decision;
     canRecord = !!fresh.canRecord;
     if (
@@ -475,10 +476,10 @@ function opinion(item) {
   verdict.textContent = label[item.outcome];
   verdict.classList.add(item.outcome);
   row.querySelector('p').textContent = item.memo || '별도 메모가 없습니다.';
-  const tags = (item.reasons ?? []).filter(id => Object.hasOwn(observationReasonLabels, id));
+  const tags = (item.reasons ?? []).filter(reasonName);
   if (tags.length) {
     const tag = document.createElement('small');
-    tag.textContent = tags.map(id => observationReasonLabels[id]).join(' · ');
+    tag.textContent = tags.map(reasonName).join(' · ');
     row.querySelector('p').before(tag);
   }
   const links = row.querySelector('.op-links');
@@ -493,7 +494,7 @@ function opinion(item) {
     if (point.run_id !== run.run_id || !pair || !namedMark(shared, item, point)) continue;
     const target = document.createElement('div');
     const channel = point.artifact_id === verified.v ? '외형' : '충돌';
-    const reasons = linkedReasons(item, point).map(id => observationReasonLabels[id] ?? id);
+    const reasons = linkedReasons(item, point).map(id => reasonName(id) ?? id);
     if (reasons.length) target.textContent = reasons.join(' · ') + ' ';
     target.append(control(channel + ' ' + point.seconds.toFixed(3) + '초', () => openMark(point)));
     if (meeting)
@@ -530,7 +531,7 @@ function renderOpinions() {
     $('opFilter').add(new Option(label[code], code));
   }
   for (const [id, count] of observationCounts(shared.opinions ?? [])) {
-    $('opFilter').add(new Option(observationReasonLabels[id] + ' · ' + count + '명', id));
+    $('opFilter').add(new Option(reasonName(id) + ' · ' + count + '명', id));
   }
   $('opFilter').value = filter;
   if (!$('opFilter').value) $('opFilter').value = filter = 'all';
@@ -608,7 +609,7 @@ function renderOpinions() {
     for (const reason of shared.reasons) {
       const r = shared.runs.find((r) => r.test_type + ':' + r.condition === reason.reason);
       if (r) box.append(control(runLabel(r) + ' · ' + reason.count + '명', () => select(r), 'reason'));
-      else box.insertAdjacentHTML('beforeend', fact(observationReasonLabels[reason.reason] ?? reason.reason, reason.count + '명'));
+      else box.insertAdjacentHTML('beforeend', fact(reasonName(reason.reason) ?? reason.reason, reason.count + '명'));
     }
     box.insertAdjacentHTML(
       'beforeend',

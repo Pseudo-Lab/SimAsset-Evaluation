@@ -97,7 +97,15 @@
 }
 
 .shared-assessment { margin-block: 14px; padding: 16px; border: 1px solid var(--border); background: var(--surface); }
-.shared-assessment > small { display: inline-block; margin: 6px 12px; color: var(--muted); }
-.shared-assessment [role=status]:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr)); gap:16px; border-top:1px solid var(--border); margin-top:12px; padding-top:14px; }
-.shared-assessment strong { display:block; color:var(--text); font-size:14px; }
-.shared-assessment strong + strong { font:13px/1.6 ui-monospace,monospace; margin-top:6px; overflow-wrap:anywhere; color:var(--muted); }
+.shared-assessment > small { display:inline-block; margin:6px 12px; color:var(--muted); }
+.shared-assessment [role=status] { border-top:1px solid var(--border); margin-top:12px; padding-top:12px; }
+.shared-assessment [hidden] { display:none; }
+.shared-assessment p { margin:2px 0; color:var(--muted); font-size:13px; }
+.shared-assessment summary { cursor:pointer; margin-top:8px; color:var(--muted); font-size:13px; }
+.rubric-compare { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:12px; margin-bottom:12px; }
+.rubric-compare > div { padding:12px; border:1px solid var(--border); border-radius:7px; background:var(--raised); }
+.rubric-compare small { color:var(--muted); }
+.rubric-compare strong { display:block; font-size:15px; }
+.rubric-check { display:grid; grid-template-columns:76px minmax(110px,170px) minmax(0,1fr) auto; gap:10px; align-items:center; padding:8px 2px; border-top:1px solid var(--border); }
+.rubric-check .badge { justify-self:start; }
+@media(max-width:700px) { .rubric-check { grid-template-columns:auto 1fr; } .rubric-check > div { grid-column:1/-1; } }

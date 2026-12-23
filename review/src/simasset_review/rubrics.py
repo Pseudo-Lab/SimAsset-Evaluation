@@ -3,7 +3,10 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
 RUBRIC_FILE = Path(__file__).with_name('rubric.json')
+OTHER_REASON = 'other_observation'   # anything no rubric covers yet; needs a memo
 
 
 def load_rubrics(conn):
@@ -12,11 +15,12 @@ def load_rubrics(conn):
     version = data['rubric_version']
     for position, rubric in enumerate(data['rubrics'], 1):
         conn.execute("""INSERT INTO review_rubrics
-            (rubric_version,rubric_id,position,category,name,criterion,threshold,tests,outcome)
-            VALUES (%(version)s,%(rubric_id)s,%(position)s,%(category)s,%(name)s,%(criterion)s,%(threshold)s,%(tests)s,%(outcome)s)
+            (rubric_version,rubric_id,position,category,name,criterion,threshold,tests,outcome,rules)
+            VALUES (%(version)s,%(rubric_id)s,%(position)s,%(category)s,%(name)s,%(criterion)s,%(threshold)s,%(tests)s,%(outcome)s,%(rules)s)
             ON CONFLICT (rubric_version,rubric_id) DO UPDATE SET position=EXCLUDED.position,category=EXCLUDED.category,
             name=EXCLUDED.name,criterion=EXCLUDED.criterion,threshold=EXCLUDED.threshold,tests=EXCLUDED.tests,
-            outcome=EXCLUDED.outcome""", {**rubric, 'version': version, 'position': position})
+            outcome=EXCLUDED.outcome,rules=EXCLUDED.rules""", {**rubric, 'version': version, 'position': position,
+                'rules': Jsonb({key: rubric[key] for key in ('test_types', 'checks')})})
     conn.execute('DELETE FROM review_rubrics WHERE rubric_version=%s AND NOT rubric_id=ANY(%s)',
                  (version, [rubric['rubric_id'] for rubric in data['rubrics']]))
 
@@ -32,6 +36,18 @@ def rubric_options(conn):
     version = json.loads(RUBRIC_FILE.read_text(encoding='utf-8'))['rubric_version']
     return conn.execute("""SELECT rubric_id,name,criterion,outcome FROM review_rubrics
         WHERE rubric_version=%s ORDER BY position""", (version,)).fetchall()
+
+
+def round_rubrics(conn, version):
+    """Rubrics offered as reasons in a round: its own version, or the current file for older rounds."""
+    fields = ('rubric_id', 'category', 'name', 'criterion', 'outcome')
+    if has_rubric_schema(conn):
+        rows = conn.execute("""SELECT rubric_id,category,name,criterion,outcome,to_jsonb(r)->'rules' AS rules
+            FROM review_rubrics r WHERE rubric_version=%s ORDER BY position""", (version,)).fetchall()
+        if rows and all(row['rules'] for row in rows):
+            return [{**{field: row[field] for field in fields}, **row['rules']} for row in rows]
+    data = json.loads(RUBRIC_FILE.read_text(encoding='utf-8'))
+    return [{field: rubric[field] for field in (*fields, 'test_types', 'checks')} for rubric in data['rubrics']]
 
 
 def attach_rubrics(conn, judgments):

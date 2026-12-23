@@ -160,6 +160,8 @@ CREATE TABLE IF NOT EXISTS review_rubrics (
  outcome text NOT NULL CHECK(outcome IN ('pass','fail')),
  PRIMARY KEY(rubric_version, rubric_id)
 );
+-- Numeric checks and related test types from rubric.json, kept per version so a round keeps its own rules.
+ALTER TABLE review_rubrics ADD COLUMN IF NOT EXISTS rules jsonb NOT NULL DEFAULT '{}';
 -- Which rubrics a confirmed asset judgment matched. The judgment row itself stays unchanged.
 CREATE TABLE IF NOT EXISTS asset_judgment_rubrics (
  judgment_id uuid NOT NULL REFERENCES asset_judgments ON DELETE CASCADE,

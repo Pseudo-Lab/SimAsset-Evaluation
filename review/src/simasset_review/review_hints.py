@@ -1,4 +1,8 @@
-"""Opt-in assessment of a numeric criterion after publication. No vote is recorded."""
+"""Rubric checks for a closed round, with an optional AI summary. No vote or decision is recorded.
+
+The server decides which rubrics match, using the rules stored with the rubric. The AI only words
+the result and picks the main reason among the matches, so the two cannot disagree.
+"""
 from functools import lru_cache
 import json
 import math
@@ -6,117 +10,148 @@ import os
 from threading import Lock
 from urllib.request import Request, urlopen
 
-from fastapi import HTTPException
-
 from .independent_reviews import check_frozen_run_metadata
 
-# No user-supplied text, names, paths or IDs are sent to the provider.
-CHECKS = {
-    'drop': ('first_contact_s', 'bounce_height_mm', 'peak_pen'),
-    'settle': ('settle_time_s', 'jitter', 'amplitude'),
-    'incline': ('mu_k_eff', 'mode_match', 'peak_pen'),
-    'spin': ('axis_dev_max_deg', 'axis_dev_final_deg'),
-    'probe': ('probe_depth', 'probe_floor_gap'),
-    'pick': ('lift_slip_mm', 'grip_pen_mm', 'transport_slip_mm'),
-}
-UNITS = {'', 'mm', 'mm/s', 's', 'deg', 'bool', 'ratio', '1'}
+DEFAULT_MODEL = 'gpt-6-luna'
+MAX_REQUESTS = 250
+MAX_TEXT = 200
+OPERATORS = {'>': lambda value, limit: value > limit, '<': lambda value, limit: value < limit,
+             '=': lambda value, limit: value == limit}
 _lock = Lock()
 _requests = 0
 
 
 def enabled():
-    return os.getenv('SIMASSET_AI_HINTS') == '1' and bool(os.getenv('SIMASSET_HINT_API_KEY','').strip())
+    return os.getenv('SIMASSET_AI_HINTS') == '1' and bool(os.getenv('SIMASSET_HINT_API_KEY', '').strip())
 
 
-# Only one confirmed time limit. Pick thresholds remain v2 proposals.
-LIMITS = {
-    ('settle_time_s', 's'): 8,
-    ('grip_pen_mm', 'mm'): 5,
-    ('lift_slip_mm', 'mm'): 5,
-    ('transport_slip_mm', 'mm'): 5,
-}
+def check_rule(rule, runs, metrics):
+    """Return (runs that had data, findings). 'missing' matches completed runs without the metric."""
+    seen, found = [], []
+    for run in runs:
+        if run['test_type'] not in rule['tests'] or run['condition'] not in rule.get('conditions', [run['condition']]):
+            continue
+        value, unit = metrics.get(run['run_id'], {}).get(rule['metric'], (None, None))
+        finding = {field: run[field] for field in ('run_id', 'test_type', 'condition', 'seed')} | {
+            'label': rule['label'], 'metric': rule['metric'], 'op': rule['op'], 'value': value, 'unit': unit, 'limit': rule.get('value')}
+        if rule['op'] == 'missing':
+            seen.append(finding)
+            if value is None:
+                found.append(finding)
+        elif value is not None and unit == rule.get('unit', unit):
+            seen.append(finding)
+            if OPERATORS[rule['op']](abs(value), rule['value']):
+                found.append(finding)
+    if rule.get('all_runs') and len(found) != len(seen):
+        found = []
+    return seen, found
 
 
-def assess(sample):
-    limit = LIMITS.get((sample['metric'], sample['unit']))
-    if limit is None or sample['value'] < 0:
-        return 'insufficient'
-    return 'exceeds' if sample['value'] > limit else 'within'
+def check_rubrics(rubrics, runs, metrics):
+    """Status per rubric: hit, clear, not_run (no usable result) or video (no numeric rule)."""
+    completed = [run for run in runs if run['execution_status'] == 'completed']
+    results = []
+    for rubric in rubrics:
+        seen, found = [], []
+        for rule in rubric['checks']:
+            rule_seen, rule_found = check_rule(rule, completed, metrics)
+            seen += rule_seen
+            found += rule_found
+        if not rubric['checks']:
+            status = 'video'
+        else:
+            status = 'hit' if found else 'clear' if seen else 'not_run'
+        # For a clear rubric, show the values closest to a limit.
+        nearest = {}
+        for item in seen:
+            if item['op'] == '>' and (item['metric'] not in nearest or abs(item['value']) > abs(nearest[item['metric']]['value'])):
+                nearest[item['metric']] = item
+        results.append({field: rubric[field] for field in ('rubric_id', 'name', 'criterion')} |
+                       {'status': status, 'findings': found or list(nearest.values())})
+    return results
+
+
+def output_texts(data):
+    for item in data['output']:
+        for part in item.get('content') or []:
+            if part.get('type') == 'output_text':
+                yield part['text']
 
 
 @lru_cache(maxsize=256)
-def select_measurement(payload):
+def summarize(payload, model):
     global _requests
-    if _requests >= 250:
-        raise HTTPException(429, 'Hint limit reached')
-    _requests += 1
-    samples = json.loads(payload)
-    priority = ['exceeds', 'within', 'insufficient']
-    group = min(map(assess, samples), key=priority.index)
-    candidates = {str(i): sample for i, sample in enumerate(samples) if assess(sample) == group}
+    with _lock:
+        if _requests >= MAX_REQUESTS:
+            raise ValueError('request limit')
+        _requests += 1
+    ids = [rubric['rubric_id'] for rubric in json.loads(payload)]
+    fields = {'main_rubric': {'type': 'string', 'enum': ids}, 'summary': {'type': 'string'}, 'look_for': {'type': 'string'}}
     body = {
-        'model': 'gpt-4.1-mini', 'store': False, 'max_output_tokens': 48,
-        'instructions': ('Select the single measurement most useful for inspecting physical simulation '
-                         'evidence. Prefer unusually large deviations or borderline values. Return its exact '
-                         'key. The application computes all threshold comparisons.'),
-        'text': {'format': {'type': 'json_schema', 'name': 'metric_review', 'strict': True,
+        'model': model, 'store': False, 'max_output_tokens': 2000, 'reasoning': {'effort': 'low'},
+        'instructions': ('The input lists rubrics that a simulation asset matched, with the measurements the server '
+                         'compared. A null value means the object did not come to rest within the time limit. '
+                         'Pick the rubric that best explains the problem as main_rubric. Write summary as one short '
+                         'Korean sentence that only restates the given measurements, and look_for as one short Korean '
+                         'sentence on what a reviewer should check in the video. Do not decide pass or fail, guess '
+                         'causes, or mention anything that is not in the input.'),
+        'text': {'format': {'type': 'json_schema', 'name': 'rubric_summary', 'strict': True,
                             'schema': {'type': 'object', 'additionalProperties': False,
-                                       'properties': {'index': {'type': 'string', 'enum': list(candidates)}},
-                                       'required': ['index']}}},
-        'input': json.dumps(candidates),
+                                       'properties': fields, 'required': list(fields)}}},
+        'input': payload,
     }
-    req = Request('https://api.openai.com/v1/responses', data=json.dumps(body).encode(),
-                  headers={'Content-Type':'application/json',
-                           'Authorization':'Bearer '+os.environ['SIMASSET_HINT_API_KEY']})
-    with urlopen(req, timeout=8) as response:
+    request = Request('https://api.openai.com/v1/responses', data=json.dumps(body).encode(),
+                      headers={'Content-Type': 'application/json',
+                               'Authorization': 'Bearer '+os.environ['SIMASSET_HINT_API_KEY'].strip()})
+    with urlopen(request, timeout=20) as response:
         data = json.load(response)
     if data['status'] != 'completed':
-        raise ValueError
-    answer, = [part['text'] for item in data['output'] for part in item.get('content', [])
-               if part['type']=='output_text']
-    result = json.loads(answer)
-    if (not isinstance(result, dict) or set(result) != {'index'}
-            or not isinstance(result['index'], str) or result['index'] not in candidates):
-        raise ValueError
-    return int(result['index'])
+        raise ValueError('incomplete response')
+    # Some models add an extra message, so take the first one that fits the schema.
+    for text in output_texts(data):
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            continue
+        if (isinstance(answer, dict) and set(answer) == set(fields) and answer['main_rubric'] in ids
+                and all(isinstance(value, str) and value.strip() for value in answer.values())):
+            return {key: value.strip()[:MAX_TEXT] for key, value in answer.items()}
+    raise ValueError('unusable response')
+
+
+def ai_summary(results):
+    """The AI part of the comparison. Any failure leaves the server checks as they are."""
+    if not enabled():
+        return {'status': 'off'}
+    hits = [rubric for rubric in results if rubric['status'] == 'hit']
+    if not hits:
+        return {'status': 'no_match'}
+    # No asset names, IDs, paths, opinions or memos are sent.
+    payload = json.dumps([{
+        **{field: rubric[field] for field in ('rubric_id', 'name', 'criterion')},
+        'measurements': [{key: item[key] for key in ('label', 'test_type', 'condition', 'value', 'unit', 'limit')}
+                         for item in rubric['findings'][:8]],
+    } for rubric in hits], ensure_ascii=False)
+    try:
+        return {'status': 'ok', **summarize(payload, os.getenv('SIMASSET_HINT_MODEL', '').strip() or DEFAULT_MODEL)}
+    except (ValueError, KeyError, TypeError, OSError):
+        return {'status': 'unavailable'}
 
 
 def hint(settings, variant_id, assignment):
-    if not assignment or not assignment.get('closed_at') or not assignment['history']:
-        raise HTTPException(409, 'Closed round and prior submission required')
-    if not enabled():
-        raise HTTPException(503, 'Hints disabled')
-    runs = {r['run_id']:r for r in assignment['runs']
-            if r['execution_status']=='completed' and r['test_type'] in CHECKS}
     with settings.connect() as conn:
         check_frozen_run_metadata(conn, variant_id, assignment)
         rows = conn.execute('''SELECT run_id::text,metric_name,raw_value,raw_unit
             FROM run_metrics JOIN metric_definitions USING(metric_id)
-            WHERE run_id=ANY(%s::uuid[]) AND valid AND metric_value IS NOT NULL
-            ORDER BY metric_name,run_id''', (list(runs),)).fetchall()
-    samples = []
+            WHERE run_id=ANY(%s::uuid[]) AND valid AND metric_value IS NOT NULL''',
+            ([run['run_id'] for run in assignment['runs']],)).fetchall()
+    metrics = {}
     for row in rows:
-        run = runs[row['run_id']]
-        name, unit = row['metric_name'], row['raw_unit']
-        if name not in CHECKS[run['test_type']] or unit not in UNITS:
-            continue
         try:
             value = float(row['raw_value'])
-        except (ValueError, TypeError):
+        except ValueError:
             continue
         if math.isfinite(value):
-            samples.append(dict(test=run['test_type'], metric=name, value=value, unit=unit,
-                                run_id=row['run_id'], seed=run['seed'], condition=run['condition']))
-        if len(samples) == 48:
-            break
-    if not samples:
-        raise HTTPException(422, 'No eligible measurements')
-    payload = json.dumps([{k:s[k] for k in ('test','metric','value','unit')} for s in samples])
-    try:
-        with _lock:
-            selected = samples[select_measurement(payload)]
-        return {**selected, 'assessment': assess(selected),
-                'limit': LIMITS.get((selected['metric'], selected['unit'])),
-                'sample_count': len(samples)}
-    except (ValueError, KeyError, TypeError, OSError, IndexError):
-        raise HTTPException(502, 'Hint unavailable') from None
+            metrics.setdefault(row['run_id'], {})[row['metric_name']] = value, row['raw_unit']
+    results = check_rubrics(assignment['rubrics'], assignment['runs'], metrics)
+    return {'rubrics': results, 'ai': ai_summary(results)}

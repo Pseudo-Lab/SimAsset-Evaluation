@@ -56,15 +56,16 @@ def test_personal_observations_keep_explicit_scene_links_and_prior_revisions(dat
     bob = choose(client, B, browser='2'*32)
     fixed = client.get(path, headers=alice).json()['assignment']['runs'][0]
     files = {file['filename']: file['artifact_id'] for file in fixed['artifacts']}
-    point = {'reason':'gap_blocked', 'run_id':fixed['run_id'], 'artifact_id':files['timeseries.csv'], 'seconds':0}
-    second = {**point, 'reason':'persistent_motion', 'seconds':0.002}
-    fields = {'reasons':['gap_blocked','persistent_motion'], 'memo':'관찰 메모', 'reason_evidence':[point, second]}
+    point = {'reason':'gap_filled', 'run_id':fixed['run_id'], 'artifact_id':files['timeseries.csv'], 'seconds':0}
+    second = {**point, 'reason':'not_settling', 'seconds':0.002}
+    fields = {'reasons':['gap_filled','not_settling'], 'memo':'관찰 메모', 'reason_evidence':[point, second]}
     for links, status in (([{**point, 'run_id':str(uuid4())}], 409),
                           ([{**point, 'artifact_id':files['meta.json']}], 409),
-                          ([{**point, 'reason':'rotation_axis_deviation'}], 422),
+                          ([{**point, 'reason':'axis_deviation'}], 422),
                           ([point, point], 422)):
         submit(client, path, alice, manifest, expected=status, **{**fields, 'reason_evidence':links})
     submit(client, path, alice, manifest, expected=422, reasons=['other_observation'], memo='  ')
+    submit(client, path, alice, manifest, expected=409, reasons=['no_such_rubric'], memo='메모')
     stored = database.state/'objects'/run['bundle_sha256']/'timeseries.csv'
     original = stored.read_bytes()
     try:
@@ -81,18 +82,39 @@ def test_personal_observations_keep_explicit_scene_links_and_prior_revisions(dat
     assert history[0]['reason_evidence'] == [point, {**second, 'seconds':None}]
     assert history[1]['reason_evidence'] == [point, second]
     assert history[0]['outcome'] == 'pass' and history[0]['memo'] == '관찰 메모'
-    submit(client, path, bob, manifest, reasons=['mass_uncertain'])
+    submit(client, path, bob, manifest, reasons=['mass_only'])
     shared_path = variant+'/shared-review'
     params = {'round_id':manifest['round_id']}
     result = client.get(shared_path, params=params, headers=alice).json()
     assert 'opinions' not in result
     assert {scene['seconds']:scene['reasons'] for scene in result['scenes']} == {
-        0:['gap_blocked'], None:['persistent_motion'],
+        0:['gap_filled'], None:['not_settling'],
     }
     close_round(database, manifest['round_id'])
     opinions = client.get(shared_path, params=params, headers=alice).json()['opinions']
     assert next(opinion for opinion in opinions if opinion['reviewer_id']==A)['reason_evidence'] == history[0]['reason_evidence']
     assert next(opinion for opinion in opinions if opinion['reviewer_id']==B)['reason_evidence'] == []
+
+
+def test_main_reason_order_and_the_rounds_own_rubric(database, client, case):
+    variant, path, run, manifest = case
+    configure(database, ROSTER)
+    with database.connect() as conn:   # a round keeps its rubric after the file moves on
+        conn.execute('''INSERT INTO review_rubrics(rubric_version,rubric_id,position,category,name,criterion,threshold,tests,outcome,rules)
+            VALUES ('old-test','old_rule',1,'형상','옛 루브릭','옛 기준','없음','낙하','fail','{"test_types":["drop"],"checks":[]}')''')
+    manifest = {**manifest, 'rubric_version': 'old-test'}
+    open_round(database, manifest)
+    alice = choose(client)
+    offered = client.get(path, headers=alice).json()['assignment']['rubrics']
+    assert offered == [{'rubric_id':'old_rule', 'category':'형상', 'name':'옛 루브릭', 'criterion':'옛 기준',
+                        'outcome':'fail', 'test_types':['drop'], 'checks':[]}]
+    submit(client, path, alice, manifest, expected=409, reasons=['not_settling'], memo='메모')
+    condition = f"{run['test_type']}:{run['config']['condition']}"
+    first = submit(client, path, alice, manifest, reasons=['old_rule', condition])
+    # Changing only the main reason is a new revision.
+    submit(client, path, alice, manifest, reasons=[condition, 'old_rule'], supersedes_review_id=first['review_id'])
+    history = client.get(path, headers=alice).json()['assignment']['history']
+    assert [entry['reasons'] for entry in history] == [[condition, 'old_rule'], ['old_rule', condition]]
 
 
 def test_review_starts_off_and_active_round_only_exposes_my_reviews(database, client, case):

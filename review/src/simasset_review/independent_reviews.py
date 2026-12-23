@@ -10,10 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import ArtifactIntegrityError, recheck_verified_artifacts, verify_frozen_artifacts
 from .bundle import uid
 from .reviewers import InvalidSession, enabled
+from .rubrics import OTHER_REASON, round_rubrics
 
 ROUND_ID_PATTERN = r'^[a-z0-9][a-z0-9_-]{0,63}$'
 TIMESERIES_CHANNELS = {'timeseries.csv': 'asset', 'timeseries_probe.csv': 'probe', 'timeseries_pick.csv': 'pick'}
 OUTCOMES = ('pass', 'fail', 'inconclusive')
+# Reasons from before the rubric; saved drafts and older rounds may still hold them.
+LEGACY_REASONS = {'penetration', 'stability', 'motion', 'cavity', 'pick'}
 MAX_EVIDENCE_SECONDS = 86400
 
 
@@ -386,7 +389,7 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
                        coalesce(to_jsonb(p)->'reason_evidence', '[]') AS reason_evidence, supersedes_review_id, submitted_at
                     FROM personal_asset_reviews p WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
                     ORDER BY revision DESC''', (info['round_id'], variant_id, reviewer)).fetchall()
-                assignment = {**info, 'history': history}
+                assignment = {**info, 'history': history, 'rubrics': round_rubrics(conn, info['rubric_version'])}
         if round_id and not assignment:
             raise ReviewUnavailable
         return {'active': bool(active), 'assignment': assignment}
@@ -713,6 +716,9 @@ def read_shared_detail(settings, variant_id, round_id, selection, *, summary=Fal
         limit=1, include_evidence=not summary)
     if cases:
         target, result = cases[0]
+        if 'outcomes' in result and not summary:
+            with settings.connect() as conn:
+                result['rubrics'] = round_rubrics(conn, target['rubric_version'])
         return {key: target[key] for key in ('round_id', 'asset', 'asset_hash', 'rubric_version')} | result
     if summary:
         return {'status': 'evaluating'}
@@ -765,6 +771,9 @@ def save_personal_review(settings, variant_id, selection, data):
         conditions = {condition_reason(run) for run in runs if run.get('execution_status') == 'completed'}
         if any(':' in reason and reason not in conditions for reason in data.reasons):
             raise ValueError('사유는 이 회차에서 실행된 검사 조건에서만 고를 수 있습니다.')
+        known = {rubric['rubric_id'] for rubric in round_rubrics(conn, target['rubric_version'])}
+        if any(':' not in reason and reason not in known | LEGACY_REASONS | {OTHER_REASON} for reason in data.reasons):
+            raise ValueError('사유는 이 회차의 루브릭에서만 고를 수 있습니다.')
         check_frozen_run_metadata(conn, variant_id, target)
         columns = {row['attname'] for row in conn.execute("""SELECT attname FROM pg_attribute
             WHERE attrelid='personal_asset_reviews'::regclass

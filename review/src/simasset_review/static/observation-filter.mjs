@@ -1,10 +1,10 @@
-import {observationReasonLabels} from './personal-review-reasons.mjs';
+import {reasonName} from './personal-review-reasons.mjs';
 
 export function observationCounts(opinions) {
   const counts=new Map();
   for(const item of opinions)
     for(const key of new Set(item.reasons||[]))
-      if(Object.hasOwn(observationReasonLabels,key))counts.set(key,(counts.get(key)||0)+1);
+      if(reasonName(key))counts.set(key,(counts.get(key)||0)+1);
   return [...counts].sort((a,b)=>b[1]-a[1]);
 }
 

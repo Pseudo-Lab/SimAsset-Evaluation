@@ -76,6 +76,7 @@ services:
       OPENAI_API_KEY: ${SIMASSET_CASE_API_KEY:-}
       SIMASSET_AI_HINTS: ${SIMASSET_AI_HINTS:-0}
       SIMASSET_HINT_API_KEY: ${SIMASSET_HINT_API_KEY:-}
+      SIMASSET_HINT_MODEL: ${SIMASSET_HINT_MODEL:-}
     restart: unless-stopped
     command: ["simasset-review", "serve"]
     depends_on:

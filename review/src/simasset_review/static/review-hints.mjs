@@ -1,69 +1,92 @@
 import {testLabel,conditionLabel} from './view-model.mjs';
-import {setText} from './i18n.mjs';
+import {m,setText} from './i18n.mjs';
 
-const local = (ko,en) => () => document.documentElement.lang === 'en' ? en : ko;
-const prompts = {
-  drop: local('첫 접촉 전후에 물체가 놓인 높이와 튀어 오르는 장면을 비교해 보세요.', 'Compare the initial height with the first contact and rebound.'),
-  incline: local('빗면에서 미끄러짐과 구름이 바뀌는 구간이 있나요?', 'Does the object switch between sliding and rolling?'),
-  settle: local('마지막 구간에서도 떨림이나 이동이 이어지나요?', 'Is there still movement or vibration near the end?'),
-  spin: local('회전축이 처음 방향에서 벗어나는 순간을 찾아보세요.', 'Check when the rotation axis departs from its initial direction.'),
-  pick: local('들어 올릴 때와 옮길 때 집게와 물체 사이가 달라지나요?', 'Compare the gripper gap during lift and transport.'),
-  probe: local('탐침이 들어간 깊이와 실제 빈 공간을 비교해 보세요.', 'Compare the probe depth with the visible opening.'),
-};
+const labels={hit:['걸림','fail'],video:['영상 확인','inconclusive'],clear:['안 걸림','pass'],not_run:['결과 없음','']};
+const outcomes={pass:'통과',fail:'불통과',inconclusive:'보류'};
 
-export function mountHint(host,load,counts={},team,openRun) {
-  const toggle=document.createElement('button'), body=document.createElement('div');
-  toggle.type='button';
-  body.className='hint';body.setAttribute('role','status');
+function node(tag,text,cls){
+  const element=document.createElement(tag);
+  if(text!==undefined)setText(element,text);
+  if(cls)element.className=cls;
+  return element;
+}
+const short=value=>String(Number(value.toPrecision(3)));
+
+// "빗면 검사 · 기본 자세, 90° 돌려 놓기: 제한 시간 안에 멈춘 기록 없음" — the wording comes from the rubric file.
+export function findingLines(findings) {
+  const groups=new Map();
+  for(const item of findings){
+    const value=['>','<'].includes(item.op)?` ${short(item.value)} ${item.unit}`:'';
+    const limit=value?m(item.op==='>'?' (기준 {limit} {unit} 초과)':' (기준 {limit} {unit} 미만)',{limit:item.limit,unit:item.unit}):'';
+    const key=JSON.stringify([item.test_type,item.label,value]);
+    if(!groups.has(key))groups.set(key,{...item,value,limit,conditions:new Set()});
+    groups.get(key).conditions.add(item.condition||null);
+  }
+  return [...groups.values()].map(({test_type,label,value,limit,conditions})=>()=>[
+    m(testLabel(test_type))(),' · ',[...conditions].map(condition=>m(conditionLabel(condition))()).join(', '),
+    ': ',m(label)(),value,limit&&limit()].join(''));
+}
+
+function rubricRow(rubric,openRun){
+  const [label,style]=labels[rubric.status],row=node('div',undefined,'rubric-check'),text=node('div');
+  const lines=findingLines(rubric.findings);
+  if(lines.length)for(const line of lines)text.append(node('p',line));
+  else text.append(node('p',m(rubric.criterion)));
+  row.append(node('span',m(label),'badge '+style),node('strong',m(rubric.name)),text);
+  if(rubric.status==='hit'){
+    const open=node('button',m('근거 실행 보기'));open.type='button';
+    open.onclick=()=>openRun(rubric.findings[0].run_id);row.append(open);
+  }
+  return row;
+}
+
+function comparison(result,{outcomes:counts={},team}){
+  const box=node('div',undefined,'rubric-compare'),human=node('div'),ai=node('div');
+  human.append(node('small',m('팀 결론')),node('strong',m(outcomes[team?.outcome]??'미확정')));
+  if(team?.rubrics?.length)human.append(node('p',team.rubrics.join(', ')));
+  human.append(node('p',m('개인 평가 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}',{pass:0,fail:0,inconclusive:0,...counts})));
+  box.append(human);
+  if(result.ai.status==='off')return box;
+  ai.append(node('small',m('AI 의견 · 주된 사유')));
+  if(result.ai.status==='ok'){
+    ai.append(node('strong',m(result.rubrics.find(rubric=>rubric.rubric_id===result.ai.main_rubric).name)),
+      node('p',result.ai.summary),node('p',m('영상에서 볼 점: {text}',{text:result.ai.look_for})));
+  }else ai.append(node('p',m(result.ai.status==='no_match'
+    ?'수치로 걸린 루브릭이 없어 AI에 보내지 않았습니다.':'AI 의견을 불러오지 못했습니다. 아래 점검 결과는 그대로 볼 수 있습니다.')));
+  box.append(ai);return box;
+}
+
+export function mountRubricChecks(host,load,{ai=false,outcomes:counts,team,openRun}={}){
+  const toggle=document.createElement('button'),body=document.createElement('div');
+  toggle.type='button';body.setAttribute('role','status');
+  const title=m(ai?'AI 의견 비교':'루브릭별 점검');
   const state=open=>{
     toggle.setAttribute('aria-expanded',String(open));
-    setText(toggle,open?local('AI 의견 접기 ▴','Hide AI comparison ▴'):local('AI 의견 비교 ▾','Compare AI assessment ▾'));
-    body.hidden=!open;
+    setText(toggle,()=>title()+(open?' ▴':' ▾'));body.hidden=!open;
   };
   state(false);
   let pending;
   toggle.onclick=async()=>{
     if(!body.hidden){state(false);pending?.abort();pending=null;return;}
     state(true);
-
     const task=pending=new AbortController();
-    setText(body,local('측정값을 살펴보고 있습니다.','Checking measurements…'));
+    body.replaceChildren(node('p',m('측정값을 살펴보고 있습니다.')));
     try{
-      const data=await load(task.signal);
+      const result=await load(task.signal);
       if(pending!==task||!host.isConnected)return;
-      const heading=document.createElement('strong'), question=document.createElement('p');
-      const context=document.createElement('p');
-      setText(context,()=>[local(testLabel(data.test),data.test)(),local(conditionLabel(data.condition),data.condition)(),
-        'seed '+data.seed].join(' · '));
-      heading.textContent=data.metric+' = '+data.value+' '+data.unit;
-      setText(question,prompts[data.test]);
-      const human=document.createElement('div'), ai=document.createElement('div');
-      const title=document.createElement('strong'),summary=document.createElement('p');
-      const label={pass:local('통과','Pass'),fail:local('불통과','Fail'),inconclusive:local('보류','Hold')};
-      const decision=label[team]??local('미확정','Pending');
-      setText(title,()=>local('팀 결론 · ','Team decision · ')()+decision());
-      setText(summary,()=>Object.entries(label).map(([key,name])=>name()+' '+(counts[key]??0)).join('   ·   '));
-      human.append(title,summary);
-      const observation=document.createElement('strong');
-      const threshold=data.unit==='s'?local('정지 시간 기준','Settling limit'):local('집기 기준안','Draft grasp limit');
-      const verdict=data.assessment==='exceeds'?local('초과','exceeded'):local('이내','met');
-      setText(observation,()=>data.assessment==='insufficient'
-        ?local('AI 의견 · 수치만으로 판단하기 어렵습니다','AI · Insufficient numeric evidence')()
-        :'AI · '+threshold()+' '+data.limit+' '+data.unit+' '+verdict());
-      const link=document.createElement('button');
-      link.type='button';
-      setText(link,local('근거 실행 보기','View source run'));
-      link.onclick=()=>openRun(data.run_id);
-      ai.append(observation,heading,context,question,link);
-      body.replaceChildren(human,ai);
-    }catch(error){
+      const by=status=>result.rubrics.filter(rubric=>rubric.status===status);
+      const rows=status=>by(status).map(rubric=>rubricRow(rubric,openRun));
+      const video=node('details'),rest=node('details');
+      video.append(node('summary',m('영상으로 확인할 루브릭 {count}개',{count:by('video').length})),...rows('video'));
+      rest.append(node('summary',m('안 걸림 {clear}개 · 결과 없음 {none}개',{clear:by('clear').length,none:by('not_run').length})),...rows('clear'),...rows('not_run'));
+      body.replaceChildren(comparison(result,{outcomes:counts,team}),
+        ...(by('hit').length?rows('hit'):[node('p',m('수치로 걸린 루브릭이 없습니다.'))]),video,rest);
+    }catch{
       if(pending!==task)return;
-      setText(body,error.status===422?local('참고할 측정값이 없습니다.','No measurements available.'):
-        local('AI 의견을 불러오지 못했습니다. 팀 결론은 그대로입니다.','Assessment unavailable. The team decision is unchanged.'));
+      body.replaceChildren(node('p',m('점검 결과를 불러오지 못했습니다. 팀 결론은 그대로입니다.')));
     }
   };
-  const note=document.createElement('small');
-  setText(note,local('열면 검사명·지표·수치·단위만 OpenAI로 보냅니다. 영상은 직접 확인해 주세요.',
-    'Only tests, metrics, values and units go to OpenAI on request. Review footage separately.'));
-  host.append(toggle,note,body);
+  host.append(toggle,node('small',m(ai
+    ?'열면 걸린 루브릭의 이름·기준과 관련 측정값만 OpenAI로 보냅니다. 팀 결론은 바뀌지 않습니다.'
+    :'저장된 측정값을 루브릭 기준과 비교합니다. 팀 결론은 바뀌지 않습니다.')),body);
 }
