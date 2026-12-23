@@ -21,6 +21,7 @@ export const words = {
   semanticOption: ['질문에 의미 검색 사용', 'Use semantic search for submitted questions'],
   semanticActive: ['키워드 · 의미 검색', 'Keyword + semantic search'],
   semanticDisabled: ['키워드 검색', 'Keyword search'],
+  semanticKeyRejected: ['키워드 검색 · OpenAI 키 만료 또는 거부', 'Keyword search · OpenAI key expired or rejected'],
   semanticUnavailable: ['키워드 검색 · 의미 모델 미사용', 'Keyword search · semantic model unavailable'],
   clarification: ['어떤 실패를 찾고 있나요?', 'Which kind of failure are you looking for?'],
   recordedTeamOutcome: ['이 에셋의 팀 판정 · {outcome}', 'Recorded team outcome for this asset · {outcome}'],

@@ -44,5 +44,9 @@ test('nothing loads before a click, a closed panel discards its response, and AI
   const failed=toggle.onclick();
   finish(result({status:'unavailable'}));await failed;
   assert.match(body.all,/AI 의견을 불러오지 못했습니다/);assert.match(body.all,/멈춘 기록 없음/);
-  assert.equal(calls,3);
+  await toggle.onclick();
+  const expired=toggle.onclick();
+  finish(result({status:'key_rejected'}));await expired;
+  assert.match(body.all,/키가 만료되었거나 거부/);assert.match(body.all,/멈춘 기록 없음/);
+  assert.equal(calls,4);
 });

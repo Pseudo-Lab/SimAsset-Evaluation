@@ -5,9 +5,11 @@ the result and picks the main reason among the matches, so the two cannot disagr
 """
 from functools import lru_cache
 import json
+import logging
 import math
 import os
 from threading import Lock
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .independent_reviews import check_frozen_run_metadata
@@ -15,6 +17,12 @@ from .independent_reviews import check_frozen_run_metadata
 DEFAULT_MODEL = 'gpt-6-luna'
 MAX_REQUESTS = 250
 MAX_TEXT = 200
+# The names reviewers see (view-model.mjs), so the AI sentence uses the same words.
+TEST_LABELS = {'probe': '홈 검사', 'incline': '빗면 검사', 'settle': '가만히 두기', 'drop': '떨어뜨리기',
+               'spin': '스핀 검사', 'pick': '집어 옮기기'}
+CONDITION_LABELS = {'decomposed': '볼록 분해', 'single_hull': '단일 볼록체', 'ramp45deg': '45° 빗면',
+                    'base': '기본 자세', 'yaw90': '90° 돌려 놓기', 'tilt30': '30° 기울여 놓기',
+                    'geom_axis_min': '최소 관성축 회전', 'geom_axis_mid': '중간 관성축 회전', 'geom_axis_max': '최대 관성축 회전'}
 OPERATORS = {'>': lambda value, limit: value > limit, '<': lambda value, limit: value < limit,
              '=': lambda value, limit: value == limit}
 _lock = Lock()
@@ -91,10 +99,12 @@ def summarize(payload, model):
         'model': model, 'store': False, 'max_output_tokens': 2000, 'reasoning': {'effort': 'low'},
         'instructions': ('The input lists rubrics that a simulation asset matched, with the measurements the server '
                          'compared. A null value means the object did not come to rest within the time limit. '
-                         'Pick the rubric that best explains the problem as main_rubric. Write summary as one short '
-                         'Korean sentence that only restates the given measurements, and look_for as one short Korean '
-                         'sentence on what a reviewer should check in the video. Do not decide pass or fail, guess '
-                         'causes, or mention anything that is not in the input.'),
+                         'Pick the rubric that best explains the problem as main_rubric. Write summary as one short, '
+                         'natural Korean sentence that only restates the given measurements, and look_for as one short '
+                         'Korean sentence telling the reviewer which movement to watch in the video, without repeating '
+                         'summary. Both end in the polite -습니다 or -세요 form. Copy the test and condition names exactly '
+                         'as given and use no English words except units. Do not decide pass or fail, guess causes, or '
+                         'mention anything that is not in the input.'),
         'text': {'format': {'type': 'json_schema', 'name': 'rubric_summary', 'strict': True,
                             'schema': {'type': 'object', 'additionalProperties': False,
                                        'properties': fields, 'required': list(fields)}}},
@@ -129,11 +139,18 @@ def ai_summary(results):
     # No asset names, IDs, paths, opinions or memos are sent.
     payload = json.dumps([{
         **{field: rubric[field] for field in ('rubric_id', 'name', 'criterion')},
-        'measurements': [{key: item[key] for key in ('label', 'test_type', 'condition', 'value', 'unit', 'limit')}
+        'measurements': [{'test': TEST_LABELS.get(item['test_type'], item['test_type']),
+                          'condition': CONDITION_LABELS.get(item['condition'], item['condition']),
+                          **{key: item[key] for key in ('label', 'value', 'unit', 'limit')}}
                          for item in rubric['findings'][:8]],
     } for rubric in hits], ensure_ascii=False)
     try:
         return {'status': 'ok', **summarize(payload, os.getenv('SIMASSET_HINT_MODEL', '').strip() or DEFAULT_MODEL)}
+    except HTTPError as error:
+        if error.code not in (401, 403):
+            return {'status': 'unavailable'}
+        logging.getLogger('uvicorn.error').warning('OpenAI rejected SIMASSET_HINT_API_KEY (%s); showing rubric checks only', error.code)
+        return {'status': 'key_rejected'}
     except (ValueError, KeyError, TypeError, OSError):
         return {'status': 'unavailable'}
 

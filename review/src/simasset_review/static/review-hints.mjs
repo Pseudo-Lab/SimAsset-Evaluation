@@ -51,7 +51,9 @@ function comparison(result,{outcomes:counts={},team}){
   if(result.ai.status==='ok'){
     ai.append(node('strong',m(result.rubrics.find(rubric=>rubric.rubric_id===result.ai.main_rubric).name)),
       node('p',result.ai.summary),node('p',m('영상에서 볼 점: {text}',{text:result.ai.look_for})));
-  }else ai.append(node('p',m(result.ai.status==='no_match'
+  }else if(result.ai.status==='key_rejected')ai.append(node('span',m('확인 필요'),'badge inconclusive'),
+    node('p',m('OpenAI 키가 만료되었거나 거부되어 AI 의견을 만들지 못했습니다. 운영자에게 새 키를 요청해 주세요. 아래 점검 결과는 그대로 볼 수 있습니다.')));
+  else ai.append(node('p',m(result.ai.status==='no_match'
     ?'수치로 걸린 루브릭이 없어 AI에 보내지 않았습니다.':'AI 의견을 불러오지 못했습니다. 아래 점검 결과는 그대로 볼 수 있습니다.')));
   box.append(ai);return box;
 }

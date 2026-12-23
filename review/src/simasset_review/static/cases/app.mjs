@@ -328,7 +328,7 @@ function drawConditions() {
   }
   const mode = document.createElement('span');
   mode.className = 'mode';
-  const statuses = { active: 'semanticActive', disabled: 'semanticDisabled', unavailable: 'semanticUnavailable' };
+  const statuses = { active: 'semanticActive', disabled: 'semanticDisabled', unavailable: 'semanticUnavailable', key_rejected: 'semanticKeyRejected' };
   mode.textContent = text(statuses[searchResult.semantic_status] || 'semanticDisabled');
   host.append(mode);
   if (recordedOutcome) {

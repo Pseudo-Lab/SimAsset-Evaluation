@@ -187,6 +187,8 @@ export const english = {
   'AI 의견 · 주된 사유':'AI · main reason',
   '영상에서 볼 점: {text}':'Check in the video: {text}',
   '수치로 걸린 루브릭이 없어 AI에 보내지 않았습니다.':'No rubric matched by numbers, so nothing was sent to the AI.',
+  'OpenAI 키가 만료되었거나 거부되어 AI 의견을 만들지 못했습니다. 운영자에게 새 키를 요청해 주세요. 아래 점검 결과는 그대로 볼 수 있습니다.':'The OpenAI key has expired or was rejected, so there is no AI assessment. Ask the operator for a new key. The checks below still apply.',
+  '확인 필요':'Needs attention',
   'AI 의견을 불러오지 못했습니다. 아래 점검 결과는 그대로 볼 수 있습니다.':'The AI assessment is unavailable. The checks below still apply.',
   '측정값을 살펴보고 있습니다.':'Checking measurements…',
   '영상으로 확인할 루브릭 {count}개':'{count} rubrics to check on video',
