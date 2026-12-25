@@ -57,11 +57,13 @@ else
 fi
 echo "에셋 ${#IDS[@]}개, 검사 $TESTS, 날짜 $DATE, 이미지 $IMAGE"
 
+mkdir -p "$OUT"    # --out 을 안 주면 결과 폴더가 없을 수 있음
+
 # 1) 계획 확인 (Isaac 없이). 하나라도 실패하면 GPU 쓰기 전에 멈춤
 for id in "${IDS[@]}"; do
   python3 "$HERE/runner.py" --dry-run --asset "$id" --tests "$TESTS" --date "$DATE" "${EXTRA[@]}" \
     --conditions "$HERE/conditions.yaml" --assets-csv "$ASSETS_CSV" --assets-root "$ASSETS_ROOT" \
-    --mujoco-root "$MUJOCO_ROOT" --out-root "$OUT" | head -1
+    --mujoco-root "$MUJOCO_ROOT" --out-root "$OUT" | sed -n 1p
 done
 [[ $DRY -eq 1 ]] && { echo '계획 확인만 했습니다 (--dry-run)'; exit 0; }
 
@@ -72,6 +74,7 @@ python3 -c "import yaml,json;json.dump(yaml.safe_load(open('$HERE/conditions.yam
   || { echo 'PyYAML 이 필요합니다: pip install pyyaml' >&2; exit 2; }
 WORK=$(mktemp -d "$OUT/.work-XXXX")
 cp -r "$HERE"/. "$WORK"/ && cp "$OUT/conditions.json" "$WORK/conditions.json" && cp "$ASSETS_CSV" "$WORK/assets.csv"
+chmod -R a+rX "$WORK"    # mktemp 폴더는 700 이라 컨테이너 사용자(uid 1234)가 못 읽음
 setfacl -m u:1234:rwx "$OUT" 2>/dev/null || chmod 777 "$OUT"
 mkdir -p "$OUT/logs"; setfacl -m u:1234:rwx "$OUT/logs" 2>/dev/null || chmod 777 "$OUT/logs"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv > "$OUT/logs/gpu.csv"
@@ -97,4 +100,5 @@ for id in "${IDS[@]}"; do
 done
 rm -rf "$WORK"
 echo "끝: 성공 $ok, 실패 $fail, 총 $(( ($(date +%s)-start_all)/60 ))분"
+[[ $fail -eq 0 ]] || { echo '실패한 에셋이 있습니다. 위 로그를 확인하세요' >&2; exit 1; }
 echo '다음: bash isaac_env/encode_videos.sh <묶음 폴더> → 결과 내려받기 → Brev 에서 Stop (Stopped 확인)'

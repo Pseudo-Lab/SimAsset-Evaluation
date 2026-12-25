@@ -27,7 +27,7 @@ common:
   mujoco_reference:
     mujoco_version: "4.0.1"
     common_version: "4.0"
-    results_batch: ""             # [미정] 기준으로 삼을 MuJoCo 결과 묶음 이름. 12/22 전에 채웁니다
+    results_batch: "simasset-env-v4.4-20261210"   # 기준 MuJoCo 결과 묶음 (MinIO results/ 아래). 바꾸면 common_hash 도 바뀝니다
   # 정지 판정: [MuJoCo] 값 그대로
   settle:
     lin_vel_mm_s: 5.0
