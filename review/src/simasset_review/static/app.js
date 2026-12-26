@@ -1500,7 +1500,7 @@ function openRunComparison(base){
       if(base.d.engine_variant && other.d.engine_variant && base.d.engine_variant!==other.d.engine_variant)
         notes.push(m('물성 설정이 다릅니다.'));
       if(notes.length)notes.push(m('두 실행의 조건 동등성은 확인되지 않았습니다.'));
-      if(timeline)notes.push(m('같은 경과 시간에서 높이와 기울기를 살펴보세요. 접촉과 관통량은 엔진별 계산 방식이 달라 직접 비교하기 어렵습니다.'));
+      if(timeline)notes.push(m('시간 막대로 양쪽을 함께 이동합니다. 그래프 방향키는 선택한 그래프만 움직입니다. 접촉과 관통량은 엔진별 계산 방식이 달라 직접 비교하기 어렵습니다.'));
       else if(!context.linked)notes.push(m('영상과 그래프의 시점은 각 실행에서 개별로 조절합니다.'));
       if(notes.length)controls.append(node('p',join(...notes.flatMap((note,i)=>i?[' ',note]:[note])),'hint'));
       const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.auxiliary)).map(c=>[c.key,c])).values()];

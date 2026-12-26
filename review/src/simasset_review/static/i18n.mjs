@@ -27,7 +27,7 @@ export const english = {
   '물리 엔진이 다릅니다.':'The runs use different physics engines.',
   '기록된 참조 실행':'Recorded reference',
   '같은 경과 시간':'Same elapsed time',
-  '같은 경과 시간에서 높이와 기울기를 살펴보세요. 접촉과 관통량은 엔진별 계산 방식이 달라 직접 비교하기 어렵습니다.':'Inspect height and tilt at the same elapsed time. Contact and penetration are computed differently by each engine.',
+  '시간 막대로 양쪽을 함께 이동합니다. 그래프 방향키는 선택한 그래프만 움직입니다. 접촉과 관통량은 엔진별 계산 방식이 달라 직접 비교하기 어렵습니다.':'Use the slider to move both sides. Arrow keys on a chart move only that chart. Contact and penetration are computed differently by each engine.',
   '첫 접촉 {side} · {seconds}초':'First contact {side} · {seconds} s',
   '2초 보기':'Go to 2 s',
   '세로축 기울기':'Vertical axis tilt',
