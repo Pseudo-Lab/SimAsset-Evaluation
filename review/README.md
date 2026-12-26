@@ -409,3 +409,48 @@ AI 의견은 기본값이 꺼짐입니다. 서버에서 켜고 끄는 방법은 
 | `SIMASSET_CASE_OPENAI`, `OPENAI_API_KEY` | 사례 의미 검색용. AI 의견과 별개입니다. 홈 폴더 파일 대신 프로젝트 `.env`에 적을 때는 키 이름을 `SIMASSET_CASE_API_KEY`로 씁니다. |
 
 프로세스당 최대 250회 요청하며 재시작하면 초기화됩니다. 월간 결제 한도와는 별개입니다.
+
+## 병 모양 용기 낙하 비교 (로컬)
+
+일반 검토 화면에서는 **실행 비교**로 등록된 두 엔진의 낙하 결과를 확인합니다. 아래 별도 도구는 반복 실험과 에셋 물성 자료를 로컬에서 분석할 때 사용합니다. 팀 서버에 추가 배포할 필요가 없습니다.
+
+D00048의 같은 시드를 두 엔진에서 열어 2초 뒤 자세와 질량중심 높이를 비교합니다. 재생 막대에서 첫 접촉과 최고점으로 이동할 수 있습니다. ‘반복 실행’에서는 같은 엔진·물성·시드의 두 기록을 비교합니다. 기울기 45°는 자세를 분류하는 기준이며 평가 결과에 반영되지 않습니다.
+
+비교 폴더에 `db/runs.json`, `quality/assets.json`, `public/media/`가 준비돼 있으면 저장소 루트에서 아래와 같이 실행합니다. 원본과 내보낸 자료는 별도로 준비해야 합니다.
+
+```bash
+cd review
+out="/path/to/comparison"
+uv sync --locked
+uv run python -m simasset_review.engine_view "$out"
+```
+
+[로컬 비교 화면](http://127.0.0.1:18717/)에서 시드 0을 열면 MuJoCo 영상과 Isaac Sim 장면을 함께 볼 수 있습니다. Isaac Sim 기본 실행의 장면은 시계열이 일치한 별도 촬영본입니다. 장면에 표시한 시각과 그래프의 선택 시각은 촬영 간격에 따라 다를 수 있습니다. 서버는 읽기 전용이며 Ctrl+C로 종료합니다.
+
+<details>
+<summary>12월 16일 자료로 비교 폴더 만들기</summary>
+
+`review/`에서 실행합니다. 입력 폴더에는 대응표와 경로 점검 CSV, `input/` 목록과 USD 파일, `sensitivity/`의 원본·반복 실행 및 촬영 자료가 필요합니다. 영상 확인에는 ffprobe가 필요합니다. 아래 Docker 명령은 외부 네트워크와 포트 연결이 없는 전용 PostgreSQL 16 컨테이너를 처음 만들 때 한 번만 실행합니다.
+
+```bash
+src="/path/to/archive"
+out="/path/to/comparison"
+docker run -d --name simasset-engine-1217 --network none \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=simasset_engine postgres:16-bookworm
+docker exec simasset-engine-1217 pg_isready -U postgres -d simasset_engine
+```
+
+`accepting connections`를 확인한 뒤 단계별로 실행합니다. audit 결과가 valid일 때만 import를 진행합니다.
+
+```bash
+uv run python -m simasset_review.engine_import init
+uv run python -m simasset_review.engine_import audit "$src/sensitivity"
+uv run python -m simasset_review.engine_import import "$src/sensitivity"
+uv run python -m simasset_review.engine_import export --output "$out/db/runs.json"
+uv run --with usd-core==26.11 python -m simasset_review.engine_quality --source "$src" --output "$out/quality" --inspect-usd
+uv run python -m simasset_review.engine_media --source "$src/sensitivity" --public "$out/public"
+```
+
+내보내기가 끝나면 `docker stop simasset-engine-1217`로 전용 DB를 중지해도 비교 화면을 사용할 수 있습니다. 기존 검토 앱의 DB와 팀 서버 설정은 그대로 유지됩니다.
+
+</details>
