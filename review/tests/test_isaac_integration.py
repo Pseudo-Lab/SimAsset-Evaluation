@@ -5,12 +5,21 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from simasset_review.api import create_app
+from simasset_review.api import create_app, drop_tilt
 from simasset_review.db import import_bundle, list_runs
 from simasset_review.independent_reviews import (MixedCommonProtocol, check_common_protocol,
                                                  frozen_runs, round_candidates)
 from test_isaac_bundle import write_run, change_meta
 from test_remote_import import run_tar
+
+
+@pytest.mark.parametrize('quaternion, angle', [
+    ((1, 0, 0, 0), 0), ((0, 0, 0, -1), 0), ((0, 1, 0, 0), 180),
+    ((.707107, 0, -.707107, 0), 90), ((0, 0, 0, 0), None), ((1, 1, 0, 0), None),
+])
+def test_drop_tilt_preserves_zero_and_rejects_invalid_rotation(quaternion, angle):
+    row = dict(zip(('qw', 'qx', 'qy', 'qz'), quaternion))
+    assert drop_tilt(row) == pytest.approx(angle)
 
 
 def test_isaac_remote_upload_keeps_source_and_checks_path(tmp_path, database, namespace):

@@ -127,6 +127,7 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
         rows = conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
          r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
          r.simulator,r.repeat_index,
+         CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'mujoco_run_id' END AS mujoco_run_id,
          jsonb_build_object('variant',r.raw_meta->'variant','batch',r.raw_meta->'batch',
            'physics_dt',r.raw_meta->'physics_dt','timestep',r.raw_meta->'timestep') AS timing,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,

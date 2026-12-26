@@ -71,6 +71,13 @@
 .compare-run-heading>strong { font-size:14px; }
 .compare-run>small { color:var(--muted); font-size:10px; }
 .compare-run-heading>strong,.compare-base small { overflow-wrap:anywhere; }
+.compare-run>small { overflow-wrap:anywhere; }
+.compare-run .drop-sample,.compare-run .drop-sample+span { margin:0; font-size:12px; font-variant-numeric:tabular-nums; }
+.compare-run .drop-sample+span { color:var(--muted); }
+.drop-transport label { min-width:min(220px,100%); }
+.drop-transport output { min-width:60px; }
+.compare-content:has(.drop-transport) { grid-template-rows:auto minmax(490px,1.3fr) auto minmax(180px,.8fr); }
+.compare-content:has(.drop-transport) .media-panel { min-height:230px; }
 .compare-run>.panel { display:flex; flex-direction:column; flex:1; min-height:0; margin-top:3px; }
 .compare-run .panel-heading { display:none; }
 .compare-run .media-switch { flex-shrink:0; }

@@ -6,6 +6,7 @@ import {executionLabelLine,executionLabels,executionMetadata} from './execution-
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
 import {chartChoices,chartDomain,observationAt,comparisonOptions,comparisonContext,clipTime,seekClip,frameAt,frameCount,frameTime,setVideoFps,videoFps} from './comparison.mjs';
+import {declaredReference,dropTimeline,nearestSample,replaySamples,comparisonFrame} from './comparison.mjs';
 import {ReviewerSession,canReviseRun,revisionBase} from './reviewer-session.mjs';
 import {MyReviewQueue,filterMyReviews,nextPendingReview,roundProgress,takeMyReviewPreference} from './my-review-queue.mjs';
 import {resolveSharedScene,seekSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest} from './shared-scenes.mjs';
@@ -1283,13 +1284,14 @@ function frameStepper(step,position){
 }
 function svgNode(tag,attrs={},text){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);Object.entries(attrs).forEach(([k,v])=>attribute(e,k,v));if(text!==undefined)setText(e,text);return e;}
 function chart(points,key,label,{domain=chartDomain([points],key),onInspect,color='var(--accent)'}={}){
+  const unit=key==='tilt_deg'?'°':'mm';
   const segments=seriesSegments(points,key),valid=segments.flat(),timeline=points.filter(p=>Number.isFinite(p.t)),wrap=node('div',undefined,'chart');
   const head=node('div',undefined,'chart-head');head.append(ui('h3',label));wrap.append(head);
   if(!valid.length){wrap.append(ui('p','유효한 관측값이 없습니다.','hint'));wrap.inspectAt=()=>{};return wrap;}
   const high=valid.reduce((v,p)=>Math.max(v,p[key]),-Infinity);
-  head.append(ui('span',m('최대 {value} mm',{value:format(high)})));
+  head.append(ui('span',m(unit==='°'?'최대 {value}°':'최대 {value} mm',{value:format(high)})));
   const svg=svgNode('svg',{role:'img','aria-label':m('{label} 시계열. 좌우 방향키로 관측값 탐색',{label:typeof label==='function'?label:m(label)}),tabindex:0});
-  const readout=node('div','— s · — mm','chart-readout');let pointIndex=0,lastTime=null,geometry,marker,line,dot;
+  const readout=node('div',`— s · — ${unit}`,'chart-readout');let pointIndex=0,lastTime=null,geometry,marker,line,dot;
   attribute(wrap,'title',m('{valid} / {total}개 유효 관측',{valid:valid.length.toLocaleString(),total:points.length.toLocaleString()}));
   wrap.inspectAt=time=>{
     lastTime=time;if(!geometry)return;
@@ -1298,7 +1300,7 @@ function chart(points,key,label,{domain=chartDomain([points],key),onInspect,colo
     line.setAttribute('x1',X);line.setAttribute('x2',X);
     dot.setAttribute('visibility',p?.value!==null&&p?.value!==undefined?'visible':'hidden');
     if(p?.value!==null&&p?.value!==undefined){dot.setAttribute('cx',geometry.x(p.t));dot.setAttribute('cy',geometry.y(p.value));}
-    setText(readout,`${format(shown)} s · ${format(p?.value)} mm`);
+    setText(readout,`${format(shown)} s · ${format(p?.value)} ${unit}`);
   };
   let previousSize='';
   function draw(){
@@ -1316,7 +1318,7 @@ function chart(points,key,label,{domain=chartDomain([points],key),onInspect,colo
       const time=domain.start+(domain.end-domain.start)*i/ticks,X=x(time);
       svg.append(svgNode('line',{x1:X,y1:top,x2:X,y2:bottom,class:'grid-line'}),svgNode('text',{x:X,y:H-8,'text-anchor':'middle'},format(time,3)));
     }
-    svg.append(svgNode('text',{x:6,y:11},'mm'),svgNode('text',{x:W-3,y:H-8,'text-anchor':'end'},'s'));
+    svg.append(svgNode('text',{x:6,y:11},unit),svgNode('text',{x:W-3,y:H-8,'text-anchor':'end'},'s'));
     segments.forEach(segment=>{
       if(segment.length===1)svg.append(svgNode('circle',{cx:x(segment[0].t),cy:y(segment[0][key]),r:2,fill:color}));
       else svg.append(svgNode('polyline',{points:segment.map(p=>`${x(p.t)},${y(p[key])}`).join(' '),class:'plot-line',style:'stroke:'+color}));
@@ -1397,6 +1399,69 @@ function videoTransport(videos){
   controls.append(play,steps,timeLabel,steps.readout,slow,reset);update();
   controls.dispose=()=>videos.forEach(v=>{events.forEach(event=>v.removeEventListener(event,update));['loadedmetadata','seeked','timeupdate','emptied'].forEach(event=>v.removeEventListener(event,steps.update));v.pause();});return controls;
 }
+async function loadReplay({d,series}){
+  if(!d.derived_pose_replay)return undefined;
+  const file=d.artifacts.find(a=>a.filename==='replay.json');
+  if(!file)return null;
+  try{
+    const trace=await request('/api/artifacts/'+file.artifact_id,{cache:'no-store'});
+    return replaySamples(d,series,trace);
+  }catch{return null;}
+}
+
+function dropControls(bundles,timeline,replays,grid,inspect){
+  const bar=node('div',undefined,'compare-transport drop-transport');
+  const label=ui('label','같은 경과 시간'),slider=node('input'),output=node('output');
+  slider.type='range';slider.min=0;slider.max=timeline.end;slider.step=timeline.step;slider.value=0;
+  label.append(slider);bar.append(label,output);
+  let target=null;
+  const sides=bundles.map(({series},i)=>{
+    const card=grid.children[i],video=card.querySelector('video');
+    const detail=node('p',undefined,'drop-sample'),clip=node('span');
+    card.append(detail,clip);
+    let requested=null;
+    const seek=()=>{
+      if(target===null || !video)return;
+      video.pause();
+      const frame=comparisonFrame(target,video.duration,Number(video.dataset.fps),replays[i]);
+      if(!frame){
+        requested=null;
+        setText(clip,m('이 시각의 영상 프레임을 확인할 수 없습니다.'));
+        return;
+      }
+      requested=frame.seek;
+      video.currentTime=requested;
+      setText(clip,join(m('영상 {seconds}초',{seconds:frame.time.toFixed(3)}),
+        frame.poseTime===undefined?'':join(' · ',m('재생 표본 {seconds}초',{seconds:frame.poseTime.toFixed(3)}))));
+    };
+    video?.addEventListener('loadedmetadata',seek);
+    video?.addEventListener('seeking',()=>{
+      if(requested!==null && Math.abs(video.currentTime-requested)>.001)setText(clip,'');
+    });
+    video?.addEventListener('play',()=>setText(clip,''));
+    video?.addEventListener('error',()=>setText(clip,m('이 시각의 영상 프레임을 확인할 수 없습니다.')));
+    return time=>{
+      const p=nearestSample(series.points,time);
+      setText(detail,m('표본 {seconds}초 · 높이 {height} mm · 기울기 {angle}°',
+        {seconds:p.t.toFixed(3),height:format(p.z),angle:format(p.tilt_deg)}));
+      seek();
+    };
+  });
+  function move(time){
+    target=Math.max(0,Math.min(timeline.end,time));
+    slider.value=target;setText(output,target.toFixed(3)+' s');
+    sides.forEach(show=>show(target));
+    inspect(target);
+  }
+  slider.oninput=()=>move(Number(slider.value));
+  bar.append(button('처음으로',()=>move(0)));
+  timeline.contacts.forEach((time,i)=>{
+    if(time!==null)bar.append(button(m('첫 접촉 {side} · {seconds}초',{side:i?'B':'A',seconds:time.toFixed(3)}),()=>move(time)));
+  });
+  if(timeline.end>=2)bar.append(button('2초 보기',()=>move(2)));
+  return {bar,move};
+}
+
 function openRunComparison(base){
   const choices=comparisonOptions(allRuns,base.d),{dialog,body,cleanups}=openDialog('실행 비교','run-compare-dialog');
   const engines=new Set([base.d,...choices].map(knownEngine));
@@ -1411,7 +1476,9 @@ function openRunComparison(base){
   const hash=base.d.config.common_hash || m('미기록');
   baseLabel.append(ui('small',join(m('기준 실행'),' · ',m('공통 해시'),' ',hash)),node('strong',base.d.asset),node('span',join(m(conditionLabel(base.d.config.condition)),' · ',base.d.run_id.slice(0,8))),node('small',executionLabelLine(base.d)));
   if(engineScope)baseLabel.append(node('small',engineScope));
-  choices.forEach(r=>select.add(option(join(executionLabelLine(r),' · ',r.asset,' · ',m(conditionLabel(r.condition)),' · seed ',r.seed,' · ',r.run_id.slice(0,8)),r.run_id)));picker.append(select);toolbar.append(baseLabel,picker);body.append(toolbar,content);
+  choices.forEach(r=>select.add(option(join(declaredReference(base.d,r)?join(m('기록된 참조 실행'),' · '):'',
+    executionLabelLine(r),' · ',r.asset,' · ',m(conditionLabel(r.condition)),' · seed ',r.seed,' · ',r.run_id.slice(0,8)),r.run_id)));
+  picker.append(select);toolbar.append(baseLabel,picker);body.append(toolbar,content);
   let ticket=0,dispose=()=>{};cleanups.push(()=>{ticket++;dispose();});
   select.onchange=load;load();
   async function load(){
@@ -1420,6 +1487,9 @@ function openRunComparison(base){
       const other=await runBundle(select.value);if(!dialog.open||pending!==ticket)return;
       const bundles=[base,other],grid=node('div',undefined,'run-compare-grid'),plots=node('div',undefined,'comparison-plots'),chartToolbar=node('div',undefined,'comparison-chart-toolbar'),metricLabel=ui('label','그래프 항목'),metric=node('select');
       const context=comparisonContext(base.d,other.d),controls=node('div',undefined,'comparison-controls');
+      const timeline=context.engine==='different'?dropTimeline(bundles):null;
+      const replays=timeline?await Promise.all(bundles.map(loadReplay)):null;
+      if(!dialog.open||pending!==ticket)return;
       const notices={engine:{different:'물리 엔진이 다릅니다.',unknown:'한쪽 이상의 물리 엔진이 미확인입니다.'},
         protocol:{different:'공통규약 해시가 다릅니다.',unknown:'한쪽 이상의 공통규약 해시가 미기록입니다.'},
         step:{different:'물리 시간 간격이 다릅니다.'}};
@@ -1430,9 +1500,11 @@ function openRunComparison(base){
       if(base.d.engine_variant && other.d.engine_variant && base.d.engine_variant!==other.d.engine_variant)
         notes.push(m('물성 설정이 다릅니다.'));
       if(notes.length)notes.push(m('두 실행의 조건 동등성은 확인되지 않았습니다.'));
-      if(!context.linked)notes.push(m('영상과 그래프의 시점은 각 실행에서 개별로 조절합니다.'));
+      if(timeline)notes.push(m('시간 막대로 양쪽을 함께 이동합니다. 그래프 방향키는 선택한 그래프만 움직입니다. 접촉과 관통량은 엔진별 계산 방식이 달라 직접 비교하기 어렵습니다.'));
+      else if(!context.linked)notes.push(m('영상과 그래프의 시점은 각 실행에서 개별로 조절합니다.'));
       if(notes.length)controls.append(node('p',join(...notes.flatMap((note,i)=>i?[' ',note]:[note])),'hint'));
       const options=[...new Map(bundles.flatMap(b=>chartChoices(b.series,b.auxiliary)).map(c=>[c.key,c])).values()];
+      if(timeline)options.unshift({key:'tilt_deg',title:'세로축 기울기',short:'기울기'});
       options.forEach(c=>metric.add(option(m(c.short),c.key)));metricLabel.append(metric);chartToolbar.append(metricLabel);
       bundles.forEach(({d},i)=>{
         const card=node('section',undefined,'compare-run'),h=node('div',undefined,'compare-run-heading');
@@ -1440,20 +1512,33 @@ function openRunComparison(base){
         h.append(node('b',i?'B':'A'),node('strong',d.asset),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
         const labels=executionLabels(d,{includeMissing:true}),runInfo=node('div',undefined,'comparison-settings');
         labels.forEach(label=>runInfo.append(node('span',label)));
-        card.append(h,node('small',join(m(conditionLabel(d.config.condition)),' · seed ',d.seed,' · ',m('에셋 해시 {version}',{version:m(versionText(d.asset_version))}))),
-          node('small',join(m('공통규약 해시'),' ',d.config.common_hash||m('미기록'))),runInfo,mediaPanel(d,undefined,{playerControls:!context.linked}),metricStrip(d));grid.append(card);
+        if(d.derived_pose_replay)runInfo.append(ui('span','강체 자세 재생'));
+        card.append(h);
+        if(d.raw_meta?.run_id){
+          const source=node('small',join(m('원본 실행'),' · ',d.raw_meta.run_id));
+          attribute(source,'title',d.source_run_id);card.append(source);
+        }
+        card.append(node('small',join(m(conditionLabel(d.config.condition)),' · seed ',d.seed,' · ',m('에셋 해시 {version}',{version:m(versionText(d.asset_version))}))),
+          node('small',join(m('공통규약 버전'),' ',d.config.common_version||m('미기록'),' · ',m('공통규약 해시'),' ',d.config.common_hash||m('미기록'))),runInfo,mediaPanel(d,undefined,{playerControls:!context.linked}),metricStrip(d));grid.append(card);
       });
       const videos=[...grid.querySelectorAll('video')];
       if(context.linked){
         const transport=videoTransport(videos);dialog.addEventListener('keydown',transport.steps.onKey);controls.append(transport);
         dispose=()=>{dialog.removeEventListener('keydown',transport.steps.onKey);transport.dispose();};
       }else dispose=()=>videos.forEach(video=>video.pause());
+      let target=null,charts=[];
+      const inspect=time=>{target=time;charts.forEach(graph=>graph.startAt(time));};
+      const shared=timeline?dropControls(bundles,timeline,replays,grid,inspect):null;
+      if(shared)controls.append(shared.bar);
       content.replaceChildren(controls,grid,chartToolbar,plots);
       function plot(){
-        const c=options.find(c=>c.key===metric.value),collections=bundles.map(b=>(chartChoices(b.series,b.auxiliary).find(x=>x.key===c.key)?.points)||[]),domain=chartDomain(collections,c.key),charts=[];
+        const c=options.find(c=>c.key===metric.value),collections=bundles.map(b=>c.key==='tilt_deg'?b.series.points:(chartChoices(b.series,b.auxiliary).find(x=>x.key===c.key)?.points)||[]),domain=chartDomain(collections,c.key);
+        charts=[];
         plots.replaceChildren();collections.forEach((points,i)=>{const graph=chart(points,c.key,join(i?'B · ':'A · ',m(c.title)),{domain,color:i?'var(--amber)':'var(--accent)',onInspect:context.linked?time=>charts.forEach(other=>other.inspectAt(time)):undefined});graph.classList.add('panel');charts.push(graph);plots.append(graph);});pruneCharts();
+        if(target!==null)inspect(target);
       }
       if(options.length){metric.onchange=plot;plot();}else{chartToolbar.hidden=true;plots.append(ui('p','시계열이 기록되지 않았습니다.','hint'));}
+      shared?.move(0);
     }catch(error){if(dialog.open&&pending===ticket)content.replaceChildren(ui('p',error.message,'warning'));}
   }
 }
