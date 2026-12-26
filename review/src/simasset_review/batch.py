@@ -9,7 +9,7 @@ import tempfile
 import unicodedata
 
 from .run_context import check_batch_path, run_context
-from .bundle import STATUSES, InvalidBundle, fail, read_json, snapshot, parse
+from .bundle import STATUSES, InvalidBundle, derived_pose_replay, fail, read_json, snapshot, parse
 
 MARKERS = {'summary.csv', 'meta.json', 'timeseries.csv', 'timeseries_probe.csv', 'timeseries_pick.csv'}
 
@@ -145,7 +145,7 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                     b = parse(stored, sha, manifest)
                     check_batch_path(b, source)
                     record.update(run_context(b.simulator, b.meta, b.repeat_index),
-                                  engine_version=b.engine_version)
+                                  engine_version=b.engine_version, derived_pose_replay=derived_pose_replay(manifest))
                     identity = {'asset_id': b.asset_id, 'test': b.test, 'seed': b.seed,
                                 'condition': b.condition}
                     record.update(identity, source_run_id=b.source_id, asset_sha256=b.asset_hash,

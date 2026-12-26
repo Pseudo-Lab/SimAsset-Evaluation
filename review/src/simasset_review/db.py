@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .artifacts import video_fps
-from .bundle import STATUSES, InvalidBundle, digest, uid, snapshot, parse, media_type
+from .bundle import STATUSES, InvalidBundle, derived_pose_replay, digest, uid, snapshot, parse, media_type
 from .independent_reviews import backfill_publications, guard_legacy_judgments, has_decision_schema, lock_asset, protected_variant_ids
 from .reviewers import Selection
 from .rubrics import attach_rubrics, load_rubrics
@@ -203,6 +203,7 @@ def get_run(settings, run_id):
           JOIN test_protocols p USING(protocol_id) WHERE run_id=%s''',(run_id,)).fetchone()
         if not run: return None
         run.update(run_context(run['simulator'], run['raw_meta'], run['repeat_index']))
+        run['derived_pose_replay'] = derived_pose_replay(run['source_manifest'])
         run['metrics'] = conn.execute('''SELECT d.metric_id,d.metric_name,d.unit,m.metric_value,m.metric_text,
           m.valid,m.invalid_reason,m.raw_value,m.raw_unit FROM run_metrics m
           JOIN metric_definitions d USING(metric_id) WHERE run_id=%s ORDER BY d.metric_name''',(run_id,)).fetchall()
@@ -212,6 +213,7 @@ def get_run(settings, run_id):
             storage_uri = item.pop('storage_uri')
             if item['mime_type'] == 'video/mp4':
                 item['fps'] = video_fps(settings.state/'objects', storage_uri)
+                item['derived_pose_replay'] = run['derived_pose_replay']
         run['asset_review'] = asset_review(conn, run['variant_id'])
         if (run['asset_review']['summary'] or {}).get('independent_review'):
             run.update(judgments=[], judgments_hidden=True)

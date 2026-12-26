@@ -1,12 +1,14 @@
 import argparse
 import json
 from pathlib import Path
+from subprocess import CalledProcessError
 
 from pydantic import ValidationError
 
 from .db import Settings, initialize, import_bundle
 from .batch import audit, discover
 from .bundle import InvalidBundle
+from .prepare_replay import prepare
 from .reviewers import configure, read_roster
 from .rubrics import tag_judgments
 from .independent_reviews import apply_round, close_round, read_round, reopen_round, round_candidates
@@ -39,13 +41,19 @@ def main():
     check=sub.add_parser('audit',help='DB 입력 전에 예상 실행·파일·ID·단위를 대조합니다.')
     check.add_argument('path',type=Path)
     check.add_argument('--expected',type=Path,help='예상 실행 목록 JSON (schema_version=1)')
+    replay=sub.add_parser('prepare-replay',help='체크섬이 있는 물리 기록과 자세 재생을 새 적재용 폴더로 복사합니다.')
+    replay.add_argument('backup',type=Path,help='SHA256SUMS가 있는 복원 백업의 루트')
+    replay.add_argument('destination',type=Path,help='백업 외부의 새 출력 폴더')
+    replay.add_argument('--pair',action='append',nargs=2,required=True,metavar=('PHYSICS','REPLAY'),
+                        help='백업 기준 물리 실행과 재생 폴더의 상대 경로. 실행마다 반복합니다.')
     server=sub.add_parser('serve')
     server.add_argument('--port',type=int,default=8765)
     args=parser.parse_args()
-    if args.command=='audit':
+    if args.command in ('audit','prepare-replay'):
         try:
-            report=audit(args.path,args.expected)
-        except (InvalidBundle,OSError) as e:
+            report=(prepare(args.backup,args.destination,args.pair) if args.command=='prepare-replay'
+                    else audit(args.path,args.expected))
+        except (InvalidBundle,OSError,CalledProcessError) as e:
             print(json.dumps({'ready_for_import':False,'code':getattr(e,'code','file_io'),
                               'message':str(e)},ensure_ascii=False,indent=2))
             raise SystemExit(2)

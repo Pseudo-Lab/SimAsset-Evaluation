@@ -1,6 +1,7 @@
 """Read versioned shared outputs without altering units, IDs or source files."""
 from __future__ import annotations
 
+from bisect import bisect_left
 import csv
 import hashlib
 import json
@@ -14,6 +15,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from uuid import UUID, uuid5
+
+from .artifacts import video_timing
 
 NAMESPACE = UUID('10b114b1-2aa4-4bcf-bd6e-424c54878f69')
 PROFILE = 'incline-env-v3-adapter-1'
@@ -416,6 +419,66 @@ def validate_pick_series(path: Path, common_rows: list, settle_only: bool):
         previous = phase
 
 
+def derived_pose_replay(manifest):
+    names = {item['path'] for item in manifest}
+    return {'replay_provenance.json', 'replay.json', 'body_poses.npz', 'clip_visual.mp4'} <= names
+
+
+def validate_pose_replay(path, meta, status, rows, manifest):
+    """Check the replay against the physical run in the same immutable snapshot."""
+    files = {item['path']: item['sha256'] for item in manifest}
+    videos = {name for name in files if Path(name).suffix.lower() in ('.mp4', '.webm')}
+    replay_files = {'replay.json', 'replay_provenance.json'}
+    unmarked_clip = (meta.get('engine') == ISAAC_ENGINE and videos and meta.get('video_frames') == 0
+                     and ('body_poses' in meta or 'body_poses.npz' in files))
+    if not replay_files.intersection(files) and not unmarked_clip:
+        return
+
+    def invalid(message):
+        fail('invalid_pose_replay', message)
+
+    required = {'meta.json', 'summary.csv', 'timeseries.csv', 'body_poses.npz',
+                'replay.json', 'replay_provenance.json', 'clip_visual.mp4'}
+    if (meta.get('engine') != ISAAC_ENGINE or status not in ('ok', 'unsettled')
+            or not required <= files.keys() or videos != {'clip_visual.mp4'}
+            or type(meta.get('video_frames')) is not int or meta['video_frames'] != 0
+            or any(name.startswith('frames_visual/') for name in files)):
+        invalid('완료된 무영상 Isaac Sim 실행, 자세 기록, 재생 정보와 외형 영상 한 개가 필요합니다.')
+    replay = read_json(path/'replay.json')
+    proof = read_json(path/'replay_provenance.json')
+    poses = meta.get('body_poses')
+    body = meta.get('body_prim')
+    if (not isinstance(poses, dict) or poses.get('file') != 'body_poses.npz'
+            or not isinstance(body, str) or not body.strip()
+            or replay.get('kind') != 'derived_pose_replay'
+            or replay.get('source_run_id') != meta['run_id']
+            or replay.get('source_body_prim') != body
+            or replay.get('source_pose_sha256') != poses.get('sha256')
+            or poses.get('sha256') != files['body_poses.npz']):
+        invalid('재생 원본의 실행 ID, 강체 경로 또는 자세 SHA-256이 다릅니다.')
+    if (proof.get('source_batch') != meta['batch']
+            or proof.get('files_sha256') != {k: v for k, v in files.items() if k != 'replay_provenance.json'}
+            or any(not re.fullmatch(r'[0-9a-f]{64}', str(proof.get(key)))
+                   for key in ('backup_manifest_sha256', 'frame_sequence_sha256'))):
+        invalid('재생 출처 또는 물리 기록·영상의 SHA-256이 다릅니다.')
+    times = [float(row['t']) for row in rows]
+    fps, frames = replay.get('fps'), replay.get('frames')
+    if (type(fps) is not int or not 1 <= fps <= 1000 or not isinstance(frames, list)
+            or not times or type(meta.get('n_steps')) is not int or meta['n_steps'] != len(times)
+            or type(replay.get('video_frames')) is not int or replay['video_frames'] != len(frames)
+            or len(frames) != math.floor(times[-1] * fps + 1e-9) + 1
+            or video_timing(path, path/'clip_visual.mp4') != (len(frames), fps)):
+        invalid('시계열 표본 수, 재생 프레임 수 또는 영상 FPS가 다릅니다.')
+    for index, frame in enumerate(frames):
+        sample = bisect_left(times, index / fps - 1e-9)
+        if (not isinstance(frame, dict) or type(frame.get('frame')) is not int or frame['frame'] != index
+                or type(frame.get('sample')) is not int or frame['sample'] != sample or sample >= len(times)
+                or not math.isclose(finite(frame.get('t_s'), 'replay.t_s'), times[sample],
+                                    rel_tol=0, abs_tol=1e-8)):
+            invalid(f'재생 프레임 {index}의 물리 표본 및 시각이 다릅니다.')
+    return True
+
+
 def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     for name in ('meta.json', 'summary.csv'):
         if not (path/name).is_file():
@@ -536,6 +599,7 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
         settle_only = ((base['status'] == 'not_applicable' and raw_metrics.get('fail_phase') == 'precheck')
                        or (base['status'] == 'error' and raw_metrics.get('fail_code') == 'F0'
                            and raw_metrics.get('fail_phase') == 'approach'))
+    ts = []
     if base['status'] in ('ok', 'unsettled', 'diverged') or settle_only:
         if not (path/'timeseries.csv').is_file():
             fail('missing_file', '시뮬레이션 결과에 timeseries.csv가 없습니다.')
@@ -573,6 +637,8 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     elif v4 and any((path/name).exists() for name in ('timeseries.csv', f"timeseries_{base['test']}.csv")):
         # v4 reuses the run folder, so a stale trajectory would otherwise attach to a skipped run.
         fail('unexpected_trajectory', '실행 전 중단된 검사에 시계열이 있습니다. 이전 실행 파일이 섞였는지 확인해주세요.')
+    if validate_pose_replay(path, meta, base['status'], ts, manifest):
+        warnings.append('강체 자세 재생 영상입니다. 물리 실행 중 촬영한 영상이 아닙니다.')
     asset = meta.get('asset', {})
     if not isinstance(asset, dict):
         fail('invalid_metadata', 'asset은 객체여야 합니다.')
