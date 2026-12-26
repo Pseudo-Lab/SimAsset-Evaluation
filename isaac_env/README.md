@@ -5,7 +5,7 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 
 - 작성: 2026-12-22, 홍주영 (병기님 담당분 대신 진행)
 - 출발점: 김건동님 낙하 kit (`matrix.py`, `run.sh`, 2026-12-16 Brev L4에서 실행 확인)
-- **상태: 초안. GPU에서 아직 한 번도 돌리지 않았습니다.** Isaac 쪽 코드(`common/isaac_scene.py`)는 건동님 kit에서 확인된 API를 따랐고, 그 밖의 부분은 `[미검증]`으로 표시했습니다. 첫 실행은 에셋 1개로 해 주세요.
+- **확인 범위**는 L4에서 D00048 기본 자세 시드 0의 낙하와 가만히 두기입니다. [자세 재생 순서](#자세-재생)를 먼저 확인해 주세요. Isaac 쪽 코드(`common/isaac_scene.py`)는 건동님 kit에서 확인된 API를 따랐고, 그 밖의 부분은 `[미검증]`으로 표시했습니다. 첫 실행은 에셋 1개로 해 주세요.
 
 ## 폴더
 
@@ -52,11 +52,11 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 4. **인스턴스 켜기**: 채널에 이름과 종료 예정 시각을 남기고, L4에서 건동님 `brev/README.md`의 호환성 검사까지 합니다.
 5. **에셋 1개로 먼저**:
    ```bash
-   ACCEPT_EULA=Y bash isaac_env/run.sh --assets-root ~/assets --mujoco-root ~/mujoco_results --assets D00048
+   ACCEPT_EULA=Y bash isaac_env/run.sh --assets-root ~/assets --mujoco-root ~/mujoco_results --assets D00048 --no-video
    ```
    `results/logs/D00048.log` 끝에 `DONE {"ok": ...}`가 나오는지, `MATERIALS`와 `SURFACE` 줄의 재질 값이 맞는지 봅니다.
 6. **전체**: `--assets all`. 에셋 하나에 걸린 시간(로그의 `DONE ... (초)`)으로 전체 시간을 먼저 계산해 보고 돌려 주세요.
-7. **영상 묶기**: `bash isaac_env/encode_videos.sh results/isaac_sim-6.2.0-native-r1-YYYYMMDD` (ffmpeg 필요)
+7. **영상 묶기**: 촬영을 끈 경우 아래 자세 재생 절차로 별도 폴더에 프레임을 만든 뒤 해당 폴더를 지정합니다. 예시: `bash isaac_env/encode_videos.sh results/replay/isaac_sim-6.2.0-native-r1-YYYYMMDD` (ffmpeg 필요)
 8. **점검**: `simasset-review audit results/isaac_sim-6.2.0-native-r1-YYYYMMDD`
 9. **내려받고 Stop**: 결과를 내 컴퓨터로 받고 Brev에서 Stop, Stopped 확인. 이틀 넘게 안 쓰면 Delete.
 
@@ -90,3 +90,27 @@ python3 isaac_env/tools/fake_scene_check.py simasset_env <MuJoCo 결과 폴더> 
 - 빗면(incline): 강민경님 `incline.py`가 `tests_isaac/`에 붙을 자리 (`runner.py`의 `SPECS`)
 - collision 영상, 카메라 모듈 (강민경님)
 - 그리퍼 (선택, 보류)
+
+## 자세 재생
+
+Linux에서 컨테이너 실행 계정이 UID 1234와 다르면 호스트에 ACL 도구(`setfacl`)가 필요합니다. Python 환경에 NumPy, PyYAML, Pillow를 준비합니다.
+
+실시간 촬영은 첫 프레임 다음 물리 스텝 수가 맞지 않아 중단된 사례가 있습니다. **먼저 물리를 계산한 뒤 별도 재생으로 촬영**하는 순서를 권장합니다. 아래는 D00048 기본 낙하 시드 0 예시입니다. 입력 폴더와 CSV 경로를 실제 환경에 맞추고, 같은 날짜·조건·반복 번호를 유지합니다. 고정 Isaac Sim 6.2.0 이미지를 미리 준비하고 새 출력 경로를 사용합니다.
+
+```bash
+args=(--assets-root ./inputs/assets --mujoco-root ./inputs/reference
+      --assets-csv ./inputs/assets-paired.csv --assets D00048
+      --tests drop --condition base --seeds 0 --date 20261227)
+bash isaac_env/run.sh "${args[@]}" --out results/physics --no-video --dry-run
+ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/physics --no-video
+```
+
+`results/physics`의 `summary.csv` 상태와 `timeseries.csv`, `meta.json`, `body_poses.npz`를 확인하고 원본을 백업합니다. 재생은 `ok` 또는 `unsettled`인 실행만 받습니다. 이전 결과에 강체 자세 파일이 없으면 이 버전으로 물리 계산부터 다시 시작합니다.
+
+```bash
+bash isaac_env/run.sh "${args[@]}" --out results/replay --replay-from results/physics --dry-run
+ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/replay --replay-from results/physics
+bash isaac_env/encode_videos.sh results/replay/isaac_sim-6.2.0-native-r1-20261227
+```
+
+원본은 읽기 전용으로 연결됩니다. 재생은 저장된 강체 원점(m)과 회전(wxyz)을 정적 장면에 적용합니다. `replay.json`에서 프레임별 실제 표본 시각과 원본 자세 해시를 확인하세요. 영상은 **파생 재생**으로 표시하고 별도 보관합니다. 실패하면 부분 PNG와 로그를 보존하고 다른 출력 폴더에서 재시도합니다.

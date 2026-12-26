@@ -108,7 +108,12 @@ def plan_jobs(args, cond, asset):
     jobs, missing = [], []
     for test in args.tests:
         tcfg = cond["tests"][test]
+        selected = getattr(args, "condition", None)
+        if selected is not None and selected not in tcfg["conditions"]:
+            raise SystemExit(f"{test} 검사에 없는 조건입니다: {selected}")
         for condition, ccfg in tcfg["conditions"].items():
+            if selected is not None and condition != selected:
+                continue
             for seed in seeds:
                 job = dict(test=test, condition=condition, ccfg=ccfg or {}, seed=seed, isaac_only=isaac_only)
                 if not isaac_only:
@@ -175,7 +180,7 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
     want_video = out_video and seed in vcfg["seeds"] and test in vcfg["tests"]
     frames_dir = out / "frames_visual"
     if want_video:
-        frames_dir.mkdir(exist_ok=True)
+        frames_dir.mkdir()
         cam = vcfg["cameras"][test]
         dist = max(diag * cam["dist_factor"], cam.get("min_dist_m", 0.6))
         if test == "drop":                               # 착지 지점 (MuJoCo drop 카메라와 같은 생각)
@@ -184,22 +189,26 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
             target = com_start.copy()
         el = np.radians(cam.get("elevation_deg", 10))
         pos = target + dist * np.array([0.0, -np.cos(el), np.sin(el)])   # -y 쪽에서 봄
-        scene.start_camera(pos, target, vcfg["width"], vcfg["height"])
         meta_extra["camera"] = dict(position=pos.tolist(), look_at=target.tolist(), note="임시 카메라. camera.py 로 교체 예정")
+    print("START_POSE", json.dumps(dict(test=test, condition=condition, seed=seed,
+          com_m=com_start.tolist(), quat_wxyz=qnorm(q).tolist(), video=want_video)), flush=True)
     next_frame, frame_i = 0.0, 0
 
     det = SettleDetector.from_cfg(cond["common"])
     e0 = scene.energy(s)
     e_max = e0
     e_limit = e0 + cond["common"]["diverge_energy_pct"] / 100.0 * abs(e0)
-    rows, extra = [], []
+    rows, extra, poses = [], [], []
     status, t_contact, t_settled = "ok", None, None
     max_t = spec.max_time_s()
     try:
+        if want_video:
+            scene.start_camera(pos, target, vcfg["width"], vcfg["height"])
         while s["t"] < max_t - 1e-9:
             rows.append(ts_row(s["t"], s["com"], s["quat"], s["v"], s["w"], s.get("ncon", s["on_floor"]),
                                s["max_pen_mm"]))
             extra.append(spec.extra_row(s))
+            poses.append([s["t"], *s["origin"].copy(), *s["quat"].copy()])
             if s["on_floor"] and t_contact is None:
                 t_contact = s["t"]
             if want_video and s["t"] >= next_frame - 1e-9:   # 시뮬레이션 시간 1/fps 마다
@@ -208,6 +217,9 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
                 next_frame = frame_i / vcfg["fps"]
             scene.step()
             s = scene.sample()
+            if s["t"] == cond["common"]["physics_dt"]:
+                print("FIRST_STEP", json.dumps(dict(t=s["t"], com_m=s["com"].tolist(),
+                      contact_N=s["contact_N"])), flush=True)
             if not (np.all(np.isfinite(s["com"])) and np.all(np.isfinite(s["quat"]))):
                 status = "diverged"
                 break
@@ -225,13 +237,16 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
     if status == "ok" and t_settled is None:
         status = "unsettled"
 
+    contact = scene.contact_diagnostics() if hasattr(scene, "contact_diagnostics") else {"source": "unavailable"}
+    print("CONTACT_DIAGNOSTICS", json.dumps(dict(test=test, condition=condition, seed=seed, **contact),
+                                               ensure_ascii=False), flush=True)
     metrics = [("mass_kg", scene.mass, "kg"), ("bbox_diag_mm", diag * 1000, "mm"),
                ("energy_increase_pct", (e_max - e0) / abs(e0) * 100 if e0 else float("nan"), "%")]
     if test == "drop":
         metrics.insert(2, ("drop_height_mm", cond["tests"]["drop"]["drop_height_m"] * 1000, "mm"))
     if status != "diverged" and rows:
         metrics += spec.analyse(rows, extra, diag, t_contact, t_settled, com_start)
-        if getattr(scene, "pen_source", "") == "contact_force_data":   # 관통 깊이를 실제로 읽었을 때만
+        if contact["source"] == "contact_force_data":   # 관통 깊이를 실제로 읽었을 때만
             pen = np.asarray(rows, float)[:, 15]
             metrics += [("peak_pen", float(pen.max()), "mm")]
             if t_settled is not None:
@@ -244,11 +259,17 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
         metrics += [("settle_class", "diverged", ""), ("settle_class_ko", "발산", "")]
 
     meta_extra.update(n_steps=len(rows), video_frames=frame_i, wall_s=time.monotonic() - t_wall,
-                      penetration_source=getattr(scene, "pen_source", "unavailable"))
+                      penetration_source=contact["source"], penetration_diagnostics=contact)
     writer.write_summary(out / "summary.csv", base, status, metrics)
     writer.write_timeseries(out / "timeseries.csv", TS_COLS, rows)
     writer.write_timeseries(out / f"timeseries_{test}.csv", ["t", *EXTRA_COLS[test]],
                             [[r[0], *e] for r, e in zip(rows, extra)])
+    # Store the actual rigid-body frame alongside, not derived from the rounded COM CSV.
+    pose_file = out / "body_poses.npz"
+    np.savez(pose_file, poses=np.asarray(poses, dtype=np.float64))
+    meta_extra["body_poses"] = dict(file=pose_file.name, sha256=sha256_file(pose_file),
+                                    columns=["t_s", "origin_x_m", "origin_y_m", "origin_z_m",
+                                             "qw", "qx", "qy", "qz"])
     writer.write_meta(out / "meta.json", base, extra=meta_extra)
     return status, out
 
@@ -263,7 +284,9 @@ def main(argv=None):
     ap.add_argument("--repeat", type=int, default=None)
     ap.add_argument("--date", default=None, help="묶음 이름의 날짜 YYYYMMDD (같은 묶음에 모으려면 고정)")
     ap.add_argument("--seeds", default=None, help="예: 0-9 또는 0,3")
+    ap.add_argument("--condition", help="선택한 검사에서 이 조건만 실행합니다. 기본값은 전체 조건입니다.")
     ap.add_argument("--no-video", action="store_true")
+    ap.add_argument("--replay-from", type=Path, help="이전 물리 결과 루트에서 강체 자세만 읽어 별도 영상 생성")
     ap.add_argument("--dry-run", action="store_true", help="Isaac 없이 실행 목록과 입력만 확인")
     ap.add_argument("--conditions", default=str(HERE / "conditions.yaml"))
     ap.add_argument("--assets-csv", default="/work/assets.csv")
@@ -295,15 +318,30 @@ def main(argv=None):
         print("MISSING", m, flush=True)
     if missing:
         raise SystemExit("MuJoCo 기록이 빠진 실행이 있어 멈춥니다. GPU 를 켜기 전에 --mujoco-root 를 확인해 주세요")
+    if args.replay_from:
+        if args.no_video:
+            raise SystemExit("--replay-from 과 --no-video 는 함께 쓸 수 없습니다.")
+        from replay import read_recording, render_recordings
+        recordings = [read_recording(args.replay_from, writer, job, asset, asset_sha) for job in jobs]
+        if args.dry_run:
+            print("REPLAY_PLAN", len(recordings), flush=True)
+            return 0
+        return render_recordings(recordings, writer, asset, usd)
     if args.dry_run:
         for j in jobs:
             print("JOB", j["test"], j["condition"], j["seed"],
                   "mujoco" if not j["isaac_only"] else "synthetic", flush=True)
         return 0
 
+    for job in jobs:
+        output = writer.run_dir(job["test"], args.asset, job["condition"], job["seed"], mkdir=False)
+        if output.exists():
+            raise SystemExit(f"이미 있는 결과는 덮어쓰지 않습니다. 새 --out 경로를 지정하세요: {output}")
+
     from common import isaac_scene
     isaac_scene.start_app(cond["video"]["width"], cond["video"]["height"])
     summary = {}
+    exit_code = 1
     try:
         scene = isaac_scene.Scene(cond)
         scene.add_floor()
@@ -326,10 +364,12 @@ def main(argv=None):
                                      "error", [])
             summary[st] = summary.get(st, 0) + 1
             print("RUN", j["test"], j["condition"], j["seed"], st, flush=True)
+        # Kit의 빠른 종료는 close() 이후의 Python 코드를 실행하지 않을 수 있습니다.
+        exit_code = int("error" in summary or "diverged" in summary)
+        print("RESULTS", json.dumps(summary), flush=True)
     finally:
-        isaac_scene.close_app()
-    print("DONE", json.dumps(summary), flush=True)
-    return 0 if "error" not in summary else 1
+        isaac_scene.close_app(wait_for_replicator=not args.no_video, exit_code=exit_code)
+    return exit_code
 
 
 if __name__ == "__main__":
