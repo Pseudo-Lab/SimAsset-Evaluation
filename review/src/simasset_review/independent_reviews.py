@@ -10,10 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import ArtifactIntegrityError, recheck_verified_artifacts, verify_frozen_artifacts
 from .bundle import uid
 from .reviewers import InvalidSession, enabled
+from .rubrics import OTHER_REASON, round_rubrics
 
 ROUND_ID_PATTERN = r'^[a-z0-9][a-z0-9_-]{0,63}$'
 TIMESERIES_CHANNELS = {'timeseries.csv': 'asset', 'timeseries_probe.csv': 'probe', 'timeseries_pick.csv': 'pick'}
 OUTCOMES = ('pass', 'fail', 'inconclusive')
+# Reasons from before the rubric; saved drafts and older rounds may still hold them.
+LEGACY_REASONS = {'penetration', 'stability', 'motion', 'cavity', 'pick'}
 MAX_EVIDENCE_SECONDS = 86400
 
 
@@ -145,7 +148,8 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
            r.seed, r.bundle_sha256, r.source_status, r.execution_status, r.harness_commit,
            p.test_type, p.protocol_version, c.config_sha256, c.config->>'condition' AS condition,
            c.config->>'common_version' AS common_version,
-           nullif(lower(c.config->>'common_hash'), '') AS common_hash
+           nullif(lower(c.config->>'common_hash'), '') AS common_hash,
+           CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'batch' END AS isaac_batch
         FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
         WHERE c.variant_id=%s AND r.source_namespace=ANY(%s) AND r.run_id=ANY(%s)
         ORDER BY p.test_type, condition, r.seed, r.run_id''',
@@ -157,6 +161,9 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
         if artifact['run_id'] in by_run:
             by_run[artifact['run_id']].append(artifact)
     for run in runs:
+        # Do not alter snapshots already frozen for legacy rounds.
+        if not run['isaac_batch']:
+            del run['isaac_batch']
         run['artifacts'] = by_run[run['run_id']]
     return runs
 
@@ -164,7 +171,8 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
 def check_common_protocol(runs):
     # Equal missing fields preserve legacy batches. Compare recorded fields
     # and their presence across every run pinned to the same file.
-    stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower())
+    stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower(),
+               run.get('isaac_batch'))
               for run in runs}
     if len(stamps) > 1:
         raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
@@ -233,7 +241,9 @@ def round_candidates(settings, namespaces):
                min(r.source_namespace) AS namespace,
                jsonb_agg(jsonb_build_object('run_id',r.run_id,'test',p.test_type,'seed',r.seed,
                    'condition',c.config->>'condition','common_version',c.config->>'common_version',
-                   'common_hash',c.config->>'common_hash') ORDER BY p.test_type,r.seed,r.run_id) AS runs
+                   'common_hash',c.config->>'common_hash') ||
+                   CASE WHEN r.simulator='Isaac Sim' THEN jsonb_build_object('isaac_batch',r.raw_meta->>'batch')
+                        ELSE '{}'::jsonb END ORDER BY p.test_type,r.seed,r.run_id) AS runs
             FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
             JOIN asset_variants v USING(variant_id) JOIN assets a USING(asset_id)
             WHERE r.source_namespace=ANY(%s) AND v.content_hash IS NOT NULL
@@ -375,10 +385,11 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
                 info = active if active and assigned(conn, variant_id, active['round_id'], reviewer) else None
             if info:
                 history = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids,
-                       coalesce(to_jsonb(p)->'evidence_points', '[]') AS evidence_points, supersedes_review_id, submitted_at
+                       coalesce(to_jsonb(p)->'evidence_points', '[]') AS evidence_points,
+                       coalesce(to_jsonb(p)->'reason_evidence', '[]') AS reason_evidence, supersedes_review_id, submitted_at
                     FROM personal_asset_reviews p WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
                     ORDER BY revision DESC''', (info['round_id'], variant_id, reviewer)).fetchall()
-                assignment = {**info, 'history': history}
+                assignment = {**info, 'history': history, 'rubrics': round_rubrics(conn, info['rubric_version'])}
         if round_id and not assignment:
             raise ReviewUnavailable
         return {'active': bool(active), 'assignment': assignment}
@@ -490,16 +501,32 @@ def shared_evidence(runs, reviews, *, closed=False):
     references, cited, scenes, opinions = {}, Counter(), {}, []
     for review in reviews:
         counted = set()
-        evidence_points = []
+        evidence_points, reason_evidence, cited_by_review = [], [], set()
+        marks, explicit = {}, {}
         for artifact_id, seconds, channel in submitted_evidence(review, pinned):
+            # Legacy evidence chosen under a condition reason belongs to that reason only.
+            own = run_reason.get(artifact_id)
+            marks[(artifact_id, seconds, channel)] = {own} if own in review['reasons'] else set(review['reasons'])
+        for link in review.get('reason_evidence') or []:
+            artifact_id, seconds, reason = link['artifact_id'], link['seconds'], link['reason']
+            if artifact_id not in pinned or reason not in review['reasons']:
+                continue
+            _, run, artifact = pinned[artifact_id]
+            channel = evidence_channel(run, artifact)
+            if link['run_id'] != run['run_id'] or (seconds is not None and (
+                    not channel or type(seconds) not in (int, float) or not 0 <= seconds <= MAX_EVIDENCE_SECONDS)):
+                continue
+            reason_evidence.append(link)
+            explicit.setdefault((artifact_id, seconds, channel), set()).add(reason)
+        marks.update(explicit)
+        for (artifact_id, seconds, channel), reasons in marks.items():
             order, run, item = pinned[artifact_id]
             if closed:
                 evidence_points.append({'run_id': run['run_id'], 'artifact_id': artifact_id, 'seconds': seconds})
-            # Evidence chosen under a condition reason belongs to that reason only.
-            own = run_reason.get(artifact_id)
-            reasons = {own} if own in review['reasons'] else set(review['reasons'])
             references.setdefault(artifact_id, {}).setdefault(seconds, set()).update(reasons)
-            cited[artifact_id] += 1
+            if artifact_id not in cited_by_review:
+                cited[artifact_id] += 1
+                cited_by_review.add(artifact_id)
             if not channel:
                 continue  # meta.json, plot.png and the like stay in the fixed file list only
             # Both clips of one run share a timeline, so the same second is one scene.
@@ -513,7 +540,7 @@ def shared_evidence(runs, reviews, *, closed=False):
                 scene['reviews'] += 1
         if closed:
             opinions.append({**review['author'], 'outcome': review['outcome'], 'reasons': review['reasons'],
-                             'evidence_points': evidence_points})
+                             'evidence_points': evidence_points, 'reason_evidence': reason_evidence})
 
     def artifacts_for(run):
         for item in run['artifacts']:
@@ -565,6 +592,7 @@ def read_shared_cases(settings, selection, scope, params, *, limit, cached=False
     if include_evidence:
         opinion_fields += """,'evidence_ids',opinion.evidence_ids,
             'evidence_points',coalesce(to_jsonb(opinion)->'evidence_points','[]'),
+            'reason_evidence',coalesce(to_jsonb(opinion)->'reason_evidence','[]'),
             'author',CASE WHEN r.closed_at IS NOT NULL THEN
                 jsonb_build_object('reviewer_id',opinion.reviewer_id,'reviewer_name',rv.name,'memo',opinion.memo)
             END"""
@@ -637,6 +665,10 @@ SHARED_SORTS = {'default': SHARED_ORDER, 'fail_ratio': fail_ratio_order('DESC'),
 
 SHARED_DECIDED = '''EXISTS (SELECT 1 FROM asset_review_decisions decided
     WHERE decided.round_id=t.round_id AND decided.variant_id=t.variant_id)'''
+# A held round hides its outcome, so filtering by outcome only covers public cases.
+SHARED_DECIDED_AS = f'''{SHARED_PUBLIC} AND EXISTS (SELECT 1 FROM asset_review_decisions decided
+    JOIN asset_judgments judgment USING(judgment_id)
+    WHERE decided.round_id=t.round_id AND decided.variant_id=t.variant_id AND judgment.outcome=%s)'''
 
 
 def read_shared_queue(settings, selection, offset, limit, sort='default', search='', decision='all'):
@@ -650,25 +682,31 @@ def read_shared_queue(settings, selection, offset, limit, sort='default', search
         decisions = has_decision_schema(conn)
     where, params = '', []
     if decision != 'all':
-        if not decisions and decision == 'decided':
-            where = ' AND false'
-        elif decisions:
+        if not decisions:
+            where = '' if decision == 'undecided' else ' AND false'
+        elif decision in ('decided', 'undecided'):
             where = (' AND ' if decision == 'decided' else ' AND NOT ') + SHARED_DECIDED
+        else:
+            where = ' AND ' + SHARED_DECIDED_AS
+            params.append(decision)
     if search:
         where += ' AND strpos(lower(asset.display_name), lower(%s))>0'
         params.append(search)
     scope = where + SHARED_SORTS[sort] + ' OFFSET %s LIMIT %s'
     cases, available, has_more = read_shared_cases(
         settings, selection, scope, (*params, offset, limit+1), limit=limit, cached=True)
-    decided = set()
+    decided = {}
     if decisions and cases:
         with settings.connect() as conn:
-            decided = {(row['round_id'], row['variant_id']) for row in conn.execute(
-                'SELECT round_id,variant_id FROM asset_review_decisions WHERE variant_id=ANY(%s)',
+            decided = {(row['round_id'], row['variant_id']): row['outcome'] for row in conn.execute(
+                '''SELECT d.round_id,d.variant_id,j.outcome FROM asset_review_decisions d
+                JOIN asset_judgments j USING(judgment_id) WHERE d.variant_id=ANY(%s)''',
                 ([target['variant_id'] for target, _ in cases],)).fetchall()}
     files = [{key: target[key] for key in ('round_id', 'variant_id', 'asset', 'asset_hash')} |
              {key: result[key] for key in ('status', 'outcomes') if key in result} |
-             {'decided': (target['round_id'], target['variant_id']) in decided} for target, result in cases]
+             {'decided': (target['round_id'], target['variant_id']) in decided,
+              'decision_outcome': decided.get((target['round_id'], target['variant_id']))
+              if 'outcomes' in result else None} for target, result in cases]
     return {'available': available, 'files': files, 'has_more': has_more}
 
 
@@ -678,6 +716,9 @@ def read_shared_detail(settings, variant_id, round_id, selection, *, summary=Fal
         limit=1, include_evidence=not summary)
     if cases:
         target, result = cases[0]
+        if 'outcomes' in result and not summary:
+            with settings.connect() as conn:
+                result['rubrics'] = round_rubrics(conn, target['rubric_version'])
         return {key: target[key] for key in ('round_id', 'asset', 'asset_hash', 'rubric_version')} | result
     if summary:
         return {'status': 'evaluating'}
@@ -713,37 +754,59 @@ def save_personal_review(settings, variant_id, selection, data):
         evidence = sorted({str(item) for item in data.evidence_ids})
         points = sorted(({'artifact_id': str(point.artifact_id), 'seconds': point.seconds}
                          for point in data.evidence_points), key=lambda point: point['artifact_id'])
-        channels = {item['artifact_id']: evidence_channel(run, item) for run in runs for item in run['artifacts']}
+        pinned = {item['artifact_id']: (run, evidence_channel(run, item))
+                  for run in runs for item in run['artifacts']}
+        channels = {artifact_id: channel for artifact_id, (_, channel) in pinned.items()}
+        links = sorted((link.model_dump(mode='json') for link in data.reason_evidence),
+                       key=lambda link: (link['reason'], link['run_id'], link['artifact_id'],
+                                         link['seconds'] is not None, link['seconds'] or 0))
+        for link in links:
+            run, channel = pinned.get(link['artifact_id'], (None, None))
+            if not run or run['run_id'] != link['run_id'] or (link['seconds'] is not None and not channel):
+                raise ValueError('사유의 근거는 같은 회차에 고정된 실행과 파일이어야 하며, 지원되는 파일에만 시점을 기록할 수 있습니다.')
+            if ':' in link['reason'] and condition_reason(run) != link['reason']:
+                raise ValueError('검사 조건 사유는 같은 조건의 실행에만 연결할 수 있습니다.')
         if any(point['artifact_id'] not in evidence or not channels.get(point['artifact_id']) for point in points):
             raise ValueError('시점은 선택한 영상이나 지원되는 시계열에만 기록할 수 있습니다.')
         conditions = {condition_reason(run) for run in runs if run.get('execution_status') == 'completed'}
         if any(':' in reason and reason not in conditions for reason in data.reasons):
             raise ValueError('사유는 이 회차에서 실행된 검사 조건에서만 고를 수 있습니다.')
+        known = {rubric['rubric_id'] for rubric in round_rubrics(conn, target['rubric_version'])}
+        if any(':' not in reason and reason not in known | LEGACY_REASONS | {OTHER_REASON} for reason in data.reasons):
+            raise ValueError('사유는 이 회차의 루브릭에서만 고를 수 있습니다.')
         check_frozen_run_metadata(conn, variant_id, target)
-        if not conn.execute("""SELECT 1 FROM pg_attribute WHERE attrelid='personal_asset_reviews'::regclass
-            AND attname='evidence_points' AND NOT attisdropped""").fetchone():
+        columns = {row['attname'] for row in conn.execute("""SELECT attname FROM pg_attribute
+            WHERE attrelid='personal_asset_reviews'::regclass
+            AND attname IN ('evidence_points', 'reason_evidence') AND NOT attisdropped""").fetchall()}
+        if 'evidence_points' not in columns or (links and 'reason_evidence' not in columns):
             raise ValueError('독립 평가 DB를 먼저 초기화해주세요.')
 
         scope = (target['round_id'], variant_id, reviewer)
-        latest = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids, evidence_points FROM personal_asset_reviews
+        latest = conn.execute('''SELECT review_id, revision, outcome, reasons, memo, evidence_ids, evidence_points,
+            coalesce(to_jsonb(p)->'reason_evidence', '[]') AS reason_evidence FROM personal_asset_reviews p
             WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
             ORDER BY revision DESC LIMIT 1''', scope).fetchone()
         if (latest['review_id'] if latest else None) != data.supersedes_review_id:
             raise ValueError('내 판정이 이미 변경됐습니다. 최신 내용을 다시 읽고 수정해주세요.')
-        if latest and (latest['outcome'], latest['reasons'], latest['memo'], latest['evidence_ids'], latest['evidence_points']) == (
-                data.outcome, data.reasons, data.memo, evidence, points):
+        if latest and (latest['outcome'], latest['reasons'], latest['memo'], latest['evidence_ids'],
+                       latest['evidence_points'], latest['reason_evidence']) == (
+                data.outcome, data.reasons, data.memo, evidence, points, links):
             raise ValueError('이전 제출과 같은 내용입니다.')
 
-        verify_frozen_artifacts(conn, settings.state/'objects', runs, evidence)
+        verify_frozen_artifacts(conn, settings.state/'objects', runs,
+                                sorted(set(evidence) | {link['artifact_id'] for link in links}))
         # The lock may have taken time. Recheck expiry before writing.
         selection.check(conn, touch=True)
         review_id = uuid4()
         revision = latest['revision'] + 1 if latest else 1
-        conn.execute('''INSERT INTO personal_asset_reviews
+        column = ', reason_evidence' if 'reason_evidence' in columns else ''
+        slot = ', %s' if column else ''
+        values = (review_id, *scope, revision, data.outcome, Jsonb(data.reasons), data.memo,
+                  Jsonb(evidence), Jsonb(points), data.supersedes_review_id)
+        conn.execute(f'''INSERT INTO personal_asset_reviews
             (review_id, round_id, variant_id, reviewer_id, revision, outcome, reasons, memo,
-             evidence_ids, evidence_points, supersedes_review_id)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-            (review_id, *scope, revision, data.outcome, Jsonb(data.reasons), data.memo,
-             Jsonb(evidence), Jsonb(points), data.supersedes_review_id))
+             evidence_ids, evidence_points, supersedes_review_id{column})
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s{slot})''',
+            (*values, Jsonb(links)) if column else values)
         freeze_publication(conn, target['round_id'], variant_id)
         return {'review_id': review_id, 'revision': revision}

@@ -55,14 +55,17 @@
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
+from pathlib import Path
+
 import mujoco
 import numpy as np
 
 from common.load_asset import bbox_diag, collision_points_world, place_asset
 from common.metrics import TS_COLS, StateSampler, has_nan, quat_angle_deg
 from common.settle import SettleDetector
-from common.writer import write_meta, write_summary, write_timeseries
-from tests._base import RunResult, asset_meta, load_or_record, perturb, start_run
+from common.writer import run_dir, write_meta, write_summary, write_timeseries
+from tests._base import RunResult, asset_id_of, asset_meta, load_or_record, perturb, start_run
 
 TEST = "pick"
 EXTRA_COLS = ["phase", "grip_x_mm", "grip_y_mm", "grip_z_mm", "q_l_mm", "q_r_mm",
@@ -267,15 +270,39 @@ def _visual_width(model, data, info, u, v=None, cv=0.0, z=None, half_h=None, hal
 # ------------------------------------------------------------------ 실행
 
 def run(asset_path, cfg: dict, seed: int, material: str = "file", materials: dict | None = None,
-        out_root="results", video: bool = False, plot: bool = False) -> list[RunResult]:
+        out_root="results", video: bool = False, plot: bool = False, *, side_root=None) -> list[RunResult]:
     """그리퍼(condition)마다 한 번씩 돌리고 RunResult 목록을 돌려줍니다."""
-    return [run_one(asset_path, cfg, seed, c, material, materials, out_root, video)
+    return [run_one(asset_path, cfg, seed, c, material, materials, out_root, video, side_root=side_root)
             for c in cfg["grippers"]]
 
 
 def run_one(asset_path, cfg, seed, condition, material="file", materials=None, out_root="results",
-            video=False) -> RunResult:
+            video=False, *, side_root=None) -> RunResult:
+    with ExitStack() as recorders:
+        return _run_one(asset_path, cfg, seed, condition, material, materials, out_root, video,
+                        side_root, recorders)
+
+
+def _run_one(asset_path, cfg, seed, condition, material, materials, out_root, video,
+             side_root, recorders) -> RunResult:
     gp = gripper_cfg(cfg, condition)
+    side_out = None
+    if side_root is not None:
+        if not video:
+            raise ValueError("측면 영상은 표준 영상과 함께 기록해야 합니다.")
+        if Path(material).name != material:
+            raise ValueError("material은 경로 대신 재질 이름이어야 합니다.")
+        standard_root, side_root = Path(out_root).resolve(), Path(side_root).resolve()
+        if standard_root.is_relative_to(side_root) or side_root.is_relative_to(standard_root):
+            raise ValueError("표준 결과와 측면 영상은 서로 다른 폴더를 사용하세요.")
+        asset_id = asset_id_of(asset_path)
+        standard_out = run_dir(standard_root, TEST, asset_id, material, seed, condition)
+        side_out = run_dir(side_root, TEST, asset_id, material, seed, condition)
+        # 파일을 열기 전에 두 경로를 확보합니다. 기존 실행은 덮어쓰지 않습니다.
+        if side_out.exists():
+            raise FileExistsError(side_out)
+        standard_out.mkdir(parents=True, exist_ok=False)
+        side_out.mkdir(parents=True, exist_ok=False)
     asset_id, run_id, out, base, meta = start_run(TEST, asset_path, cfg, seed, material, out_root,
                                                   condition)
     meta.update(gripper=gp, gripper_condition=condition,
@@ -315,8 +342,15 @@ def run_one(asset_path, cfg, seed, condition, material="file", materials=None, o
     if video:
         from common.recorder import ClipRecorder
         for kind in ("visual", "collision"):
-            recs.append(ClipRecorder(m, cfg, out / f"clip_{kind}.mp4", kind,
-                                     overlay=kind in cfg["video"].get("overlay_on", [])))
+            recorder = ClipRecorder(m, cfg, out / f"clip_{kind}.mp4", kind,
+                                    overlay=kind in cfg["video"].get("overlay_on", []))
+            recorders.callback(recorder.close)
+            recs.append(recorder)
+    side_recorder = None
+    if side_out is not None:
+        from tests._pick_side import PickSideRecorder
+        side_recorder = PickSideRecorder(m, d, cfg, side_out, info, diag, gp)
+        recorders.callback(side_recorder.close)
     cam_dist = max(cfg["video"]["cam_min_dist_m"], diag * cfg["video"]["cam_dist_factor"], 0.45)
 
     def teleport(pos, quat=None):
@@ -360,10 +394,14 @@ def run_one(asset_path, cfg, seed, condition, material="file", materials=None, o
         gpos = d.xpos[base_id]
         extra.append([PHASES.index(phase_name), *(gpos * 1000), d.qpos[jl] * 1000, d.qpos[jr] * 1000,
                       npad, pen * 1000, int(palm)])
-        for r in recs:
-            r.maybe_capture(d, text=f"{asset_id} | pick {condition} | seed {seed}\n{phase_name}  t={d.time:4.2f}s",
-                            target=np.array([gpos[0] * 0.5 + s["com"][0] * 0.5, 0.0, 0.12]),
-                            dist=cam_dist, tilt_rad=0.0)
+        if recs:
+            label = f"{asset_id} | pick {condition} | seed {seed}\n{phase_name}  t={d.time:4.2f}s"
+            for r in recs:
+                r.maybe_capture(d, text=label,
+                                target=np.array([gpos[0] * 0.5 + s["com"][0] * 0.5, 0.0, 0.12]),
+                                dist=cam_dist, tilt_rad=0.0)
+            if side_recorder is not None:
+                side_recorder.capture(d, label, None if phase_name in ("settle", "rest") else gpos)
         mujoco.mj_step(m, d)
         if (has_nan(d) or sampler.warnings(d) > warn0
                 or np.linalg.norm(d.qvel[info.free_dof:info.free_dof + 3]) > 5.0):
@@ -395,8 +433,7 @@ def run_one(asset_path, cfg, seed, condition, material="file", materials=None, o
            ("finger_length_mm", gp["finger_length_m"] * 1000, "mm")]
 
     def done(status=None):
-        for r in recs:
-            r.close()
+        recorders.close()
         st = status or state["status"]
         fc = state["fail"] or "-"
         met.extend([("fail_code", fc, ""), ("fail_phase", state["fail_phase"] or "-", ""),
@@ -407,6 +444,8 @@ def run_one(asset_path, cfg, seed, condition, material="file", materials=None, o
         write_timeseries(out / f"timeseries_{TEST}.csv", ["t"] + EXTRA_COLS,
                          [[r[0]] + list(e) for r, e in zip(rows, extra)])
         write_meta(out / "meta.json", meta)
+        if side_recorder is not None and side_recorder.next_t > 0:
+            side_recorder.publish(out, base, meta, st)
         return RunResult(run_id, asset_id, condition, seed, st, str(out), {k: v for k, v, _ in met})
 
     def failed(code, phase):
@@ -423,6 +462,8 @@ def run_one(asset_path, cfg, seed, condition, material="file", materials=None, o
     spheres = [(d.geom_xpos[gi].copy(), float(m.geom_size[gi, 0])) for gi in info.col_geoms
                if m.geom_type[gi] == mujoco.mjtGeom.mjGEOM_SPHERE]
     gsp = choose_grasp(pts, c_rest, cfg, gp, dense_collision_points(m, d, info), spheres)
+    if side_recorder is not None:
+        side_recorder.set_grasp_direction(gsp["u"])
     pw_, _, ph_ = gp["pad_size_m"]
     vis_w = _visual_width(m, d, info, gsp["u"], gsp["v"], gsp["cv"], gsp["z"], ph_ / 2, pw_ / 2 + 0.002)
     g = float(np.linalg.norm(cfg["gravity"]))

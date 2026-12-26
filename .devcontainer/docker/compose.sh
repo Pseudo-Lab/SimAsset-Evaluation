@@ -20,4 +20,8 @@ mkdir -p "$root/review/.state/grafana/"{data,logs,plugins}
 chmod 700 "$root/review/.state"
 [[ -n "$results" ]] && mkdir -p "$results"
 
-exec docker compose --project-directory "$here" -f "$here/compose.yml" "$@"
+# 서버에만 두는 OpenAI 설정입니다. 있으면 항상 포함해, 앱을 다시 만들어도 기능이 꺼지지 않게 합니다.
+files=(-f "$here/compose.yml")
+[[ -f "${HOME:-}/SimAsset-AI.yml" ]] && files+=(-f "$HOME/SimAsset-AI.yml")
+
+exec docker compose --project-directory "$here" "${files[@]}" "$@"

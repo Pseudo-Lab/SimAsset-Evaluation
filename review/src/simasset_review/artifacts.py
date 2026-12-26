@@ -32,7 +32,9 @@ def verify_bytes(path, expected, signature):
         return sha256 == expected
 
 
-cached_verification = lru_cache(maxsize=4096)(verify_bytes)
+# A single 78-asset search traverses over 5,700 pinned files. Cache fingerprints
+# and verification results only, never the bytes or a reviewer's access decision.
+cached_verification = lru_cache(maxsize=8192)(verify_bytes)
 
 
 def verified_artifact(objects, artifact, *, cached=False):
@@ -122,8 +124,8 @@ def _boxes(stream, start, end):
         position += size
 
 
-def _video_track_fps(stream, start, end):
-    """Frames per second of one trak box when it is a video track."""
+def _video_track_timing(stream, start, end):
+    """Frame count and rate of one video track, from its sample timing table."""
     found = {}
 
     def walk(first, last):
@@ -144,32 +146,34 @@ def _video_track_fps(stream, start, end):
         count, delta = struct.unpack('>II', stts[8 + 8 * index:16 + 8 * index])
         frames += count
         ticks += count * delta
-    return timescale * frames / ticks if timescale and ticks else None
+    return (frames, timescale * frames / ticks) if timescale and ticks else None
 
 
 @lru_cache(maxsize=4096)
-def _cached_fps(path, signature):
+def _cached_timing(path, signature):
     with open(path, 'rb') as stream:
         end = stream.seek(0, 2)
         for kind, body, stop in _boxes(stream, 0, end):
             if kind == b'moov':
                 for track, first, last in _boxes(stream, body, stop):
-                    fps = _video_track_fps(stream, first, last) if track == b'trak' else None
-                    if fps and 1 <= fps <= 1000:
-                        return round(fps, 3)
+                    timing = _video_track_timing(stream, first, last) if track == b'trak' else None
+                    if timing and 1 <= timing[1] <= 1000:
+                        return timing
     return None
 
 
-def video_fps(objects, storage_uri):
-    """Frame rate of a stored MP4, read from its video track; None when it cannot be read.
-
-    Clips are rendered at the per-test video.fps (30 before 2026-12-10, 60 after), and meta.json
-    does not record it, so the review screen takes the rate from the file itself.
-    """
+def video_timing(objects, storage_uri):
+    """Return (frame count, frames per second) from the stored MP4 or None."""
     try:
         path = Path(storage_uri).resolve(strict=True)
         if not path.is_relative_to(objects.resolve()) or not path.is_file():
             return None
-        return _cached_fps(str(path), fingerprint(path.stat()))
+        return _cached_timing(str(path), fingerprint(path.stat()))
     except (OSError, RuntimeError, struct.error, ValueError):
         return None
+
+
+def video_fps(objects, storage_uri):
+    """The player steps at the stored clip rate, which can vary across runs."""
+    timing = video_timing(objects, storage_uri)
+    return round(timing[1], 3) if timing else None

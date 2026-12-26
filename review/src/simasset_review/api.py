@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from datetime import date, datetime
 import hashlib
+import math
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -20,6 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .case_api import register as register_case_search
+from .case_source import PublishedCases
 from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
 from .decisions import DecisionForbidden, decision_state, record_team_review
@@ -29,6 +32,7 @@ from .independent_reviews import (
 )
 from .ops import read_operations
 from .reviewers import InvalidSession, Selection, configure, enabled, parse_roster
+from .rubrics import OTHER_REASON
 
 # One run is at most 100 files and 256 MiB (bundle.snapshot); the rest is tar overhead.
 UPLOAD_FILES = 100
@@ -62,6 +66,7 @@ def unpack_run(tar_path: Path, target: Path):
 
 # Reasons chosen for a fail or hold. The order here is the order they are stored in.
 REASONS = ('penetration','stability','motion','cavity','pick')
+RUBRIC_ID = re.compile(r'[a-z][a-z0-9_]{0,60}')
 # Asset-level reasons name a test condition: "<test>:<condition>", e.g. "drop:base".
 CONDITION_REASON = re.compile(r'(settle|drop|incline|spin|pick|probe):[a-z0-9_]{0,40}')
 MAX_REASONS = 40
@@ -154,6 +159,14 @@ class EvidencePoint(BaseModel):
     seconds: float = Field(ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False)
 
 
+class ReasonEvidence(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reason: str
+    run_id: UUID
+    artifact_id: UUID
+    seconds: float | None = Field(default=None, ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False, strict=True)
+
+
 class PersonalReview(VerdictFields):
     model_config = ConfigDict(extra='forbid')
 
@@ -161,7 +174,17 @@ class PersonalReview(VerdictFields):
     memo: str = Field(default='', max_length=5000)
     evidence_ids: list[UUID] = Field(default_factory=list, max_length=20)
     evidence_points: list[EvidencePoint] = Field(default_factory=list, max_length=20)
+    reason_evidence: list[ReasonEvidence] = Field(default_factory=list, max_length=20)
     supersedes_review_id: UUID | None = None
+
+    @field_validator('reasons')
+    @classmethod
+    def ordered(cls, value):
+        # Rubric IDs are checked against the round when saving. The first one is the main reason.
+        bad = [r for r in value if not RUBRIC_ID.fullmatch(r) and not CONDITION_REASON.fullmatch(r)]
+        if bad:
+            raise ValueError('알 수 없는 사유입니다: '+', '.join(bad[:3]))
+        return list(dict.fromkeys(value))
 
     @field_validator('memo')
     @classmethod
@@ -172,6 +195,11 @@ class PersonalReview(VerdictFields):
     def reason_or_memo(self):
         if len({point.artifact_id for point in self.evidence_points}) != len(self.evidence_points):
             raise ValueError('근거 파일 하나에는 시점을 하나만 기록할 수 있습니다.')
+        links = {(p.reason, p.run_id, p.artifact_id, p.seconds) for p in self.reason_evidence}
+        if len(links) != len(self.reason_evidence) or any(p.reason not in self.reasons for p in self.reason_evidence):
+            raise ValueError('선택한 사유에 서로 다른 근거만 연결할 수 있습니다.')
+        if OTHER_REASON in self.reasons and not self.memo:
+            raise ValueError('기타를 선택하면 메모에 내용을 적어주세요.')
         return self.require_reason(self.memo)
 
 
@@ -221,9 +249,20 @@ def selection(request: Request):
     return Selection(request.headers.get('X-Reviewer-Browser', ''), request.headers.get('X-Reviewer-Session', ''))
 
 
+def drop_tilt(row):
+    """Angle of the body's local up axis to world up, in degrees."""
+    q = [float(row['q'+axis]) for axis in 'wxyz']
+    norm = sum(v*v for v in q)
+    if not math.isclose(norm, 1, rel_tol=0, abs_tol=1e-5):
+        return None
+    cosine = 1 - 2*(q[1]**2 + q[2]**2)/norm
+    return math.degrees(math.acos(max(-1, min(1, cosine))))
+
+
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.load()
     app = FastAPI(title='SimAsset Review',version='0.1.0')
+    register_case_search(app, PublishedCases(settings, selection), settings.state)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','::1','testserver'])
 
     @app.exception_handler(RequestValidationError)
@@ -334,15 +373,23 @@ def create_app(settings: Settings | None = None):
         }[channel]
         with settings.connect() as conn:
             # Only serve an auxiliary CSV validated by the current test's adapter.
-            row=conn.execute('''SELECT ar.artifact_id FROM run_artifacts ar
+            row=conn.execute('''SELECT ar.artifact_id, p.test_type FROM run_artifacts ar
                 JOIN test_runs r USING(run_id) JOIN test_cases c USING(case_id)
                 JOIN test_protocols p USING(protocol_id)
                 WHERE ar.run_id=%s AND ar.filename=%s AND (%s='asset' OR p.test_type=%s)''',
                 (run_id, filename, channel, channel)).fetchone()
         if not row: return {'points':[],'units':units}
         _,path=artifact(row['artifact_id'])
+        drop = channel == 'asset' and row['test_type'] == 'drop'
+        rows = []
         with path.open(encoding='utf-8-sig',newline='') as f:
-            rows=[{key:float(x[key]) if x[key].strip() else None for key in units} for x in csv.DictReader(f)]
+            for x in csv.DictReader(f):
+                point = {key:float(x[key]) if x[key].strip() else None for key in units}
+                if drop:
+                    point['tilt_deg'] = drop_tilt(x)
+                rows.append(point)
+        if drop:
+            units['tilt_deg'] = 'deg'
         # Return all validated samples: decimation must not hide brief penetration peaks.
         return {'points':rows,'units':units}
 
@@ -373,13 +420,17 @@ def create_app(settings: Settings | None = None):
                             limit: int = Query(default=12, ge=0, le=24),
                             sort: str = Query(default='default', pattern='^(default|fail_ratio|fail_ratio_asc)$'),
                             q: str = Query(default='', max_length=200),
-                            decision: str = Query(default='all', pattern='^(all|undecided|decided)$')):
+                            decision: str = Query(default='all', pattern='^(all|undecided|decided|pass|fail|inconclusive)$')):
         return read_shared_queue(settings, selection(request), offset, limit, sort, q.strip(), decision)
 
     @app.get('/api/variants/{variant_id}/shared-review')
     def shared_review(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
         try:
-            return read_shared_detail(settings, variant_id, round_id, selection(request))
+            from .review_hints import enabled as ai_enabled
+            result = read_shared_detail(settings, variant_id, round_id, selection(request))
+            if result.get('opinions') and ai_enabled():
+                result['ai_enabled'] = True
+            return result
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 공동 검토 사례가 없습니다.') from error
 
@@ -411,6 +462,22 @@ def create_app(settings: Settings | None = None):
             return read_personal_review(settings, variant_id, selection(request), round_id)
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 개인 평가 배정이 없습니다.') from error
+
+    @app.post('/api/variants/{variant_id}/review-hint')
+    def review_hint(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
+        from .review_hints import hint
+        def published():
+            if not shared_review(variant_id, request, round_id).get('opinions'):
+                raise HTTPException(409, 'Closed, published reviews required')
+
+        published()
+        assignment = personal_review(variant_id, request, round_id)['assignment']
+        try:
+            result = hint(settings, variant_id, assignment)
+            published()
+            return result
+        except ArtifactIntegrityError as error:
+            raise HTTPException(409, 'Review evidence has changed') from error
 
     @app.post('/api/variants/{variant_id}/personal-review', status_code=201)
     def submit_personal_review(variant_id: UUID, data: PersonalReview, request: Request):

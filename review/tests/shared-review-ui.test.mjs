@@ -1,3 +1,4 @@
+import {observationCounts,linkedReasons} from '../src/simasset_review/static/observation-filter.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
@@ -84,7 +85,7 @@ test('rapid reselection draws only the current scene and a public hold clears th
     reasonText:reasons=>reasons.join(', '),sharedArtifactLabel:()=>'Visual geometry',
     conditionReason,m:(key,values)=>values?key.replace('{count}',values.count):key,join:(...parts)=>parts.join(''),
     attribute(){},pruneCharts(){},
-    AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
+    observationCounts,linkedReasons,AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
     renderSharedScene(stage,resolved){drawn.push(resolved.seconds);stage.append(mockNode('video'));},
   };
   const render=loadFunction('renderSharedEvidence',context);
@@ -223,7 +224,7 @@ function mountEvidence(channel='video',opinions){
       dialog.addEventListener('close',()=>{});
       return {dialog,body:mockNode('div')};
     },
-    AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
+    observationCounts,linkedReasons,AbortController,URLSearchParams,resolveSharedScene,sharedSceneAddress,sharedSceneEntries,SharedSceneRequest,seekSharedScene,
   };
   for(const name of ['sharedArtifactLabel','sharedSceneVideo','openChartBoard','chartPanel','renderSharedScene'])
     context[name]=loadFunction(name,context);

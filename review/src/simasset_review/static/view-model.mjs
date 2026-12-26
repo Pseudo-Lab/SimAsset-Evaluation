@@ -6,11 +6,18 @@ export const outcomes = {pass:'통과',fail:'불통과',inconclusive:'보류'};
 export const reasonLabels = {penetration:'관통',stability:'안정성',motion:'운동 모드',cavity:'홈·구멍 보존',pick:'파지·이송'};
 export const executionLabel = {completed:'실행 완료',error:'실행 오류',skipped:'대상 아님'};
 export const testLabel = value => ({probe:'홈 검사',incline:'빗면 검사',settle:'가만히 두기',drop:'떨어뜨리기',spin:'스핀 검사',pick:'집어 옮기기'}[value] || value);
-export const conditionLabel = value => ({decomposed:'볼록 분해',single_hull:'단일 볼록체',ramp45deg:'45° 빗면',
+export const conditionLabel = value => ({rg6_160:'RG6',rhp12_106:'RHP12',
+  decomposed:'볼록 분해',single_hull:'단일 볼록체',ramp45deg:'45° 빗면',
   base:'기본 자세',yaw90:'90° 돌려 놓기',tilt30:'30° 기울여 놓기',
   geom_axis_min:'최소 관성축 회전',geom_axis_mid:'중간 관성축 회전',geom_axis_max:'최대 관성축 회전'}[value] || value || '조건 미기록');
 export const versionKey = run => run.asset_version || '__missing__';
 export const versionText = (value,n=8) => !value || value==='__missing__' ? '해시 미기록' : value.slice(0,n);
+export const engineNames={isaac_sim:'Isaac Sim',mujoco:'MuJoCo'};
+export const knownEngine=run=>Object.hasOwn(engineNames,run.engine)?run.engine:null;
+export function executionSettings(run) {
+  return [knownEngine(run) ?? run.engine,run.engine_version,run.engine_variant,run.repeat,run.physics_dt,run.batch]
+    .map(value=>value===undefined || value===null || value===''?null:value);
+}
 export function format(value,precision=5) {
   if(value===null || value===undefined || (typeof value==='number' && !Number.isFinite(value))) return '—';
   if(typeof value!=='number') return String(value);
@@ -26,7 +33,7 @@ export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',s
   return runs.filter(r=>(!asset || r.asset===asset) && (!test || r.test_type===test)
     && (!version || versionKey(r)===version) && (!origin || r.origin===origin) && (seed==='' || String(r.seed)===String(seed))
     && (queue!=='unreviewed' || (!r.judgments_hidden && r.judgments===0)) && (queue!=='error' || r.execution_status==='error')
-    && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed}`].join(' ')).includes(query)));
+    && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
 }
 // #33: when a batch has both Palatial density (`X_sim`) and json-mass (`X_sim_json`) files, only json is reviewed.
 export const supersededAsset = (name,names) => name.endsWith('_sim') && names.has(name+'_json');
@@ -82,12 +89,12 @@ const testOrder=['settle','drop','incline','spin','pick','probe'];
 const byTest=(a,b)=>((testOrder.indexOf(a)+1)||99)-((testOrder.indexOf(b)+1)||99) || String(a).localeCompare(String(b));
 // What one seed cell shows: errors and skips first, then the harness settle state.
 export const cellState = run => run.execution_status==='error'?'error':run.execution_status==='skipped'?'skipped':run.source_status==='unsettled'?'unsettled':'ok';
-// One asset file: rows are test · condition, columns are seeds. A later import of the same cell is kept as a repeat.
+// One row per test, condition and recorded execution settings, with seeds as columns.
 export function conditionGrid(runs) {
   const seeds=[...new Set(runs.map(r=>r.seed))].sort((a,b)=>a-b),rows=new Map();
   for(const r of runs) {
-    const key=r.test_type+'\u0000'+(r.condition||'');
-    if(!rows.has(key)) rows.set(key,{test:r.test_type,condition:r.condition,cells:new Map(),repeats:0});
+    const key=JSON.stringify([r.test_type,r.condition||'',...executionSettings(r)]);
+    if(!rows.has(key)) rows.set(key,{test:r.test_type,condition:r.condition,run:r,cells:new Map(),repeats:0});
     const row=rows.get(key);
     if(row.cells.has(r.seed)) row.repeats+=1; else row.cells.set(r.seed,r);
   }

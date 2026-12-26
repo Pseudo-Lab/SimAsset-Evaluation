@@ -131,7 +131,7 @@ def test_explicit_team_decision_and_re_review(database, client, case):
     with database.connect() as conn:
         conn.execute('CREATE ROLE simasset_sa06_fixture_reader NOLOGIN')
         conn.execute('GRANT USAGE ON SCHEMA review TO simasset_sa06_fixture_reader')
-        conn.execute('GRANT SELECT ON v_asset_judgments,v_current_judgments TO simasset_sa06_fixture_reader')
+        conn.execute('GRANT SELECT ON v_asset_judgments,v_current_judgments,v_asset_reviews,v_rubrics TO simasset_sa06_fixture_reader')
         try:
             with conn.transaction():
                 conn.execute('SET LOCAL ROLE simasset_sa06_fixture_reader')
@@ -311,6 +311,9 @@ def test_sa05_schema_upgrade_preserves_rounds_views_and_legacy_history(tmp_path,
     old = old[:start] + (
         '  WHERE NOT EXISTS (SELECT 1 FROM asset_review_targets t WHERE t.variant_id=j.variant_id)\n'
     ) + old[end:]
+    # The dashboard views read tables that this older schema does not have.
+    start = old.index('-- One row per asset file for dashboard filters')
+    old = old[:start] + old[old.index('-- Servers set up before these views', start):]
     with disposable_database(tmp_path) as settings:
         with settings.connect() as conn:
             conn.execute(old)
@@ -424,15 +427,24 @@ def test_pass_needs_no_key_evidence_and_queue_filters_decided(database, client, 
         return response.json()['files']
 
     [row] = queue()
-    assert row['decided'] is False and row['outcomes'] == {'pass': 1, 'fail': 0, 'inconclusive': 1}
+    assert row['decided'] is False and row['decision_outcome'] is None
+    assert row['outcomes'] == {'pass': 1, 'fail': 0, 'inconclusive': 1}
     assert queue(decision='undecided') == [row] and queue(decision='decided') == []
     saved = save(client, variant, bob, payload(manifest, ready))   # pass without key evidence
     assert client.get(variant).json()['summary']['judgment_id'] == saved['judgment_id']
     assert state(client, variant, manifest, alice)['decision']['details']['evidence'] == []
     [row] = queue(decision='decided')
     assert row['decided'] is True and queue(decision='undecided') == []
+    assert row['decision_outcome'] == 'pass' and queue(decision='pass') == [row]
+    assert queue(decision='fail') == [] and queue(decision='inconclusive') == []
 
     name = row['asset']
     assert queue(q=name[2:-2].upper()) == [row]
     assert queue(q='%') == [] and queue(q='no-such-asset') == []
+    assert queue(decision='pass', q=name, sort='fail_ratio') == [row] and queue(decision='pass', q='no-such-asset') == []
     assert client.get('/api/shared-review-queue', headers=alice, params={'decision': 'some'}).status_code == 422
+
+    close_round(database, manifest['round_id'], hold=True)   # a held round hides the outcome again
+    [row] = queue(decision='decided')
+    assert row['decided'] is True and row['decision_outcome'] is None and 'outcomes' not in row
+    assert queue(decision='pass') == []

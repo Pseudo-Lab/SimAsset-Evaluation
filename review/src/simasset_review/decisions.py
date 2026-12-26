@@ -9,6 +9,8 @@ from .independent_reviews import (
     ReviewUnavailable, check_frozen_run_metadata, evidence_channel, frozen_evidence, has_decision_schema, lock_asset, shared_reviewer,
 )
 
+from .rubrics import attach_rubrics, rubric_options
+
 
 class DecisionForbidden(Exception):
     """Kept for the API's error mapping; assignees are checked in decision_target."""
@@ -63,6 +65,7 @@ def decision_state(settings, variant_id, round_id, selection):
         if ready and target['judgment_id']:
             decision = conn.execute("""SELECT judgment_id,outcome,reviewer,details,reviewed_at
                 FROM asset_judgments WHERE judgment_id=%s""", (target['judgment_id'],)).fetchone()
+            attach_rubrics(conn, [decision])
         return {
             'available': True, 'closed_at': target['closed_at'], 'recorder_name': target['recorder_name'],
             'can_record': can_record, 'decision': decision, 'discussions': discussions,
@@ -73,6 +76,7 @@ def decision_state(settings, variant_id, round_id, selection):
                 FROM asset_review_assignments a JOIN reviewers r USING(reviewer_id)
                 WHERE a.round_id=%s AND a.variant_id=%s AND r.active ORDER BY r.name""",
                 (round_id, variant_id)).fetchall() if can_record else [],
+            'rubrics': rubric_options(conn) if can_record else [],
         }
 
 

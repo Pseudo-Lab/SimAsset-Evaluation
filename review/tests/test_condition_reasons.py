@@ -11,12 +11,12 @@ def test_condition_reasons_must_come_from_runs_of_the_round(database, client, ca
     open_round(database, manifest)
     alice = choose(client)
     condition = f"{run['test_type']}:{run['config']['condition']}"
-    submit(client, path, alice, manifest, outcome='fail', reasons=['bogus'], expected=422)
+    submit(client, path, alice, manifest, outcome='fail', reasons=['bogus'], expected=409)   # not in this round's rubric
     submit(client, path, alice, manifest, outcome='fail', reasons=['drop:base'], expected=409)
     saved = submit(client, path, alice, manifest, outcome='fail', reasons=[condition, 'stability'])
     history = client.get(path, headers=alice).json()['assignment']['history']
     assert history[0]['review_id'] == saved['review_id']
-    assert history[0]['reasons'] == ['stability', condition]
+    assert history[0]['reasons'] == [condition, 'stability']   # the first one is the main reason
 
 
 def test_evidence_chosen_under_a_condition_reason_is_shown_under_that_reason():

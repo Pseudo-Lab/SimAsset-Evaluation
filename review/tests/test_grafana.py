@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from conftest import edit_csv, edit_meta
+from simasset_review.rubrics import RUBRIC_FILE
 from simasset_review.db import import_bundle, add_judgment, add_asset_judgment, list_runs
 
 
@@ -39,7 +40,18 @@ def dashboard_queries():
         for panel in panels:
             yield panel
             yield from flatten(panel.get('panels',[]))
-    return {p['id']:p['targets'][0]['rawSql'] for p in flatten(dashboard['panels']) if p.get('targets')}
+    return {p['id']:select(p['targets'][0]['rawSql']) for p in flatten(dashboard['panels']) if p.get('targets')}
+
+
+def select(sql,**chosen):
+    """Fill the dashboard filters the way Grafana does; every option unless one is chosen."""
+    rubrics=[r['rubric_id'] for r in json.loads(RUBRIC_FILE.read_text())['rubrics']]
+    options={'state':['unreviewed','in_review','reviewed'],'source':['LIBERO','Palatial','Other'],
+             'outcome':['pass','fail','inconclusive','none'],'rubric':[*rubrics,'none'],**chosen}
+    for name,values in options.items():
+        sql=sql.replace('${%s:sqlstring}'%name,','.join(f"'{v}'" for v in values))
+    assert '${' not in sql
+    return sql
 
 
 def test_dashboard_counts_runs_and_keeps_versions_and_errors_separate(database,bundle,namespace):

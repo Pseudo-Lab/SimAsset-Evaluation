@@ -692,6 +692,7 @@ main {
   font-size:10px;
   color:var(--faint);
 }
+.replay-note { margin:8px 12px; color:var(--muted); font-size:12px; line-height:1.5; }
 .media-switch {
   display:flex;
   gap:18px;
@@ -1798,11 +1799,12 @@ pre {
   display:block;
   color:var(--text);
 }
-.seed-condition {
+.seed-condition,.seed-engine {
   display:block;
   color:var(--muted);
   font-size:10px;
 }
+.seed-engine { max-width:26em; white-space:normal; overflow-wrap:anywhere; }
 .seed-cell {
   display:inline-flex;
   align-items:center;
