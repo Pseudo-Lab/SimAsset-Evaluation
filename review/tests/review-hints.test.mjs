@@ -38,8 +38,9 @@ test('nothing loads before a click, a closed panel discards its response, and AI
   const next=toggle.onclick();
   finish(result({status:'ok',main_rubric:'not_settling',summary:'요약 문장',look_for:'끝 장면'}));await next;
   assert.match(body.all,/요약 문장/);assert.match(body.all,/통과 5 · 불통과 2 · 보류 0/);
-  body.children[1].children.at(-1).onclick();
-  assert.equal(opened,'r-base');
+  const [base,yaw]=body.children[1].children.at(-1).children;
+  base.onclick();assert.equal(opened,'r-base');
+  yaw.onclick();assert.equal(opened,'r-yaw90');
   await toggle.onclick();
   const failed=toggle.onclick();
   finish(result({status:'unavailable'}));await failed;
@@ -49,4 +50,23 @@ test('nothing loads before a click, a closed panel discards its response, and AI
   finish(result({status:'key_rejected'}));await expired;
   assert.match(body.all,/키가 만료되었거나 거부/);assert.match(body.all,/멈춘 기록 없음/);
   assert.equal(calls,4);
+});
+
+test('gripper evidence opens every distinct run, including seed zero',async()=>{
+  const host=new Element(),opened=[];
+  const hit=result({status:'off'});
+  const finding=(condition,value)=>({...missing(condition),test_type:'pick',seed:0,op:'<',
+    label:'관통',unit:'mm',limit:-5,value});
+  const rg6=finding('rg6_160',-5.64524),rhp=finding('rhp12_106',-5.69538);
+  hit.rubrics[0].findings=[rg6,rhp,{...rg6,label:'두 번째 항목'}];
+  mountRubricChecks(host,async()=>hit,{ai:false,openRun:id=>opened.push(id)});
+  await host.children[0].onclick();
+  const row=host.children[2].children[1],buttons=row.children.at(-1).children;
+  assert.equal(buttons.length,2);
+  assert.match(buttons[0].all,/RG6 · 시드 0/);
+  assert.match(buttons[1].all,/RHP12 · 시드 0/);
+  assert.doesNotMatch(row.all,/rg6_160|rhp12_106/);
+  buttons.forEach(button=>button.onclick());
+  assert.deepEqual(opened,['r-rg6_160','r-rhp12_106']);
+  assert.equal(findingLines([rg6,{...rhp,value:rg6.value,limit:-4}]).length,2);
 });

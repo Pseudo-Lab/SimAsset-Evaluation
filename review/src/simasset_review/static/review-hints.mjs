@@ -18,7 +18,7 @@ export function findingLines(findings) {
   for(const item of findings){
     const value=['>','<'].includes(item.op)?` ${short(item.value)} ${item.unit}`:'';
     const limit=value?m(item.op==='>'?' (관심 기준 {limit} {unit} 초과)':' (관심 기준 {limit} {unit} 미만)',{limit:item.limit,unit:item.unit}):'';
-    const key=JSON.stringify([item.test_type,item.label,value]);
+    const key=JSON.stringify([item.test_type,item.label,item.value,item.unit,item.op,item.limit]);
     if(!groups.has(key))groups.set(key,{...item,value,limit,conditions:new Set()});
     groups.get(key).conditions.add(item.condition||null);
   }
@@ -34,8 +34,18 @@ function rubricRow(rubric,openRun){
   else text.append(node('p',m(rubric.criterion)));
   row.append(node('span',m(label),'badge '+style),node('strong',m(rubric.name)),text);
   if(rubric.status==='hit'){
-    const open=node('button',m('근거 실행 보기'));open.type='button';
-    open.onclick=()=>openRun(rubric.findings[0].run_id);row.append(open);
+    const runs=new Map(rubric.findings.map(item=>[item.run_id,item]));
+    const links=node('div',undefined,'rubric-runs');
+    for(const [id,item] of runs){
+      const caption=runs.size===1 ? m('근거 실행 보기') : m('{test} · {condition} · 시드 {seed} 보기',{
+        test:m(testLabel(item.test_type)),condition:m(conditionLabel(item.condition)),seed:item.seed??'?',
+      });
+      const open=node('button',caption);
+      open.type='button';
+      open.onclick=()=>openRun(id);
+      links.append(open);
+    }
+    row.append(links);
   }
   return row;
 }
