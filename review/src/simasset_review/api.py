@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from datetime import date, datetime
 import hashlib
+import math
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -248,6 +249,16 @@ def selection(request: Request):
     return Selection(request.headers.get('X-Reviewer-Browser', ''), request.headers.get('X-Reviewer-Session', ''))
 
 
+def drop_tilt(row):
+    """Angle of the body's local up axis to world up, in degrees."""
+    q = [float(row['q'+axis]) for axis in 'wxyz']
+    norm = sum(v*v for v in q)
+    if not math.isclose(norm, 1, rel_tol=0, abs_tol=1e-5):
+        return None
+    cosine = 1 - 2*(q[1]**2 + q[2]**2)/norm
+    return math.degrees(math.acos(max(-1, min(1, cosine))))
+
+
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.load()
     app = FastAPI(title='SimAsset Review',version='0.1.0')
@@ -362,15 +373,23 @@ def create_app(settings: Settings | None = None):
         }[channel]
         with settings.connect() as conn:
             # Only serve an auxiliary CSV validated by the current test's adapter.
-            row=conn.execute('''SELECT ar.artifact_id FROM run_artifacts ar
+            row=conn.execute('''SELECT ar.artifact_id, p.test_type FROM run_artifacts ar
                 JOIN test_runs r USING(run_id) JOIN test_cases c USING(case_id)
                 JOIN test_protocols p USING(protocol_id)
                 WHERE ar.run_id=%s AND ar.filename=%s AND (%s='asset' OR p.test_type=%s)''',
                 (run_id, filename, channel, channel)).fetchone()
         if not row: return {'points':[],'units':units}
         _,path=artifact(row['artifact_id'])
+        drop = channel == 'asset' and row['test_type'] == 'drop'
+        rows = []
         with path.open(encoding='utf-8-sig',newline='') as f:
-            rows=[{key:float(x[key]) if x[key].strip() else None for key in units} for x in csv.DictReader(f)]
+            for x in csv.DictReader(f):
+                point = {key:float(x[key]) if x[key].strip() else None for key in units}
+                if drop:
+                    point['tilt_deg'] = drop_tilt(x)
+                rows.append(point)
+        if drop:
+            units['tilt_deg'] = 'deg'
         # Return all validated samples: decimation must not hide brief penetration peaks.
         return {'points':rows,'units':units}
 
