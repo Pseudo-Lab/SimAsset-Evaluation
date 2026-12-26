@@ -96,7 +96,7 @@
   .shared-scene-workspace { grid-template-columns:minmax(0,1fr); }
 }
 
-.shared-assessment { margin-block: 14px; padding: 16px; border: 1px solid var(--border); background: var(--surface); }
+.shared-assessment { container-type:inline-size; margin-block: 14px; padding: 16px; border: 1px solid var(--border); background: var(--surface); }
 .shared-assessment > small { display:inline-block; margin:6px 12px; color:var(--muted); }
 .shared-assessment [role=status] { border-top:1px solid var(--border); margin-top:12px; padding-top:12px; }
 .shared-assessment [hidden] { display:none; }
@@ -107,5 +107,11 @@
 .rubric-compare small { color:var(--muted); }
 .rubric-compare strong { display:block; font-size:15px; }
 .rubric-check { display:grid; grid-template-columns:76px minmax(110px,170px) minmax(0,1fr) auto; gap:10px; align-items:center; padding:8px 2px; border-top:1px solid var(--border); }
+.rubric-runs { display:grid; gap:4px; max-width:260px; }
+.rubric-runs button { white-space:normal; overflow-wrap:anywhere; }
 .rubric-check .badge { justify-self:start; }
-@media(max-width:700px) { .rubric-check { grid-template-columns:auto 1fr; } .rubric-check > div { grid-column:1/-1; } }
+@container (max-width: 840px) {
+  .rubric-check { grid-template-columns:auto 1fr; }
+  .rubric-check > div { grid-column:1/-1; }
+  .rubric-runs { max-width:none; display:flex; flex-wrap:wrap; gap:8px; }
+}

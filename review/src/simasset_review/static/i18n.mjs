@@ -182,6 +182,7 @@ export const english = {
   ' (관심 기준 {limit} {unit} 초과)':' (flag: over {limit} {unit})',
   ' (관심 기준 {limit} {unit} 미만)':' (flag: under {limit} {unit})',
   '근거 실행 보기':'View source run',
+  '{test} · {condition} · 시드 {seed} 보기':'View {test} · {condition} · seed {seed}',
   '미확정':'Pending',
   '개인 평가 · 통과 {pass} · 불통과 {fail} · 보류 {inconclusive}':'Reviews · Pass {pass} · Fail {fail} · Hold {inconclusive}',
   'AI 의견 · 주된 사유':'AI · main reason',

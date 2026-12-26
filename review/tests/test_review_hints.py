@@ -182,3 +182,20 @@ def test_checks_open_only_after_the_round_closes(case, database, client, ai):
     reopen_round(database, manifest['round_id'])
     count = len(calls)
     assert client.post(url, headers=me).status_code == 409 and len(calls) == count
+
+
+def test_gripper_names_in_ai_input_keep_measured_values(ai):
+    sent = []
+
+    def send(request, timeout):
+        sent.extend(json.loads(json.loads(request.data)['input']))
+        raise OSError
+
+    ai.setattr(hints, 'urlopen', send)
+    runs = [run('pick', 'rg6_160'), run('pick', 'rhp12_106')]
+    metrics = {item['run_id']: {'visual_gap_mm': (gap, 'mm')}
+               for item, gap in zip(runs, [-5.64524, -5.69538])}
+    hints.ai_summary(hints.check_rubrics(RUBRICS, runs, metrics))
+    found = next(rule for rule in sent if rule['rubric_id'] == 'penetration')
+    assert [(m['condition'], m['value']) for m in found['measurements']] == [
+        ('RG6', -5.64524), ('RHP12', -5.69538)]

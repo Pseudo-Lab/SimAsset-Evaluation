@@ -20,7 +20,8 @@ MAX_TEXT = 200
 # The names reviewers see (view-model.mjs), so the AI sentence uses the same words.
 TEST_LABELS = {'probe': '홈 검사', 'incline': '빗면 검사', 'settle': '가만히 두기', 'drop': '떨어뜨리기',
                'spin': '스핀 검사', 'pick': '집어 옮기기'}
-CONDITION_LABELS = {'decomposed': '볼록 분해', 'single_hull': '단일 볼록체', 'ramp45deg': '45° 빗면',
+CONDITION_LABELS = {'rg6_160': 'RG6', 'rhp12_106': 'RHP12',
+                    'decomposed': '볼록 분해', 'single_hull': '단일 볼록체', 'ramp45deg': '45° 빗면',
                     'base': '기본 자세', 'yaw90': '90° 돌려 놓기', 'tilt30': '30° 기울여 놓기',
                     'geom_axis_min': '최소 관성축 회전', 'geom_axis_mid': '중간 관성축 회전', 'geom_axis_max': '최대 관성축 회전'}
 OPERATORS = {'>': lambda value, limit: value > limit, '<': lambda value, limit: value < limit,
@@ -105,7 +106,7 @@ def summarize(payload, model):
                          'natural Korean sentence that only restates the given measurements, and look_for as one short '
                          'Korean sentence telling the reviewer which movement to watch in the video, without repeating '
                          'summary. Both end in the polite -습니다 or -세요 form. Copy the test and condition names exactly '
-                         'as given and use no English words except units. Do not decide pass or fail, guess causes, or '
+                         'as given, including gripper names such as RG6 and RHP12. Use no other English except units. Do not decide pass or fail, guess causes, or '
                          'mention anything that is not in the input.'),
         'text': {'format': {'type': 'json_schema', 'name': 'rubric_summary', 'strict': True,
                             'schema': {'type': 'object', 'additionalProperties': False,
