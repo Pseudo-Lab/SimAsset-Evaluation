@@ -16,6 +16,8 @@ MuJoCo는 `meta.json`의 `git_dirty` 필드가 있으면 v4 출력으로 처리�
 
 ### Isaac Sim 결과 한 건 확인하기
 
+물리 결과와 강체 자세 재생 영상이 별도 폴더에 있다면 먼저 [자세 재생 영상 연결](docs/결과_묶음_점검.md#자세-재생-영상-연결) 절차로 적재용 복사본을 준비하세요.
+
 예를 들어 `results/isaac_sim-6.2.0-native-r1-20261222/drop/cube/file_base_seed0/`는 원본 물성으로 처음 실행한 낙하 검사입니다. 같은 시드를 한 번 더 돌리면 묶음의 `r1`을 `r2`로 구분합니다. [결과 묶음 점검](docs/결과_묶음_점검.md#isaac-sim-묶음)을 먼저 진행하세요.
 
 1. 기존 DB라면 새 코드에서 `uv run simasset-review init-db`를 실행해 비교용 뷰를 갱신합니다. [Grafana 대시보드](docs/에셋별_측정값_비교.md) 정의도 함께 갱신합니다.

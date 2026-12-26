@@ -72,3 +72,13 @@ test('comparison dialog shows two different engine results and leaves each side 
   assert.deepEqual(optionsSeen,[true,true]);
   assert.deepEqual(charts.map(options=>options.onInspect),[undefined,undefined]);
 });
+
+test('evidence labels distinguish a recorded pose replay from a standard video',async()=>{
+  const script=await readFile(new URL('../src/simasset_review/static/app.js',import.meta.url),'utf8');
+  const label=runInNewContext(script.slice(script.indexOf('function sharedArtifactLabel('),
+    script.indexOf('function renderSharedEvidence('))+';sharedArtifactLabel',{m});
+  const clip={channel:'video',filename:'clip_visual.mp4'};
+  assert.equal(label(clip)(),'외형 보기');
+  assert.equal(label({...clip,derived_pose_replay:true})(),'강체 자세 재생');
+  assert.equal(english['강체 자세 재생'],'Rigid body pose replay');
+});

@@ -692,6 +692,7 @@ function sharedSceneTime(artifact,seconds){
 }
 function sharedArtifactLabel(artifact){
   if(artifact.channel==='video'){
+    if(artifact.derived_pose_replay===true)return m('강체 자세 재생');
     if(artifact.filename==='clip_visual.mp4')return m('외형 보기');
     if(artifact.filename==='clip_collision.mp4')return m('충돌 형상');
   }else if(artifact.channel){
@@ -966,10 +967,14 @@ function renderSharedScene(stage,{run,artifact,peer,seconds},detail,series,curre
   stage.append(head);
   let cleanup=null;
   if(artifact.channel==='video'){
+    if(detail.derived_pose_replay===true)head.append(ui('p','검사 중 기록한 위치와 회전으로 나중에 만든 영상입니다.','shared-scene-time'));
     const videos=node('div',undefined,'shared-scene-videos');
     const events={shown,failed};
     // The frozen citation has no frame rate; the run detail reads it from the same stored file.
-    const rate=file=>({...file,fps:detail.artifacts?.find(item=>item.artifact_id===file.artifact_id)?.fps});
+    const rate=file=>{
+      const stored=detail.artifacts?.find(item=>item.artifact_id===file.artifact_id);
+      return {...file,fps:stored?.fps,derived_pose_replay:stored?.derived_pose_replay};
+    };
     const clips=[sharedSceneVideo(rate(artifact),seconds,false,current,authorizeVideo,events)];
     if(peer)clips.push(sharedSceneVideo(rate(peer),seconds,true,current,authorizeVideo,events));
     const players=clips.map(clip=>clip.video);
@@ -1154,7 +1159,9 @@ function metricStrip(d){
 function mediaPanel(d,scene,{playerControls=true,picker}={}){
   const panel=node('section',undefined,'panel media-panel'),head=node('div',undefined,'panel-heading');
   const duration=ui('small','저장된 실행');
-  head.append(ui('h3','시뮬레이션 영상'),duration);panel.append(head);
+  const replay=d.derived_pose_replay===true||d.artifacts.some(a=>a.derived_pose_replay===true);
+  head.append(ui('h3',replay?'강체 자세 재생':'시뮬레이션 영상'),duration);panel.append(head);
+  if(replay)panel.append(ui('p','검사 중 기록한 위치와 회전으로 나중에 만든 영상입니다.','replay-note'));
   const videos=d.artifacts.filter(a=>a.artifact_type==='video').sort((a,b)=>Number(b.filename==='clip_visual.mp4')-Number(a.filename==='clip_visual.mp4'));
   if(!videos.length){
     const empty=node('div',undefined,'no-media');empty.append(node('div','◇','empty-symbol'),ui('h3',d.execution_status==='skipped'?'검사 대상이 아닙니다.':'영상이 없는 실행입니다.'),ui('p',d.execution_status==='skipped' && d.test_type!=='pick'?'이 결과에는 영상과 시계열을 생성하지 않습니다.':'수치와 원본 상태를 확인해주세요.'));
@@ -1185,7 +1192,8 @@ function mediaPanel(d,scene,{playerControls=true,picker}={}){
   }
   const chosen=videos.find(v=>v.artifact_id===scene?.artifact_id)??videos[0];
   videos.forEach(v=>{const b=button(labels[v.filename]||v.filename,()=>select(v,b));b.setAttribute('aria-pressed','false');tabs.append(b);if(v===chosen)select(v,b,scene?.seconds);});
-  panel.append(tabs,video,bar,caption,mediaError);
+  if(!replay||videos.length>1)panel.append(tabs);
+  panel.append(video,bar,caption,mediaError);
   if(picker)scenePicker(panel,caption,d,video,()=>shown,picker);
   return panel;
 }
