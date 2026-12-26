@@ -20,7 +20,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 ASSETS_ROOT=""; MUJOCO_ROOT=""; OUT="$PWD/results"; ASSETS_CSV="$HERE/assets.csv"
-ASSET_LIST="all"; TESTS="settle,drop"; EXTRA=(); DRY=0; TIMEOUT=1800; DATE=$(date -u +%Y%m%d)
+REPLAY_ROOT=""; ASSET_LIST="all"; TESTS="settle,drop"; EXTRA=(); DRY=0; TIMEOUT=1800; DATE=$(date -u +%Y%m%d)
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --assets-root) ASSETS_ROOT=$(cd "$2" && pwd); shift 2;;
@@ -31,7 +31,8 @@ while [[ $# -gt 0 ]]; do
     --tests) TESTS="$2"; shift 2;;
     --date) DATE="$2"; shift 2;;
     --timeout) TIMEOUT="$2"; shift 2;;
-    --variant|--repeat|--seeds) EXTRA+=("$1" "$2"); shift 2;;
+    --variant|--repeat|--seeds|--condition) EXTRA+=("$1" "$2"); shift 2;;
+    --replay-from) REPLAY_ROOT=$(cd "$2" && pwd); shift 2;;
     --no-video) EXTRA+=("$1"); shift;;
     --dry-run) DRY=1; shift;;
     *) echo "모르는 옵션: $1" >&2; exit 2;;
@@ -57,13 +58,20 @@ else
 fi
 echo "에셋 ${#IDS[@]}개, 검사 $TESTS, 날짜 $DATE, 이미지 $IMAGE"
 
+HOST_REPLAY=(); REPLAY_MOUNT=(); REPLAY_ARG=()
+if [[ -n "$REPLAY_ROOT" ]]; then
+  [[ "$OUT/" != "$REPLAY_ROOT/"* && "$REPLAY_ROOT/" != "$OUT/"* ]] || { echo '재생 결과는 원본과 분리하세요.' >&2; exit 2; }
+  HOST_REPLAY=(--replay-from "$REPLAY_ROOT")
+  REPLAY_MOUNT=(-v "$REPLAY_ROOT:/recording:ro")
+  REPLAY_ARG=(--replay-from /recording)
+fi
 mkdir -p "$OUT"    # --out 을 안 주면 결과 폴더가 없을 수 있음
 
 # 1) 계획 확인 (Isaac 없이). 하나라도 실패하면 GPU 쓰기 전에 멈춤
 for id in "${IDS[@]}"; do
   python3 "$HERE/runner.py" --dry-run --asset "$id" --tests "$TESTS" --date "$DATE" "${EXTRA[@]}" \
     --conditions "$HERE/conditions.yaml" --assets-csv "$ASSETS_CSV" --assets-root "$ASSETS_ROOT" \
-    --mujoco-root "$MUJOCO_ROOT" --out-root "$OUT" | sed -n 1p
+    --mujoco-root "$MUJOCO_ROOT" --out-root "$OUT" "${HOST_REPLAY[@]}" | sed -n 1p
 done
 [[ $DRY -eq 1 ]] && { echo '계획 확인만 했습니다 (--dry-run)'; exit 0; }
 
@@ -74,28 +82,42 @@ python3 -c "import yaml,json;json.dump(yaml.safe_load(open('$HERE/conditions.yam
   || { echo 'PyYAML 이 필요합니다: pip install pyyaml' >&2; exit 2; }
 WORK=$(mktemp -d "$OUT/.work-XXXX")
 cp -r "$HERE"/. "$WORK"/ && cp "$OUT/conditions.json" "$WORK/conditions.json" && cp "$ASSETS_CSV" "$WORK/assets.csv"
-chmod -R a+rX "$WORK"    # mktemp 폴더는 700 이라 컨테이너 사용자(uid 1234)가 못 읽음
-setfacl -m u:1234:rwx "$OUT" 2>/dev/null || chmod 777 "$OUT"
-mkdir -p "$OUT/logs"; setfacl -m u:1234:rwx "$OUT/logs" 2>/dev/null || chmod 777 "$OUT/logs"
+mkdir -p "$OUT/logs"
+if [[ $(id -u) != 1234 ]]; then
+  command -v setfacl >/dev/null || { echo 'setfacl 이 필요합니다' >&2; exit 4; }
+  setfacl -m u:1234:rwx "$OUT" "$OUT/logs"
+  setfacl -R -m u:1234:rX "$WORK"
+fi
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv > "$OUT/logs/gpu.csv"
 echo "$IMAGE" > "$OUT/logs/image.txt"
 
-HARNESS_COMMIT=$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || true)
-HARNESS_DIRTY=$( [[ -n "$HARNESS_COMMIT" ]] && { [[ -n "$(git -C "$HERE" status --porcelain -- . 2>/dev/null)" ]] && echo true || echo false; } || echo "")
+HARNESS_COMMIT=${HARNESS_COMMIT:-$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || true)}
+HARNESS_DIRTY=${HARNESS_DIRTY:-$( [[ -n "$HARNESS_COMMIT" ]] && { [[ -n "$(git -C "$HERE" status --porcelain -- . 2>/dev/null)" ]] && echo true || echo false; } || echo "")}
 export HARNESS_COMMIT HARNESS_DIRTY
 ok=0; fail=0; start_all=$(date +%s)
 for id in "${IDS[@]}"; do
   s=$(date +%s)
+  [[ ! -e "$OUT/logs/$id.log" ]] || { echo '기존 로그가 있습니다. 새 --out 경로를 지정하세요.' >&2; exit 2; }
   echo "[$(date -u +%H:%M:%S)] START $id"
-  if timeout "$TIMEOUT" docker run --rm --no-healthcheck --gpus all -u 1234:1234 -e ACCEPT_EULA \
+  cidfile="$WORK/$id.cid"
+  if timeout --kill-after=20s "$TIMEOUT" docker run --cidfile "$cidfile" --rm --network none --pull never --no-healthcheck --gpus all -u 1234:1234 -e ACCEPT_EULA \
       -e PYTHONDONTWRITEBYTECODE=1 -e HARNESS_COMMIT -e HARNESS_DIRTY --entrypoint bash \
-      -v "$WORK:/work:ro" -v "$ASSETS_ROOT:/assets:ro" -v "$MUJOCO_ROOT:/mujoco:ro" -v "$OUT:/results:rw" \
+      "${REPLAY_MOUNT[@]}" -v "$WORK:/work:ro" -v "$ASSETS_ROOT:/assets:ro" -v "$MUJOCO_ROOT:/mujoco:ro" -v "$OUT:/results:rw" \
       "$IMAGE" ./python.sh /work/runner.py --asset "$id" --tests "$TESTS" --date "$DATE" "${EXTRA[@]}" \
-      --conditions /work/conditions.yaml --assets-csv /work/assets.csv \
+      --conditions /work/conditions.yaml --assets-csv /work/assets.csv "${REPLAY_ARG[@]}" \
       > "$OUT/logs/$id.log" 2>&1; then
-    ok=$((ok+1)); echo "[$(date -u +%H:%M:%S)] DONE $id ($(( $(date +%s)-s ))s) $(grep '^DONE' "$OUT/logs/$id.log" | tail -1)"
+    rc=0
   else
-    fail=$((fail+1)); echo "[$(date -u +%H:%M:%S)] FAIL $id ($(( $(date +%s)-s ))s) 로그: $OUT/logs/$id.log"
+    rc=$?
+    if [[ -s "$cidfile" ]]; then
+      docker stop --timeout 10 "$(cat "$cidfile")" >> "$OUT/logs/$id.log" 2>&1 || true
+    fi
+  fi
+  echo "$rc" > "$OUT/logs/$id.exit"
+  if [[ $rc -eq 0 ]] && grep -q '^RESULTS ' "$OUT/logs/$id.log"; then
+    ok=$((ok+1)); echo "[$(date -u +%H:%M:%S)] DONE $id ($(( $(date +%s)-s ))s) $(grep '^RESULTS ' "$OUT/logs/$id.log" | tail -1)"
+  else
+    fail=$((fail+1)); echo "[$(date -u +%H:%M:%S)] FAIL $id ($(( $(date +%s)-s ))s) exit=$rc 로그: $OUT/logs/$id.log"
   fi
 done
 rm -rf "$WORK"
