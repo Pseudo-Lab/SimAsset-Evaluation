@@ -281,6 +281,8 @@ export const english = {
   '1배속 / 0.25배속':'1× / 0.25× speed', '▷ 재생':'▷ Play', 'Ⅱ 일시정지':'Ⅱ Pause', '영상 재생':'Play video', '영상 일시정지':'Pause video',
   '영상을 재생하지 못했습니다. 원본 영상을 확인해주세요.':'Could not play the video. Check the original file.',
   '영상을 불러오지 못했습니다. “영상 열기”에서 원본을 확인해주세요.':'Could not load the video. Use “Open video” to check the original.',
+  '강체 자세 재생':'Rigid body pose replay',
+  '검사 중 기록한 위치와 회전으로 나중에 만든 영상입니다.':'This video was rendered after the test using recorded positions and rotations.',
   '외형 보기':'Visual geometry', '충돌 형상':'Collision geometry', '영상 {seconds}초':'Clip {seconds} s',
   '유효한 관측값이 없습니다.':'No valid observations.', '최대 {value} mm':'Peak {value} mm',
   '{label} 시계열. 좌우 방향키로 관측값 탐색':'{label} time series. Use the left and right arrow keys to inspect samples.',
