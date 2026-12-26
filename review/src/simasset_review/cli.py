@@ -11,6 +11,7 @@ from .bundle import InvalidBundle
 from .prepare_replay import prepare
 from .reviewers import configure, read_roster
 from .rubrics import tag_judgments
+from .round_report import read_report_input
 from .independent_reviews import apply_round, close_round, read_round, reopen_round, round_candidates
 
 
@@ -46,6 +47,8 @@ def main():
     replay.add_argument('destination',type=Path,help='백업 외부의 새 출력 폴더')
     replay.add_argument('--pair',action='append',nargs=2,required=True,metavar=('PHYSICS','REPLAY'),
                         help='백업 기준 물리 실행과 재생 폴더의 상대 경로. 실행마다 반복합니다.')
+    report=sub.add_parser('round-report',help='저장한 공개 비교 응답으로 오프라인 집계 JSON을 만듭니다.')
+    report.add_argument('path',type=Path,metavar='SNAPSHOT.json')
     server=sub.add_parser('serve')
     server.add_argument('--port',type=int,default=8765)
     args=parser.parse_args()
@@ -59,6 +62,15 @@ def main():
             raise SystemExit(2)
         print(json.dumps(report,ensure_ascii=False,indent=2))
         if not report['ready_for_import']: raise SystemExit(2)
+        return
+    if args.command=='round-report':
+        try:
+            report=read_report_input(args.path)
+        except ValidationError as error:
+            parser.error(f'집계 입력 JSON의 형식을 확인해주세요. 오류 {error.error_count()}개')
+        except (ValueError,OSError) as error:
+            parser.error(str(error))
+        print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False))
         return
     settings=Settings.load()
     if args.command=='init-db':

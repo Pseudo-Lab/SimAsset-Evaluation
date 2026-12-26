@@ -1,0 +1,467 @@
+{
+  "schema_version": 1,
+  "source": {
+    "kind": "synthetic",
+    "label": "DA-01 합성 예시",
+    "captured_at": "2026-01-01T00:00:00Z"
+  },
+  "cases": [
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000001",
+      "shared_review": {
+        "round_id": "example-01",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000001",
+        "rubric_version": "example-v1",
+        "status": "mixed",
+        "outcomes": {
+          "pass": 2,
+          "fail": 1,
+          "inconclusive": 0
+        },
+        "reasons": [
+          {
+            "reason": "settle:base",
+            "count": 1
+          }
+        ],
+        "without_structured_reason": 2,
+        "runs": [
+          {
+            "run_id": "00000000-0000-0000-0000-00000000000b",
+            "test_type": "settle",
+            "condition": "base",
+            "seed": 0,
+            "common_hash": null,
+            "artifacts": [
+              {
+                "artifact_id": "00000000-0000-0000-0000-000000000065",
+                "filename": "clip_visual.mp4",
+                "artifact_type": "video",
+                "channel": "video",
+                "cited": 1,
+                "references": [
+                  {
+                    "seconds": 0,
+                    "reasons": [
+                      "settle:base"
+                    ]
+                  }
+                ]
+              },
+              {
+                "artifact_id": "00000000-0000-0000-0000-000000000066",
+                "filename": "clip_collision.mp4",
+                "artifact_type": "video",
+                "channel": "video",
+                "cited": 1,
+                "references": [
+                  {
+                    "seconds": 0,
+                    "reasons": [
+                      "settle:base"
+                    ]
+                  }
+                ]
+              },
+              {
+                "artifact_id": "00000000-0000-0000-0000-000000000067",
+                "filename": "timeseries.csv",
+                "artifact_type": "trajectory",
+                "channel": "asset",
+                "cited": 1,
+                "references": [
+                  {
+                    "seconds": null,
+                    "reasons": [
+                      "settle:base"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "scenes": [
+          {
+            "run_id": "00000000-0000-0000-0000-00000000000b",
+            "seconds": 0,
+            "reviews": 1,
+            "artifact_ids": [
+              "00000000-0000-0000-0000-000000000065",
+              "00000000-0000-0000-0000-000000000066"
+            ],
+            "reasons": [
+              "settle:base"
+            ]
+          },
+          {
+            "run_id": "00000000-0000-0000-0000-00000000000b",
+            "seconds": null,
+            "reviews": 1,
+            "artifact_ids": [
+              "00000000-0000-0000-0000-000000000067"
+            ],
+            "reasons": [
+              "settle:base"
+            ]
+          }
+        ]
+      },
+      "team_decision": {
+        "available": true,
+        "decision": null,
+        "discussions": []
+      },
+      "artifact_checks": {
+        "00000000-0000-0000-0000-000000000065": 206,
+        "00000000-0000-0000-0000-000000000067": 403
+      }
+    },
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000002",
+      "shared_review": {
+        "round_id": "example-01",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000002",
+        "rubric_version": "example-v1",
+        "status": "mixed",
+        "outcomes": {
+          "pass": 1,
+          "fail": 2,
+          "inconclusive": 0
+        },
+        "reasons": [],
+        "without_structured_reason": 3,
+        "runs": [
+          {
+            "run_id": "00000000-0000-0000-0000-000000000015",
+            "test_type": "settle",
+            "condition": "base",
+            "seed": 0,
+            "common_hash": null,
+            "artifacts": [
+              {
+                "artifact_id": "00000000-0000-0000-0000-000000000079",
+                "filename": "meta.json",
+                "artifact_type": "meta",
+                "channel": null,
+                "cited": 0,
+                "references": []
+              }
+            ]
+          }
+        ],
+        "scenes": []
+      },
+      "team_decision": {
+        "available": true,
+        "decision": null,
+        "discussions": [
+          {}
+        ],
+        "closed_at": "2025-12-31T23:59:00Z"
+      }
+    },
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000003",
+      "shared_review": {
+        "round_id": "example-01",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000003",
+        "rubric_version": "example-v1",
+        "status": "mixed",
+        "outcomes": {
+          "pass": 2,
+          "fail": 1,
+          "inconclusive": 1
+        },
+        "reasons": [],
+        "without_structured_reason": 4,
+        "runs": [
+          {
+            "run_id": "00000000-0000-0000-0000-000000000016",
+            "test_type": "settle",
+            "condition": "base",
+            "seed": 0,
+            "common_hash": null,
+            "artifacts": [
+              {
+                "artifact_id": "00000000-0000-0000-0000-00000000007a",
+                "filename": "meta.json",
+                "artifact_type": "meta",
+                "channel": null,
+                "cited": 0,
+                "references": []
+              }
+            ]
+          }
+        ],
+        "scenes": []
+      },
+      "team_decision": {
+        "available": true,
+        "decision": {
+          "outcome": "inconclusive",
+          "details": {
+            "kind": "team_decision",
+            "round_id": "example-01",
+            "asset_hash": "0000000000000000000000000000000000000000000000000000000000000003",
+            "evidence": [
+              {
+                "artifact_id": "00000000-0000-0000-0000-00000000007a",
+                "seconds": null
+              }
+            ]
+          }
+        },
+        "discussions": [],
+        "closed_at": "2025-12-31T23:59:00Z"
+      },
+      "team_reason": "합성 예시에서 재검토하기로 합의했습니다."
+    },
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000004",
+      "shared_review": {
+        "round_id": "example-01",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000004",
+        "rubric_version": "example-v1",
+        "status": "agreement",
+        "outcomes": {
+          "pass": 2,
+          "fail": 0,
+          "inconclusive": 0
+        },
+        "reasons": [],
+        "without_structured_reason": 2,
+        "runs": [
+          {
+            "run_id": "00000000-0000-0000-0000-000000000017",
+            "test_type": "settle",
+            "condition": "base",
+            "seed": 0,
+            "common_hash": null,
+            "artifacts": [
+              {
+                "artifact_id": "00000000-0000-0000-0000-00000000007b",
+                "filename": "meta.json",
+                "artifact_type": "meta",
+                "channel": null,
+                "cited": 0,
+                "references": []
+              }
+            ]
+          }
+        ],
+        "scenes": []
+      },
+      "team_decision": {
+        "available": true,
+        "decision": null,
+        "discussions": []
+      }
+    },
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000001",
+      "shared_review": {
+        "round_id": "example-02",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000001",
+        "rubric_version": "example-v1",
+        "status": "agreement",
+        "outcomes": {
+          "pass": 2,
+          "fail": 0,
+          "inconclusive": 0
+        },
+        "reasons": [],
+        "without_structured_reason": 2,
+        "runs": [
+          {
+            "run_id": "00000000-0000-0000-0000-000000000018",
+            "test_type": "settle",
+            "condition": "base",
+            "seed": 0,
+            "common_hash": null,
+            "artifacts": [
+              {
+                "artifact_id": "00000000-0000-0000-0000-00000000007c",
+                "filename": "meta.json",
+                "artifact_type": "meta",
+                "channel": null,
+                "cited": 0,
+                "references": []
+              }
+            ]
+          }
+        ],
+        "scenes": []
+      }
+    },
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000005",
+      "shared_review": {
+        "round_id": "example-01",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000005",
+        "rubric_version": "example-v1",
+        "status": "evaluating"
+      },
+      "team_decision": {
+        "available": true,
+        "decision": null,
+        "discussions": []
+      }
+    },
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000006",
+      "shared_review": {
+        "round_id": "example-01",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000006",
+        "rubric_version": "example-v1",
+        "status": "evidence_required"
+      },
+      "team_decision": {
+        "available": true,
+        "decision": null,
+        "discussions": []
+      }
+    },
+    {
+      "variant_id": "00000000-0000-0000-0000-000000000001",
+      "shared_review": {
+        "round_id": "example-01",
+        "asset": "합성 큐브",
+        "asset_hash": "0000000000000000000000000000000000000000000000000000000000000001",
+        "rubric_version": "example-v1",
+        "status": "mixed",
+        "outcomes": {
+          "pass": 2,
+          "fail": 1,
+          "inconclusive": 0
+        },
+        "reasons": [
+          {
+            "reason": "settle:base",
+            "count": 1
+          }
+        ],
+        "without_structured_reason": 2,
+        "runs": [
+          {
+            "run_id": "00000000-0000-0000-0000-00000000000b",
+            "test_type": "settle",
+            "condition": "base",
+            "seed": 0,
+            "common_hash": null,
+            "artifacts": [
+              {
+                "artifact_id": "00000000-0000-0000-0000-000000000065",
+                "filename": "clip_visual.mp4",
+                "artifact_type": "video",
+                "channel": "video",
+                "cited": 1,
+                "references": [
+                  {
+                    "seconds": 0,
+                    "reasons": [
+                      "settle:base"
+                    ]
+                  }
+                ]
+              },
+              {
+                "artifact_id": "00000000-0000-0000-0000-000000000066",
+                "filename": "clip_collision.mp4",
+                "artifact_type": "video",
+                "channel": "video",
+                "cited": 1,
+                "references": [
+                  {
+                    "seconds": 0,
+                    "reasons": [
+                      "settle:base"
+                    ]
+                  }
+                ]
+              },
+              {
+                "artifact_id": "00000000-0000-0000-0000-000000000067",
+                "filename": "timeseries.csv",
+                "artifact_type": "trajectory",
+                "channel": "asset",
+                "cited": 1,
+                "references": [
+                  {
+                    "seconds": null,
+                    "reasons": [
+                      "settle:base"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "scenes": [
+          {
+            "run_id": "00000000-0000-0000-0000-00000000000b",
+            "seconds": 0,
+            "reviews": 1,
+            "artifact_ids": [
+              "00000000-0000-0000-0000-000000000065",
+              "00000000-0000-0000-0000-000000000066"
+            ],
+            "reasons": [
+              "settle:base"
+            ]
+          },
+          {
+            "run_id": "00000000-0000-0000-0000-00000000000b",
+            "seconds": null,
+            "reviews": 1,
+            "artifact_ids": [
+              "00000000-0000-0000-0000-000000000067"
+            ],
+            "reasons": [
+              "settle:base"
+            ]
+          }
+        ]
+      },
+      "team_decision": {
+        "available": true,
+        "decision": null,
+        "discussions": []
+      },
+      "artifact_checks": {
+        "00000000-0000-0000-0000-000000000065": 206,
+        "00000000-0000-0000-0000-000000000067": 403
+      }
+    }
+  ],
+  "run_details": [
+    {
+      "run_id": "00000000-0000-0000-0000-00000000000b",
+      "variant_id": "00000000-0000-0000-0000-000000000001",
+      "asset_version": "0000000000000000000000000000000000000000000000000000000000000001",
+      "source_namespace": "synthetic-batch-01",
+      "test_type": "settle",
+      "config": {
+        "condition": "base"
+      },
+      "seed": 0,
+      "execution_status": "completed",
+      "metrics": [
+        {
+          "metric_name": "jitter",
+          "metric_value": 0,
+          "valid": true,
+          "unit": "m/s"
+        }
+      ]
+    }
+  ]
+}

@@ -171,6 +171,8 @@ uv run simasset-review review-rounds --reopen demo-round-1   # 마감 취소
 
 가상 예제 `examples/settle-v4`는 영상이 없는 시계열 검수에 쓸 수 있습니다. 두 평가자가 같은 예제 회차에 제출하면서 한쪽이 `timeseries.csv`의 `0.002`초를 인용하면 **함께 볼 장면**에서 해당 관측 시각을 확인할 수 있습니다.
 
+저장한 공개 비교 응답을 회차별로 집계하려면 [오프라인 회차 보고서](docs/round-report.md)를 참고하세요. 합성 예시로 JSON 출력까지 확인할 수 있습니다.
+
 공동 검토 회귀 검사는 전용 PostgreSQL에서 `uv run pytest -q tests/test_shared_reviews.py`, 화면 관련 자동 검사는 `node --test tests/*.test.mjs`로 실행합니다.
 
 ### 기본 보기와 회의 보기
