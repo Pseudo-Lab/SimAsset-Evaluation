@@ -1760,6 +1760,11 @@ pre {
   display:inline;
   margin-left:8px;
 }
+.view-task:not(:has(button:not([hidden]))) { display:none; }
+.view-task strong { display:block; margin-bottom:4px; color:var(--muted); font-size:11px; }
+.grid-filters { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px; }
+.grid-filters select { width:auto; max-width:100%; font-size:12px; }
+.grid-filters output { margin-left:auto; font-size:12px; color:var(--muted); }
 .condition-panel {
   display:flex;
   flex-direction:column;

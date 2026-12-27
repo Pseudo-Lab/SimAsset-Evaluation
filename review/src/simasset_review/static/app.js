@@ -259,8 +259,12 @@ async function refresh(){
     optionFilter('#asset',runs.map(r=>r.asset),'전체 에셋');optionFilter('#test',runs.map(r=>r.test_type),'전체 검사',v=>m(testLabel(v)));
     optionFilter('#version',runs.map(versionKey),'전체 버전',v=>v==='__missing__'?m('해시 미기록'):versionText(v));
     optionFilter('#seed',runs.map(r=>String(r.seed)),'전체');optionFilter('#namespace',runs.map(r=>r.source_namespace),'모든 실행 묶음');
-    // Start on the most recently imported batch; the reviewer can widen it.
-    if(first&&runs.length)$('#namespace').value=runs.reduce((a,b)=>a.imported_at>b.imported_at?a:b).source_namespace;
+    if(first&&runs.length){
+      const linked=activeAsset?runs.filter(r=>r.variant_id===activeAsset):[];
+      const batches=new Set(linked.map(r=>r.source_namespace));
+      $('#namespace').value=batches.size>1?'':linked[0]?.source_namespace??
+        runs.reduce((a,b)=>a.imported_at>b.imported_at?a:b).source_namespace;
+    }
     renderStats();renderList();
     if(activeAsset)await showAsset(activeAsset);
     else if(active)await showRun(active);
@@ -1599,8 +1603,51 @@ function verdictBanner(s){
   return box;
 }
 function seedTable(runs,{showJudgments=true}={}){
-  const {seeds,rows}=conditionGrid(runs),panel=node('section',undefined,'panel condition-panel'),head=node('div',undefined,'panel-heading');
+  const panel=node('section',undefined,'panel condition-panel'),head=node('div',undefined,'panel-heading');
   head.append(ui('h3','조건 × 시드'),ui('small',m('칸을 누르면 그 실행의 영상과 측정값을 봅니다.')));panel.append(head);
+  const filters=node('div',undefined,'grid-filters'),count=node('output');
+  const fields=[
+    ['test_type','전체 검사',value=>m(testLabel(value))],
+    ['condition','모든 조건',value=>m(conditionLabel(value))],
+    ['engine','모든 엔진',value=>engineNames[knownEngine({engine:value})]||value]
+  ];
+  const controls=fields.map(([,label],index)=>{
+    const select=node('select');
+    attribute(select,'aria-label',m(label));
+    select.onchange=()=>refresh(index);
+    filters.append(select);
+    return select;
+  });
+  filters.append(count);
+  panel.append(filters);
+  let grid;
+  function refresh(changed){
+    let subset=runs;
+    fields.forEach(([key,label,display],i)=>{
+      const select=controls[i];
+      if(i>changed){
+        const values=[...new Set(subset.map(r=>r[key]).filter(Boolean))];
+        select.replaceChildren(option(m(label),''),...values.map(v=>option(display(v),v)));
+        select.hidden=values.length<2;
+      }
+      if(select.value)subset=subset.filter(r=>r[key]===select.value);
+    });
+    setText(count,m('실행 {count}',{count:subset.length}));
+    const next=seedGrid(subset);
+    if(grid)grid.replaceWith(next);
+    else panel.append(next);
+    grid=next;
+  }
+  refresh(-1);
+  const legend=node('div',undefined,'seed-legend');
+  [['ok','정상'],['unsettled','미정지'],['skipped','대상 아님'],['error','실행 오류']].forEach(([state,label])=>{const item=node('span');item.append(node('i','', 'seed-cell '+state),ui('span',label));legend.append(item);});
+  legend.append(ui('span','▶ 영상 있음'));
+  if(showJudgments)legend.append(ui('span','• 실행 판정 있음'));
+  panel.append(legend);
+  return panel;
+}
+function seedGrid(runs){
+  const {seeds,rows}=conditionGrid(runs);
   const wrap=node('div',undefined,'table-wrap'),table=node('table',undefined,'seed-table'),thead=node('thead'),tr=node('tr');
   const corner=ui('th','조건');corner.scope='col';tr.append(corner);
   seeds.forEach(seed=>{const th=node('th',String(seed));th.scope='col';tr.append(th);});thead.append(tr);table.append(thead);
@@ -1614,13 +1661,7 @@ function seedTable(runs,{showJudgments=true}={}){
       tr.append(td);});
     body.append(tr);
   });
-  table.append(body);wrap.append(table);panel.append(wrap);
-  const legend=node('div',undefined,'seed-legend');
-  [['ok','정상'],['unsettled','미정지'],['skipped','대상 아님'],['error','실행 오류']].forEach(([state,label])=>{const item=node('span');item.append(node('i','', 'seed-cell '+state),ui('span',label));legend.append(item);});
-  legend.append(ui('span','▶ 영상 있음'));
-  if(showJudgments)legend.append(ui('span','• 실행 판정 있음'));
-  panel.append(legend);
-  return panel;
+  table.append(body);wrap.append(table);return wrap;
 }
 async function showAsset(id){
   const ticket=++loading;$('#detail').setAttribute('aria-busy','true');
