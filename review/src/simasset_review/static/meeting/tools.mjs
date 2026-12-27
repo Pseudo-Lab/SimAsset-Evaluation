@@ -46,7 +46,7 @@ export function installMeetingTools({bridge,choose,select,setMeeting,state}) {
     clearInterval(tick);
     if(running&&!following) bridge.present(source,null).catch(()=>{});
     running=following=false;
-    live.textContent=words('발표 시작 및 링크 복사','Present and copy link');
+    live.textContent=words('실시간 공유 및 링크 복사','Share live and copy link');
     follow.textContent=words('발표자 따라가기','Follow presenter');
     $('liveStop').hidden=true;
     live.disabled=follow.disabled=false;

@@ -142,6 +142,75 @@
 #info .opinion-outcome + .op-row {
   padding-top: 5px;
 }
+#info .summary-top #topicQuestion {
+  font-size: clamp(19px, 1.65vw, 28px);
+  letter-spacing: -0.03em;
+  line-height: 1.32;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
+#desk.meeting #info[data-opinion-mode="issue"] .summary-top {
+  padding-block: 10px 6px;
+}
+#info[data-opinion-mode="issue"] .summary-top .line {
+  font-size: 13px;
+}
+#info[data-opinion-mode="issue"] .summary-top .line h2 {
+  font-size: 14px;
+  font-weight: 550;
+}
+#info[data-opinion-mode="issue"] .vote-line {
+  gap: 14px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+#info[data-opinion-mode="issue"] .read-switch {
+  min-height: 36px;
+}
+#info[data-opinion-mode="issue"] .opinion-groups {
+  margin-top: 4px;
+  gap: 4px;
+}
+#info[data-opinion-mode="issue"] .opinion-outcome {
+  font-size: 13px;
+  margin-top: 7px;
+  padding: 2px 7px;
+}
+#info[data-opinion-mode="issue"] .op-row {
+  padding-block: 6px;
+}
+#info[data-opinion-mode="issue"] .op-row p {
+  margin-top: 3px;
+  line-height: 1.48;
+}
+#info[data-opinion-mode="issue"] .op-row .op-byline {
+  padding-block: 2px;
+}
+#info[data-opinion-mode="issue"] .op-links {
+  margin-top: 3px;
+}
+#info .related-opinions {
+  font-weight: 680;
+  font-size: 15px;
+  padding-block: 11px 6px;
+  border-bottom: 1px solid var(--line);
+}
+#info[data-opinion-mode="issue"] .op-row.op-related .badge {
+  display: inline-flex;
+  padding: 0 3px;
+  background: transparent;
+}
+#info .op-row.op-related .op-author {
+  font-size: 15px;
+}
+#info .op-row.op-related .op-links button {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#info .discuss[hidden] {
+  display: none;
+}
 #info .op-row .op-byline {
   position: sticky;
   top: 0;

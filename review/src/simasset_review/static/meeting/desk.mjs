@@ -1,7 +1,7 @@
 import {mountRuns,alternatives,physicsInfo} from './runs.mjs';
 import {runEvents} from './events.mjs';
-import {groupedOpinions,copyIssueRecord} from './opinions.mjs';
-let crossTask;
+import {groupedOpinions,copyIssueRecord,relatedTestOpinions} from './opinions.mjs';
+let crossTask, snapshotRuns;
 import {mountCohort} from './cohort.mjs';
 let linkCohort, cohortTopic;
 import {topicGuide} from './topic.mjs';
@@ -132,6 +132,7 @@ async function queue() {
 function closeRuns() {
   crossTask?.abort();
   crossTask=null;
+  snapshotRuns = null;
   $('cross').setAttribute('aria-pressed','false');
   $('crossRuns').hidden=true;
   $('cohort').hidden=$('physics').hidden=$('resultText').hidden=false;
@@ -248,8 +249,9 @@ async function choose(row, resume) {
       filter = resume.filter;
     }
     const resumedRun = shared.runs.find((r) => r.run_id === resume?.id);
-    await select(resumedRun ?? preferredRun(shared), resumedRun && resume?.point);
-    if (!task.signal.aborted && resume?.id === run?.run_id && meeting && pair) {
+    if (resumedRun && resume.topic) opinionGroups.set(shared, resume.topic);
+    await select(resumedRun ?? preferredRun(shared), resumedRun && resume?.point, resumedRun && resume?.cross);
+    if (!resume?.cross && !task.signal.aborted && resume?.id === run?.run_id && meeting && pair) {
       if (!resume.dual) compare(false);
       else {
         if (!comparison) compare(true);
@@ -266,7 +268,26 @@ async function choose(row, resume) {
     if (!task.signal.aborted) unavailable();
   }
 }
+// Local display only. Never start room sharing or commit a decision.
+function showcase(enabled) {
+  const button = $('showcase');
+  const active = enabled && meeting;
+  button.hidden = !meeting;
+  if (active) {
+    drawer.close();
+    if (panel === 'note' || panel === 'summary') {
+      panel = 'all';
+      renderOpinions();
+    }
+  }
+  document.body.classList.toggle('showcase', active);
+  button.setAttribute('aria-pressed', String(active));
+  button.textContent = active ? words('발표 보기 종료', 'Exit slides') : words('발표 보기', 'Present view');
+  button.title = words('이 창의 글자와 영상 배치만 바꿉니다. 링크 공유는 시작하지 않습니다.', 'Changes this display only. No live sharing.');
+}
 function layout() {
+  $('showcase').hidden = !meeting;
+  if (!meeting) showcase(false);
   $('desk').classList.toggle('meeting', meeting);
   document.body.classList.toggle('presenting',meeting);
   rail(collapsed);
@@ -285,7 +306,18 @@ function setMeeting(on) {
   renderOpinions();
   if (!on) $('list').scrollTop = scroll;
 }
+function refreshQuestion() {
+  const title = $('topicQuestion');
+  if (!title || !run) return;
+  const cohort = verified?.cohort?.run_id === run.run_id ? verified.cohort : null;
+  const guide = topicGuide({ key: title.dataset.topic }, run.test_type, document.documentElement.lang === 'en', cohort);
+  title.hidden = !guide;
+  title.textContent = guide?.question ?? '';
+  $('discussion').parentElement.hidden = Boolean(guide);
+}
 function focusTopic(group, mode, enabled) {
+  $('topicQuestion').dataset.topic = mode === 'issue' ? group?.key ?? '' : '';
+  refreshQuestion();
   const guide = enabled && mode !== 'reviewer' && topicGuide(group,run.test_type,document.documentElement.lang==='en');
   $('discussion').textContent = guide?.question || questions[run.test_type] || words('어떤 장면을 확인할까요?', 'Which scene should we check?');
   cohortTopic = enabled && mode === 'issue' ? group?.key : null;
@@ -317,7 +349,7 @@ async function fetchAlternative(next,signal){
   return {...checked,id:next.run_id,run:next,data,skipped:detail.execution_status==='skipped',
     events:runEvents(next.test_type,raw,detail.metrics)};
 }
-function openRuns(){
+function openRuns(resume){
   if(!verified||!pair||crossTask)return;
   compare(false);
   pair.pause();
@@ -326,8 +358,8 @@ function openRuns(){
   $('crossRuns').hidden=false;
   $('cross').setAttribute('aria-pressed','true');
   $('same').setAttribute('aria-pressed','false');
-  mountRuns($('crossRuns'),{...verified,run,data:verified.cohort},alternatives(shared.runs,run),
-    next=>fetchAlternative(next,task.signal),task.signal);
+  snapshotRuns = mountRuns($('crossRuns'),{...verified,run,data:verified.cohort},alternatives(shared.runs,run),
+    next=>fetchAlternative(next,task.signal),task.signal,resume);
 }
 function compare(on) {
   closeRuns();
@@ -456,7 +488,7 @@ function renderMedia(teamPoint) {
   highlight(teamPoint ? null : marks[0]?.seconds);
   if (!teamPoint && meeting && hasTwo()) compare(true);
 }
-async function select(next, teamPoint) {
+async function select(next, teamPoint, resumeCross) {
   resetRun();
   run = next;
   const task = (runTask = new AbortController());
@@ -512,7 +544,10 @@ async function select(next, teamPoint) {
       physicsInfo($('physics'),[{label:runLabel(next),data}]);
       if(verified){
         verified.cohort=data;
-        $('cross').hidden=!pair||!alternatives(shared.runs,next).length;
+        refreshQuestion();
+        const others = alternatives(shared.runs,next);
+        $('cross').hidden = !pair || !others.length;
+        if (meeting && resumeCross && others.some(r => r.run_id === resumeCross.otherId)) openRuns(resumeCross);
       }
       linkCohort = mountCohort($('cohort'), data);
       linkCohort?.(cohortTopic);
@@ -588,6 +623,7 @@ function opinion(item, topic) {
   const excerpt = topic?.state.related && item.memo ? relatedSentences(item.memo, terms) : item.memo;
   const row = document.createElement('article');
   row.className = 'op-row';
+  if (topic?.relatedTest) row.classList.add('op-related');
   row.innerHTML =
     '<div class="line op-byline"><bdi class="op-author"></bdi><span class="badge"></span></div><p dir="auto"></p><div class="op-links"></div>';
   row.querySelector('bdi').textContent = item.reviewer_name;
@@ -633,6 +669,10 @@ function opinion(item, topic) {
     if (compact) measure();
   }
   const {runs:cited,points,reasons:scopedReasons} = topicEvidence(item,topic,shared.runs);
+  const scenes = points.filter((point) => namedMark(shared, item, point));
+  if (!item.memo?.trim() && scenes.length) {
+    row.querySelector('p').textContent = words('근거 장면 ' + scenes.length + '개', 'Scenes ' + scenes.length);
+  }
   const tags = scopedReasons.filter(reasonName);
   if (tags.length) {
     const tag = document.createElement('small');
@@ -644,22 +684,29 @@ function opinion(item, topic) {
   for (const r of shared.runs) {
     if (!cited.includes(r) && (topic || !scopedReasons.includes(r.test_type + ':' + r.condition))) continue;
     const heading = [t(testLabel(r.test_type)), t(conditionLabel(r.condition)), t('시드 {seed}', { seed: r.seed })];
-    const point = points.find(p => p.run_id === r.run_id && namedMark(shared,item,p));
-    if (r === run && point && pair) continue;
-    const stamp = point ? ' · ' + point.seconds + words('초',' s') : '';
-    const b = control(heading.join(' · ') + stamp + ' ›', () => select(r,point));
-    b.setAttribute('aria-pressed', run === r);
-    links.append(b);
+    const marks = scenes.filter((point) => point.run_id === r.run_id);
+    if (r === run && marks.length && pair) continue;
+    for (const point of marks.length ? marks : [undefined]) {
+      const stamp = point ? ' · ' + point.seconds + words('초',' s') : '';
+      const b = control(heading.join(' · ') + stamp + ' ›', () => select(r,point));
+      b.setAttribute('aria-pressed', run === r);
+      links.append(b);
+    }
   }
-  for (const point of points) {
-    if (point.run_id !== run.run_id || !pair || !namedMark(shared, item, point)) continue;
+  for (const point of scenes) {
+    if (point.run_id !== run.run_id || !pair) continue;
     const target = document.createElement('div');
     const channel = t(point.artifact_id === verified.v ? '외형' : '충돌');
     const reasons = linkedReasons(item, point).filter(id=>scopedReasons.includes(id)).map(id => t(reasonName(id) ?? id));
     if (reasons.length && !tags.length) target.textContent = reasons.join(' · ') + ' ';
     target.append(control(t('{channel} {seconds}초', { channel, seconds: point.seconds.toFixed(3) }), () => openMark(point)));
-    if (meeting)
-      for (const slot of ['A', 'B']) target.append(control(t('{slot}에 고정', { slot }), () => openMark(point, slot)));
+    if (meeting) {
+      for (const slot of ['A', 'B']) {
+        const button = control(t('{slot}에 고정', { slot }), () => openMark(point, slot));
+        button.dataset.slot = slot;
+        target.append(button);
+      }
+    }
     links.append(target);
   }
   return row;
@@ -716,7 +763,7 @@ function renderOpinions() {
   const prior = host.scrollTop;
   delete host.dataset.opinionMode;
   host.innerHTML =
-    '<div class="summary-top"><div class="line"><h2>' + words('에셋 전체 판정','Asset verdict') + '</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
+    '<div class="summary-top"><h2 id="topicQuestion" hidden></h2><div class="line"><h2>' + words('에셋 전체 판정','Asset verdict') + '</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
     '<div class="read-switch"><div class="tabs"></div><select aria-label="의견 필터" id="opFilter"></select></div>' +
     '<div id="opinionList"></div><div class="discuss"><h3>함께 확인할 점</h3><p id="discussion"></p></div>';
   $('decision').textContent = decision ? '팀 ' + label[decision.outcome] : '팀 미확정';
@@ -924,6 +971,17 @@ function renderOpinions() {
             (include || section.label ? box : folded).append(opinion(item, topic));
           }
         }
+        if (topic?.mode === 'issue') {
+          const related = relatedTestOpinions(matched, shared.runs, group, run);
+          if (related) {
+            const title = document.createElement('h3');
+            title.className = 'related-opinions';
+            title.textContent = words('관련 검사 의견 ', 'Related test opinions ') + related.items.length;
+            box.append(title);
+            const testTopic = { mode: 'test', group: related, state, relatedTest: true };
+            for (const item of related.items) box.append(opinion(item, testTopic));
+          }
+        }
         if (!items.length) box.textContent = t('해당 의견이 없습니다.');
         if (folded.childElementCount) {
           const summary = document.createElement('summary');
@@ -955,13 +1013,15 @@ window.startDesk = (options) => {
     list();
   };
   $('exit').onclick = options.close;
-  $('cross').onclick=openRuns;
+  $('showcase').onclick = () => showcase(!document.body.classList.contains('showcase'));
+  $('cross').onclick = () => openRuns();
   $('same').onclick = () => compare(false);
   $('dual').onclick = () => compare(true);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.fullscreenElement) return;
     e.preventDefault();
     if (drawer.close()) return;
+    if (document.body.classList.contains('showcase')) return showcase(false);
     if (meeting) setMeeting(false);
     else options.close();
   });
@@ -974,6 +1034,8 @@ window.startDesk = (options) => {
           panel,
           filter,
           dual: !!comparison,
+          cross: snapshotRuns?.(),
+          topic: opinionGroups.get(shared),
           point: !crossTask && !comparison && pair?.ready() ? {seconds: pair.time(), artifact_id: verified.v} : null,
           times: comparison?.getTimes() ?? [],
           ids: pins.map((o) => o.reviewer_id).filter(Boolean),

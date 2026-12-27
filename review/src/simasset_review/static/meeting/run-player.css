@@ -1,0 +1,212 @@
+.run-player {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.run-toolbar,
+.run-view,
+.run-timeline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.run-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.run-view {
+  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.run-view button {
+  padding: 4px 6px;
+}
+.run-view button[aria-pressed='true'] {
+  color: var(--green);
+  font-weight: 650;
+}
+.run-size {
+  font-weight: 650;
+  min-width: 50px;
+}
+.run-player .run-frame {
+  overflow: hidden;
+  min-width: 0;
+  background: #111518;
+  position: relative;
+  height: clamp(150px, 31vh, 380px);
+}
+.run-player .run-frame video {
+  height: 100%;
+  width: 100%;
+  transform: scale(var(--zoom, 1));
+  transform-origin: var(--pan, 50% 50%);
+}
+.run-player .run-frame video[controls] {
+  transform: none;
+}
+.run-player .run-frame.pannable {
+  touch-action: none;
+}
+.run-player .run-frame.pannable:not(.meeting-pointing):active {
+  cursor: grabbing;
+}
+.run-player .run-frame.meeting-pointing {
+  cursor: crosshair;
+}
+.run-player .run-frame .run-caption,
+.run-player .run-frame .run-phase {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  color: white;
+  background: #121518c9;
+  padding: 4px 8px;
+  max-width: calc(100% - 14px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.run-caption b {
+  margin-right: 8px;
+}
+.run-player .run-frame .run-phase {
+  top: auto;
+  bottom: 7px;
+  font-size: 12px;
+}
+.run-player .run-frame:has(video[controls]) .run-phase {
+  bottom: 42px;
+}
+.run-player .run-frame .meeting-inset {
+  padding: 0;
+}
+.run-player .run-frame .meeting-inset.on-left + .meeting-inset-point {
+  z-index: 1;
+}
+.run-player .run-frame:has(.meeting-inset.on-left:not([hidden])) .run-phase {
+  left: auto;
+  right: 7px;
+}
+.run-timeline {
+  min-height: 40px;
+  padding: 4px 2px;
+  gap: 9px;
+}
+.run-play {
+  color: var(--on);
+  background: var(--green);
+  border-radius: 5px;
+  padding: 6px 10px;
+}
+.run-play:hover:enabled {
+  background: var(--green);
+  color: var(--on);
+  filter: brightness(0.92);
+}
+.run-timeline select {
+  padding: 2px 3px;
+  border: 0;
+  font-weight: 600;
+}
+.run-timeline input {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--green);
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+}
+.run-timeline output {
+  white-space: nowrap;
+}
+.run-player .run-events {
+  padding: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 0;
+  min-height: 29px;
+}
+.run-player .run-events button {
+  flex: 1 0 auto;
+  padding: 7px 8px 3px;
+  color: var(--ink);
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  position: relative;
+  white-space: nowrap;
+}
+.run-player .run-events button::before {
+  content: '';
+  position: absolute;
+  width: 1px;
+  height: 7px;
+  top: 0;
+  left: 50%;
+  background: var(--muted);
+}
+.run-player .run-events button[aria-pressed='true'] {
+  color: var(--green);
+  border-top: 2px solid currentColor;
+  border-bottom: 0;
+  font-weight: 650;
+}
+.run-player .phase-alert:empty {
+  display: none;
+}
+.run-player:fullscreen {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--paper);
+  padding: 16px;
+}
+.run-player:fullscreen .run-grid {
+  flex: 1;
+  min-height: 0;
+}
+.run-player:fullscreen .run-frame {
+  height: 100%;
+}
+#desk.meeting .run-player .run-frame video {
+  height: 100%;
+}
+body.showcase .run-player .run-caption,
+body.showcase .run-player .run-timeline,
+body.showcase .run-player .run-events button {
+  font-size: clamp(14px, 1.15vw, 18px);
+}
+body.showcase .run-player:not(:fullscreen) .run-frame {
+  height: clamp(160px, 39dvh, 540px);
+}
+@media (max-height: 820px) and (min-width: 761px) {
+  .run-player:not(:fullscreen) .run-frame {
+    height: 27vh;
+  }
+}
+@media (max-width: 760px) {
+  .run-player:not(:fullscreen) .run-frame,
+  body.showcase .run-player:not(:fullscreen) .run-frame {
+    height: clamp(110px, 19vh, 180px);
+  }
+  .run-player .run-frame .run-caption,
+  .run-player .run-frame .run-phase {
+    font-size: 11px;
+    padding: 3px 4px;
+  }
+  .run-timeline {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .run-toolbar {
+    gap: 4px;
+  }
+  .run-view {
+    gap: 2px;
+    font-size: 12px;
+  }
+}

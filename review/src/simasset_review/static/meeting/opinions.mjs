@@ -62,6 +62,17 @@ export function groupedOpinions(items, mode) {
   return groups;
 }
 
+// Additional observations concern the current test, without assigning their
+// authors a position on the selected issue. A memo or a citation may qualify.
+export function relatedTestOpinions(opinions, runs, group, currentRun) {
+  if (!group?.key || group.key.startsWith('scene:') || !currentRun) return null;
+  if (group.runs.length && !group.runs.some((r) => r.test_type === currentRun.test_type)) return null;
+  const test = groupOpinions(opinions, runs, 'test').find((g) => g.key === currentRun.test_type);
+  if (!test) return null;
+  const items = test.items.filter((item) => !group.items.includes(item));
+  return items.length ? { ...test, items } : null;
+}
+
 function pattern(terms) {
   const choices = terms.filter(Boolean).sort((a, b) => b.length - a.length).map((term) => {
     const escaped = term.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');

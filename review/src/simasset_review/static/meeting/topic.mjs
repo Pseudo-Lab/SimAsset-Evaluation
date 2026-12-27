@@ -11,7 +11,7 @@ const prompts = {
   spin: ['z','회전 중 중심축이 흔들리나요?', 'Does the spin axis wobble?'],
   접촉: ['pad_contacts','접촉 지점이 영상과 일치하나요?', 'Do the contact points match the video?'],
 };
-export function topicGuide(group, test, english = false) {
+export function topicGuide(group, test, english = false, cohort) {
   if (!group?.key) return null;
   const key = group.key.startsWith('scene:') ? group.key.slice(6)
     : ({'홈 검사':'probe',RG6:'pick',RHP12:'pick',회전:'spin',떨림:'settle'})[group.key] ?? group.key;
@@ -21,5 +21,15 @@ export function topicGuide(group, test, english = false) {
   const matchingTest = !['pick', 'probe', 'drop', 'settle', 'incline', 'spin'].includes(key) || key === test;
   const chart = !matchingRun || !matchingTest ? null
     : key === '관통' && test === 'pick' ? 'pad_pen_mm' : prompt[0];
-  return {chart, question:prompt[english?2:1]};
+  let question = prompt[english ? 2 : 1];
+  if (key === '질량') {
+    const measured = cohort?.physics?.mass_kg;
+    const sample = cohort?.seeds?.find((row) => row.run_id === cohort.run_id)?.metrics?.mass_kg;
+    const mass = measured ?? (sample?.status === 'ok' ? sample : null);
+    if (Number.isFinite(mass?.value) && mass.value > 0 && (mass.unit == null || mass.unit === 'kg')) {
+      const value = Number(mass.value.toPrecision(6));
+      question = english ? 'Is a mass of ' + value + ' kg plausible?' : '질량 ' + value + ' kg은 타당한가요?';
+    }
+  }
+  return {chart, question};
 }

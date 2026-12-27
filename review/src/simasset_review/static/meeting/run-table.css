@@ -1,0 +1,73 @@
+.run-table table {
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.run-table :is(th, td) {
+  padding: 4px 10px;
+  line-height: 1.35;
+  vertical-align: middle;
+}
+.run-table thead th {
+  color: var(--ink);
+  background: var(--hover);
+  font-weight: 680;
+}
+.run-table thead th:first-child {
+  width: 38%;
+}
+.run-table tbody th {
+  font-weight: 500;
+}
+.run-table select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  background-color: var(--paper);
+  color: var(--ink);
+}
+.run-table select:hover {
+  border-color: var(--grey);
+}
+.run-table details {
+  padding-block: 4px;
+}
+.run-table summary {
+  color: var(--ink);
+  font-weight: 600;
+  padding: 2px 8px;
+}
+.run-table details table {
+  font-size: 0.95em;
+}
+body.showcase .run-table {
+  font-size: clamp(15px, 1.1vw, 19px);
+}
+body.showcase .run-table details {
+  font-size: inherit;
+}
+body.showcase .run-table :is(th, td) {
+  padding-block: 4px;
+}
+@media (max-height: 820px) {
+  body.showcase .run-table :is(th, td) {
+    padding-block: 3px;
+  }
+  body.showcase .run-table {
+    font-size: 15px;
+  }
+}
+@media (max-width: 760px) {
+  .run-table :is(th, td) {
+    padding-inline: 4px;
+  }
+  .run-table thead th:first-child {
+    width: 34%;
+  }
+  body.showcase .run-table,
+  .run-table {
+    font-size: 13px;
+  }
+}

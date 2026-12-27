@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { topicGuide } from '../src/simasset_review/static/meeting/topic.mjs';
 import {
   groupOpinions, highlightMemo, opinionMode, runDifferences, saveOpinionMode, relatedSentences, uniqueTopicRun,
-  topicEvidence, issueRecord, mountIssueRecord, groupedOpinions, copyIssueRecord,
+  topicEvidence, issueRecord, mountIssueRecord, groupedOpinions, copyIssueRecord, relatedTestOpinions,
 } from '../src/simasset_review/static/meeting/opinions.mjs';
 
 const runs = [
@@ -81,6 +81,42 @@ test('different tests do not count as a condition or seed mismatch', () => {
     assert.equal(topicGuide({ key: test }, test === 'drop' ? 'pick' : 'drop').chart, null);
   }
   assert.equal(topicGuide({ key: '관통', runs }, 'pick').chart, null);
+});
+
+test('mass questions use only a real value from the selected run and retain a generic fallback', () => {
+  const question = (value, unit = 'kg') => topicGuide({ key: '질량' }, 'pick', false, {
+    physics: { mass_kg: { value, unit } },
+  }).question;
+  assert.equal(question(2.4), '질량 2.4 kg은 타당한가요?');
+  assert.equal(question(0.152), '질량 0.152 kg은 타당한가요?');
+  for (const value of [null, undefined, -1, 0, '2.4', NaN, Infinity]) {
+    assert.equal(question(value), topicGuide({ key: '질량' }, 'pick').question);
+  }
+  assert.equal(question(2.4, 'g'), topicGuide({ key: '질량' }, 'pick').question);
+  const cohort = { run_id: 'one', seeds: [
+    { run_id: 'two', metrics: { mass_kg: { value: 7, unit: 'kg', status: 'ok' } } },
+    { run_id: 'one', metrics: { mass_kg: { value: 1.7, unit: 'kg', status: 'ok' } } },
+  ] };
+  assert.equal(topicGuide({ key: '질량' }, 'pick', true, cohort).question, 'Is a mass of 1.7 kg plausible?');
+  assert.equal(topicGuide({ key: '관통' }, 'pick', false, cohort).question, topicGuide({ key: '관통' }, 'pick').question);
+});
+
+test('related test opinions retain a scene-only reviewer and exclude primary or unrelated opinions', () => {
+  const pick = { run_id: 'pick', test_type: 'pick', condition: 'rg6_160', seed: 0 };
+  const other = { ...pick, condition: 'rhp12_106', run_id: 'other' };
+  const primary = { memo: '질량이 무거워 들어 올리지 못했습니다.' };
+  const original = 'rg6 파지 들기 실패(F4, lift) — 그리퍼 조건 한계로 판단, 에셋 형상·물성 문제 없음.';
+  const grip = { memo: original + ' 홈 검사 결과는 정상입니다.' };
+  const scene = { evidence_points: [{ run_id: 'pick', seconds: 1 }, { run_id: 'other', seconds: 2 }] };
+  const unrelated = { memo: '낙하 시 관통이 보입니다.' };
+  const opinions = [primary, grip, scene, unrelated];
+  const all = [...runs, pick, other];
+  const group = groupOpinions(opinions, all, 'issue').find((g) => g.key === '질량');
+  const related = relatedTestOpinions(opinions, all, group, pick);
+  assert.deepEqual(related.items, [grip, scene]);
+  assert.equal(relatedSentences(grip.memo, related.terms), original);
+  assert.deepEqual(topicEvidence(scene, { mode: 'test', group: related }, all).points, scene.evidence_points);
+  assert.equal(relatedTestOpinions(opinions, all, { ...group, runs: [runs[0]] }, pick), null);
 });
 
 test('extracts original sentences without splitting decimals or losing negation', () => {

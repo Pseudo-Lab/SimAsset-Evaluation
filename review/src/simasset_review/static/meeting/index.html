@@ -15,6 +15,9 @@
     <link rel="stylesheet" href="./progress.css" />
     <link rel="stylesheet" href="./cohort.css" />
     <link rel="stylesheet" href="./runs.css" />
+    <link rel="stylesheet" href="./run-player.css" />
+    <link rel="stylesheet" href="./run-table.css" />
+    <link rel="stylesheet" href="./showcase.css" />
   </head>
   <body>
     <header>
@@ -35,6 +38,7 @@
       <strong>함께 검토</strong>
       <div class="spacer"></div>
       <div id="progress"></div>
+      <button id="showcase" type="button" aria-pressed="false" hidden>발표 보기</button>
       <button id="liveStop" hidden>동기화 중지</button>
       <details id="meetingTools">
         <summary>보기 및 공유</summary>
@@ -42,7 +46,7 @@
           <label>글자 크기 <select id="fontSize"><option value="standard">기본</option><option value="large">크게</option><option value="larger">더 크게</option></select></label>
           <button id="nextPending">다음 미확정 에셋</button>
           <button id="copyScene">현재 장면 링크 복사</button>
-          <button id="live">발표 시작 및 링크 복사</button>
+          <button id="live">실시간 공유 및 링크 복사</button>
           <button id="follow" hidden>발표자 따라가기</button>
           <small>발표 중에는 같은 회차에서 선택한 실행과 시점만 2초마다 공유합니다. 링크를 받은 사람은 직접 따라가기를 켤 수 있습니다.</small>
           <output id="toolStatus"></output>
