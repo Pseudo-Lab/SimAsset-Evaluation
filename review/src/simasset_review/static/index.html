@@ -10,13 +10,14 @@
 <link rel="stylesheet" href="/static/thumbnails.css">
 <link rel="stylesheet" href="/static/evaluation.css">
 <link rel="stylesheet" href="/static/inspection.css">
+<link rel="stylesheet" href="/static/video-view.css">
 </head>
 <body>
 <a class="skip-link" href="#detail">검토 내용으로 이동</a>
 <header class="app-header" data-grafana="http://127.0.0.1:3015/d/simasset-local-review" data-workspace="review"></header>
 <script src="/static/navigation.js"></script>
 <main>
-<section class="overview" aria-labelledby="page-title"><div><h1 id="page-title">검사 결과 검토</h1><p class="overview-caption">영상과 측정값을 함께 보고, 판정 근거를 남깁니다.</p></div><div id="stats" class="stats" aria-live="polite"><span class="hint">실행을 불러오는 중…</span></div></section>
+<section class="overview" aria-labelledby="page-title"><div><h1 id="page-title">검사 결과 검토</h1></div><details class="totals"><summary>실행 통계</summary><div class="totals-body"><p class="overview-caption">영상과 측정값을 함께 보고, 판정 근거를 남깁니다.</p><div id="stats" class="stats" aria-live="polite"><span class="hint">실행을 불러오는 중…</span></div></div></details></section>
 <section id="reviewer-bar" aria-label="평가자 선택" hidden>
   <div id="reviewer-controls"></div>
   <span id="reviewer-warning" role="status"></span>

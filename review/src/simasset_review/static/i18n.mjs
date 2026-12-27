@@ -12,7 +12,7 @@ export const english = {
   '{count}명 인용':'Cited by {count}',
   '기록 시점으로':'Back to recorded time',
   '선택한 근거':'Selected evidence',
-  '선택한 근거로 이동':'Jump to selected evidence',
+  '실행 통계':'Run statistics', '실행 파일':'Run files', '평가 의견':'Opinions',
   '근거 목록에서 장면이나 파일을 선택해주세요.':'Select a scene or file from the evidence list.',
   '근거를 확인하고 있습니다.':'Checking evidence…',
   '근거를 불러오지 못했습니다.':'Could not load the evidence.',
