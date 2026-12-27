@@ -20,7 +20,8 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 | `common/jitter_metric.py`, `common/settle_detect.py` | MuJoCo 쪽 파일 복사본 (그대로) |
 | `conditions.yaml` | 모든 조건 값. 코드에 값을 적지 않고 여기서 읽음 |
 | `result_writer.py` | 결과 저장 (summary 13열, timeseries 16열, meta.json) |
-| `assets.example.csv` | 에셋 목록 양식. `assets.csv`로 복사해서 채움 |
+| `assets.csv` | 12/29 평가용 실행 목록 32개. 출처는 MinIO `usd/index.csv` 40개이고, 강체가 2개 이상인 8개는 뺌. 경로는 버킷 기준 |
+| `assets.example.csv` | 에셋 목록 양식과 열 설명 |
 | `encode_videos.sh` | 영상 프레임을 mp4로 묶음 |
 | `tools/selfcheck.py`, `tools/fake_scene_check.py` | GPU 없이 하는 점검 (아래) |
 
@@ -28,7 +29,7 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 
 | 항목 | 내용 |
 | --- | --- |
-| 시작 자세 | **MuJoCo 기록을 그대로 씀.** 같은 asset·test·condition·seed의 `timeseries.csv` 첫 줄(질량 중심 mm, body 자세). Isaac에서 흔들기를 다시 하지 않음. 넣은 뒤 질량 중심이 MuJoCo와 0.01 mm 넘게 다르면 멈춤 |
+| 시작 자세 | **MuJoCo 기록을 그대로 씀.** 같은 asset·test·condition·seed의 `timeseries.csv` 첫 줄(질량 중심 mm, body 자세). Isaac에서 흔들기를 다시 하지 않음. 넣은 뒤 질량 중심이 MuJoCo와 0.01 mm 넘게 다르면 멈춤. 두 파일의 질량 중심이 달라 시작 높이가 0.5 mm 넘게 어긋나면 충돌 형상 최저점이 MuJoCo와 같은 높이에 오도록 옮기고 `meta.json`의 `start_height`에 남김 |
 | 바닥 재질 | 마찰 1, 반발 0, 결합 방식 마찰 `min` · 반발 `max` → 에셋 USD 재질 값이 그대로 쓰임 (12/19 건동님 확인 결과 반영) |
 | 시간 간격 | 0.002 s (500 Hz) |
 | 종료 조건 | settle 8 s 고정 / drop: 첫 접촉 뒤 안착 + 1.5 s, 상한 8 s (MuJoCo와 같음) |
@@ -42,7 +43,7 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 
 비용 규칙은 `docs/Brev-Isaac-Sim-사용규칙.md`를 따릅니다. **GPU 인스턴스를 켜기 전에 1~3을 노트북에서 끝내 주세요.**
 
-1. **에셋 목록 만들기**: `cp isaac_env/assets.example.csv isaac_env/assets.csv` 후 에셋마다 한 줄. MuJoCo 결과 폴더 이름과 다르면 `mujoco_asset_id`를 적습니다.
+1. **에셋 목록 확인**: `isaac_env/assets.csv`를 그대로 씁니다. 다른 에셋은 `assets.example.csv`를 복사해 새 파일로 만들고 `--assets-csv`로 지정합니다. 에셋마다 한 줄. MuJoCo 결과 폴더 이름과 다르면 `mujoco_asset_id`를 적습니다.
 2. **MuJoCo 결과 준비**: 비교할 MuJoCo 결과 묶음(예: MinIO의 `results/<묶음>/`)을 내려받아 한 폴더에 둡니다. 그 안에 `settle/`, `drop/`이 있어야 합니다.
 3. **계획 확인 (GPU 불필요)**:
    ```bash
