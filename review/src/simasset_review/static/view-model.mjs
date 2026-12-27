@@ -33,9 +33,12 @@ export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',s
   return runs.filter(r=>(!asset || r.asset===asset) && (!test || r.test_type===test)
     && (!version || versionKey(r)===version) && (!origin || r.origin===origin) && (seed==='' || String(r.seed)===String(seed))
     && (queue!=='unreviewed' || (!r.judgments_hidden && r.judgments===0)) && (queue!=='error' || r.execution_status==='error')
-    && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
+    && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed} 시드 ${r.seed} 시드${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
 }
 // Page requests browse the list without changing the selected detail.
+export function statsRuns(runs,view,namespace){
+  return view==='assets' && namespace ? runs.filter(r=>r.source_namespace===namespace) : runs;
+}
 export function runListPage(rows,active,requested){
   const size=100,total=Math.ceil(rows.length/size);
   const selected=Math.floor(rows.findIndex(r=>r.run_id===active)/size)+1;

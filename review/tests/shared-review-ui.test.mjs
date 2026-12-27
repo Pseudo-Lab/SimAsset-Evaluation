@@ -23,7 +23,7 @@ test('shared view gives the detail pane one scrollbar and preserves every sectio
   const controls={};
   const context={view:'assets',generalView:'assets',loading:0,activeDialog:null,sharedSelection:null,
     sharedAvailable:true,clearSharedEvidence(){},localStorage:{setItem(){}},document:{querySelectorAll:()=>[]},
-    $:selector=>selector==='#detail'?detail:controls,m:text=>text,setText(){},renderList(){}};
+    $:selector=>selector==='#detail'?detail:controls,m:text=>text,setText(){},renderStats(){},renderList(){}};
   const setView=loadFunction('setView',context);
   setView('shared');
   assert.ok(classes.has('shared-detail'));
