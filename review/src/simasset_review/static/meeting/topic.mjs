@@ -16,6 +16,9 @@ export function topicGuide(group, test, english = false) {
   const key = ({'홈 검사':'probe',RG6:'pick',RHP12:'pick',회전:'spin',떨림:'settle'})[group.key] ?? group.key;
   const prompt = prompts[key];
   if (!prompt) return null;
-  const chart = key==='관통' && test==='pick' ? 'pad_pen_mm' : prompt[0];
+  const matchingRun = !group.runs?.length || group.runs.some((run) => run.test_type === test);
+  const matchingTest = !['pick', 'probe', 'drop', 'settle', 'incline', 'spin'].includes(key) || key === test;
+  const chart = !matchingRun || !matchingTest ? null
+    : key === '관통' && test === 'pick' ? 'pad_pen_mm' : prompt[0];
   return {chart, question:prompt[english?2:1]};
 }

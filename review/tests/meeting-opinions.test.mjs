@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { topicGuide } from '../src/simasset_review/static/meeting/topic.mjs';
 import {
   groupOpinions, highlightMemo, opinionMode, runDifferences, saveOpinionMode, relatedSentences, uniqueTopicRun,
+  topicEvidence, issueRecord, mountIssueRecord,
 } from '../src/simasset_review/static/meeting/opinions.mjs';
 
 const runs = [
@@ -73,6 +75,12 @@ test('preferences accept only supported modes and tolerate unavailable storage',
 
 test('different tests do not count as a condition or seed mismatch', () => {
   assert.deepEqual(runDifferences([runs[0], {test_type:'probe',condition:'hull',seed:1}]), []);
+  for (const test of ['pick', 'probe', 'drop', 'settle', 'incline', 'spin']) {
+    const cited = runs.map((run) => ({ ...run, test_type: test }));
+    assert.deepEqual(runDifferences(cited), ['검사 조건이 다릅니다.', '시드가 다릅니다.']);
+    assert.equal(topicGuide({ key: test }, test === 'drop' ? 'pick' : 'drop').chart, null);
+  }
+  assert.equal(topicGuide({ key: '관통', runs }, 'pick').chart, null);
 });
 
 test('extracts original sentences without splitting decimals or losing negation', () => {
@@ -94,6 +102,79 @@ test('only a unique cited run for every matching opinion can be followed', () =>
   assert.equal(match([{ reasons: ['drop:base'] }]), null);
   const wrong = { memo: 'RG6', evidence_points: [{ run_id: 'one' }] };
   assert.equal(uniqueTopicRun(groupOpinions([wrong], runs, 'issue')[0]), null);
+});
+
+test('unrelated cavity and gripper notes do not enter the penetration excerpt', () => {
+  const drop = '떨어뜨리기 · 30° 기울여 놓기 : akita bowl 물성상 탄성 있게 밑면이 들어갈 수 없는 구조인데 bowl의 지지면이 탄성 있게 기울어질 때 바닥에 파고드는 것이 보인다.';
+  const memo = drop + ' 홈 검사 · 단일 볼록체 : 홈에 물체가 들어가지 않는다.';
+  const second = '떨어뜨리기 순간 관통 약 15 mm는 1 m 낙하 공통 기준선이라 판정 근거에서 제외.';
+  const other = 'rg6 파지 들기 실패(F4, lift) — 그리퍼 조건 한계로 판단, 에셋 형상·물성 문제 없음. 홈 검사 볼록 분해 통과(구멍 보존). ' +
+    second + ' 영상: 그리퍼가 테두리를 잡았으나 그릇이 바닥에서 들리지 않음.';
+  const group = groupOpinions([{ memo }, { memo: other }], [], 'issue').find((g) => g.key === '관통');
+  assert.equal(relatedSentences(memo, group.terms), drop);
+  assert.equal(relatedSentences(other, group.terms), second);
+  assert.equal(relatedSentences('관통이 보였다. 하지만 이 관찰만으로 판정하기 어렵다. 홈 검사에서는 문제가 없었다.', group.terms),
+    '관통이 보였다.\n하지만 이 관찰만으로 판정하기 어렵다.');
+});
+
+test('issue evidence requires an exact authored reason link, including artifact and timestamp', () => {
+  const point = { run_id: 'one', artifact_id: 'clip', seconds: 0 };
+  const probe = { test_type: 'probe', run_id: 'probe', seed: 0, condition: 'single_hull' };
+  const another = { run_id: 'probe', artifact_id: 'cavity', seconds: 1 };
+  const item = {
+    memo: '관통이 보인다. 홈 검사 중 물체가 들어가지 않는다.',
+    reasons: ['penetration', 'gap_filled'],
+    evidence_points: [point, { ...point, seconds: 0.5 }, { ...point, artifact_id: 'other' }, another],
+    reason_evidence: [{ ...point, reason: 'penetration' }, { ...another, reason: 'gap_filled' }],
+  };
+  const allRuns = [...runs, probe];
+  const group = groupOpinions([item], allRuns, 'issue', (id) => id).find((g) => g.key === '관통');
+  assert.deepEqual(group.runs, [runs[0]]);
+  const topic = { group, mode: 'issue' };
+  assert.deepEqual(topicEvidence(item, topic, allRuns), { runs: [runs[0]], points: [point], reasons: ['penetration'] });
+  assert.deepEqual(topicEvidence({ ...item, reason_evidence: [] }, topic, allRuns).points, []);
+  assert.deepEqual(topicEvidence(item, { group: { key: 'probe' }, mode: 'test' }, allRuns).points, [another]);
+});
+
+test('issue records are isolated by round, variant, hash and topic and can be cleared', () => {
+  const shared = { round_id: 'round', variant_id: 'asset', asset_hash: 'hash' };
+  const group = { key: '관통' };
+  assert.equal(issueRecord(shared, group, 'adopt'), 'adopt');
+  for (const key of Object.keys(shared)) assert.equal(issueRecord({ ...shared, [key]: 'other' }, group), undefined);
+  assert.equal(issueRecord(shared, { key: '질량' }), undefined);
+  assert.equal(issueRecord(shared, group, 'exclude'), 'exclude');
+  assert.equal(issueRecord(shared, group, 'defer'), 'defer');
+  assert.equal(issueRecord(shared, group, null), undefined);
+});
+
+test('copying a decision is explicit and includes only the selected issue', () => {
+  const element = () => ({
+    dataset: {}, children: [], setAttribute() {},
+    append(child) { this.children.push(child); },
+    querySelectorAll() { return this.children.filter((child) => child.dataset.choice); },
+  });
+  const host = element();
+  const shared = { round_id: 'round', variant_id: 'asset', asset_hash: 'hash' };
+  const group = { key: '관통', label: '관통' };
+  const copied = [];
+  globalThis.document = { createElement: element };
+  try {
+    mountIssueRecord(host, shared, group, (line) => copied.push(line));
+    const [, adopt, exclude, , transfer] = host.children[0].children;
+    assert.equal(transfer.hidden, true);
+    adopt.onclick();
+    exclude.onclick();
+    assert.deepEqual(copied, []);
+    assert.equal(transfer.hidden, false);
+    transfer.onclick();
+    assert.deepEqual(copied, ['쟁점 기록 · 관통 · 제외']);
+    exclude.onclick();
+    assert.equal(transfer.hidden, true);
+    transfer.onclick();
+    assert.equal(copied.length, 1);
+  } finally {
+    delete globalThis.document;
+  }
 });
 
 test('the mounted selector initializes and switches between all three modes', async () => {

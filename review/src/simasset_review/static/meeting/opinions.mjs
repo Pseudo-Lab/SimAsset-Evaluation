@@ -1,4 +1,4 @@
-import { t } from '../i18n.mjs';
+import { t, locale } from '../i18n.mjs';
 import { testLabel } from '../view-model.mjs';
 import { searchText } from '../unicode.mjs';
 
@@ -44,6 +44,7 @@ const issueTerms = {
   회전: ['회전', 'rotation'],
 };
 const issueTags = { penetration: '관통', mass_only: '질량', gap_filled: '홈 검사' };
+const descriptions = [...Object.values(testTerms), ...Object.values(issueTerms)];
 
 function pattern(terms) {
   const choices = terms.filter(Boolean).sort((a, b) => b.length - a.length).map((term) => {
@@ -85,12 +86,19 @@ export function relatedSentences(text, terms) {
   if (text.slice(start).trim()) sentences.push(text.slice(start).trim());
   const selected = new Set();
   const qualifier = /^(?:다만|하지만|그러나|반면|그렇지만|단,|아니|but\b|however\b|not\b|except\b)|않[았는음]|아니[다라]|아님|없[었는음]|제외|무관|\b(?:not|never|no|without)\b/iu;
+  // An independent observation about a different test cannot qualify this one.
+  const other = pattern(descriptions.flat().filter((term) => !terms.includes(term)));
+  const qualifies = (sentence) => {
+    if (!qualifier.test(sentence) || /^(?:영상|video)\s*[:：]/iu.test(sentence)) return false;
+    if (other) other.lastIndex = 0;
+    return !other?.test(sentence);
+  };
   sentences.forEach((sentence, index) => {
     matches.lastIndex = 0;
     if (!matches.test(sentence)) return;
     selected.add(index);
-    if (index && qualifier.test(sentences[index - 1])) selected.add(index - 1);
-    if (index + 1 < sentences.length && qualifier.test(sentences[index + 1])) selected.add(index + 1);
+    if (index && qualifies(sentences[index - 1])) selected.add(index - 1);
+    if (index + 1 < sentences.length && qualifies(sentences[index + 1])) selected.add(index + 1);
   });
   if (!selected.size || selected.size === sentences.length) return text;
   return sentences.filter((_, index) => selected.has(index)).join('\n');
@@ -113,6 +121,33 @@ export function citedRuns(item, runs) {
     if (item.reasons?.includes(link.reason)) ids.add(link.run_id);
   }
   return runs.filter((run) => ids.has(run.run_id));
+}
+
+export function topicEvidence(item, topic, runs) {
+  const points = item.evidence_points ?? [];
+  const reasons = item.reasons ?? [];
+  if (!topic?.group) return { runs: citedRuns(item, runs), points, reasons };
+  const key = topic.group.key;
+  const scoped = topic.mode === 'test'
+    ? runs.filter((run) => run.test_type === key)
+    : runs;
+  const matches = (reason) => topic.mode === 'test'
+    ? scoped.some((run) => reason === run.test_type + ':' + run.condition)
+    : (issueTags[reason] ?? reason) === key;
+  const links = (item.reason_evidence ?? []).filter((link) => reasons.includes(link.reason));
+  const related = points.filter((point) => {
+    if (!scoped.some((run) => run.run_id === point.run_id)) return false;
+    if (topic.mode === 'test') return true;
+    return links.some((link) => matches(link.reason) && link.run_id === point.run_id &&
+      link.artifact_id === point.artifact_id && link.seconds === point.seconds);
+  });
+  const ids = new Set(related.map((point) => point.run_id));
+  return {
+    runs: scoped.filter((run) => ids.has(run.run_id)),
+    points: related,
+    reasons: reasons.filter((reason) => matches(reason) || (topic.mode === 'test' &&
+      links.some((link) => link.reason === reason && ids.has(link.run_id)))),
+  };
 }
 
 export function groupOpinions(opinions, runs, mode, reasonName = () => undefined) {
@@ -138,7 +173,7 @@ export function groupOpinions(opinions, runs, mode, reasonName = () => undefined
 
     for (const { key, terms, matches } of definitions) {
       matches.lastIndex = 0;
-      if (matches.test(memo)) add(key, mode === 'test' ? testLabel(key) : key, terms, mode === 'issue' ? cited : []);
+      if (matches.test(memo)) add(key, mode === 'test' ? testLabel(key) : key, terms);
     }
     if (mode === 'test') {
       for (const run of runs) {
@@ -151,10 +186,9 @@ export function groupOpinions(opinions, runs, mode, reasonName = () => undefined
     } else {
       for (const reason of item.reasons ?? []) {
         const name = reasonName(reason);
-        if (!name) continue;
+        if (!name && !Object.hasOwn(issueTags, reason)) continue;
         const key = issueTags[reason] ?? reason;
-        const links = (item.reason_evidence ?? []).filter((link) => link.reason === reason);
-        const linked = links.length ? cited.filter((run) => links.some((link) => link.run_id === run.run_id)) : cited;
+        const linked = topicEvidence(item, { mode, group: { key } }, runs).runs;
         add(key, issueTags[reason] ?? name, issueTerms[key] ?? [name], linked);
       }
     }
@@ -179,6 +213,56 @@ export function runDifferences(runs) {
   return differences;
 }
 
+const issueRecords = new Map();
+const decisions = { adopt: ['채택', 'Adopt'], exclude: ['제외', 'Exclude'], defer: ['보류', 'Defer'] };
+
+export function issueRecord(shared, group, choice) {
+  const key = JSON.stringify([shared.round_id, shared.variant_id ?? shared.asset, shared.asset_hash, group.key]);
+  if (choice === null) issueRecords.delete(key);
+  else if (Object.hasOwn(decisions, choice)) issueRecords.set(key, choice);
+  return issueRecords.get(key);
+}
+
+export function mountIssueRecord(host, shared, group, copy) {
+  const lang = locale() === 'en-US' ? 1 : 0;
+  const row = document.createElement('div');
+  row.className = 'issue-record';
+  row.setAttribute('role', 'group');
+  const title = document.createElement('strong');
+  title.textContent = lang ? 'Issue record' : '쟁점 기록';
+  row.setAttribute('aria-label', title.textContent + ' · ' + t(group.label));
+  row.append(title);
+  const transfer = document.createElement('button');
+  transfer.type = 'button';
+  transfer.textContent = lang ? 'Copy to draft' : '초안에 복사';
+  transfer.className = 'issue-copy';
+  transfer.onclick = () => {
+    const selected = issueRecord(shared, group);
+    if (selected) copy([title.textContent, t(group.label), decisions[selected][lang]].join(' · '));
+  };
+  function update() {
+    const selected = issueRecord(shared, group);
+    for (const button of row.querySelectorAll('[data-choice]')) {
+      button.setAttribute('aria-pressed', selected === button.dataset.choice);
+    }
+    transfer.hidden = !selected;
+  }
+  for (const [choice, labels] of Object.entries(decisions)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.choice = choice;
+    button.textContent = labels[lang];
+    button.onclick = () => {
+      issueRecord(shared, group, issueRecord(shared, group) === choice ? null : choice);
+      update();
+    };
+    row.append(button);
+  }
+  row.append(transfer);
+  update();
+  host.append(row);
+}
+
 export function mountOpinionGroups(host, { opinions, runs, reasonName, render, currentRun, state = {} }) {
   const buttons = document.createElement('div');
   buttons.className = 'opinion-modes';
@@ -196,6 +280,12 @@ export function mountOpinionGroups(host, { opinions, runs, reasonName, render, c
     const group = groups[selector.selectedIndex];
     state.key = group?.key;
     const warnings = group ? runDifferences(group.runs) : [];
+    if (new Set(group?.runs.map((run) => run.test_type)).size > 1) {
+      warnings.unshift(locale() === 'en-US' ? 'Different tests are cited.' : '인용한 검사가 다릅니다.');
+    }
+    if (currentRun && group?.runs.length && !group.runs.includes(currentRun)) {
+      warnings.push(locale() === 'en-US' ? 'The selected run is not cited here.' : '현재 실행과 다른 근거입니다.');
+    }
     if (group?.linkedItems && group.linkedItems.size < group.items.length) {
       warnings.push('실행 근거가 없는 의견이 있습니다.');
     }
@@ -216,7 +306,16 @@ export function mountOpinionGroups(host, { opinions, runs, reasonName, render, c
     selector.replaceChildren(...groups.map((group) => new Option(t(group.label) + ' · ' + group.items.length, group.key)));
     const selected = groups.findIndex((group) => group.key === state.key);
     const related = groups.findIndex(group => group.runs.includes(currentRun));
-    selector.selectedIndex = selected >= 0 ? selected : Math.max(0, related);
+    const preferred = mode === 'test' ? currentRun?.test_type : {
+      drop:'관통', pick:'질량', settle:'떨림', incline:'미끄러짐', probe:'홈 검사', spin:'회전',
+    }[currentRun?.test_type];
+    const match = groups.findIndex(g => g.key === preferred);
+    const noMatch = currentRun && mode !== 'reviewer' && groups.length && selected < 0 && related < 0 && match < 0;
+    if (noMatch) {
+      const label = locale() === 'en-US' ? 'No matching topic' : '현재 검사와 연결된 의견 없음';
+      selector.add(new Option(label, '__no_link'));
+    }
+    selector.selectedIndex = noMatch ? groups.length : selected >= 0 ? selected : related >= 0 ? related : Math.max(0,match);
     choose();
   }
   selector.onchange = () => choose(true);

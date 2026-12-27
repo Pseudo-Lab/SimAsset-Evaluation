@@ -1,5 +1,7 @@
 import { $, btn, icon } from './ui.mjs';
 import { frameAt, frameTime } from '../comparison.mjs';
+import { mountInsets } from './inset.mjs';
+import { peakDelta } from './sample-summary.mjs';
 
 export const label = (ko, en) => (document.documentElement.lang.startsWith('en') ? en : ko);
 const knownRate = (fps) => Number.isFinite(fps) && fps > 0;
@@ -30,12 +32,16 @@ export function zoomControls(run, targets, reset) {
   };
   const out = button('−', label('축소', 'Zoom out'), () => scale(state.scale - 0.25));
   const plus = button('+', label('확대', 'Zoom in'), () => scale(state.scale + 0.25));
-  reset.replaceWith(group);
+  const controls = document.createElement('div');
+  controls.className = 'meeting-view-controls';
+  reset.replaceWith(controls);
+  controls.append(group);
   group.append(out, reset, plus);
   reset.title = label('원래 크기와 중앙으로 복귀', 'Reset size and center');
   reset.setAttribute('aria-label', reset.title);
   reset.onclick = () => scale(1);
   const refresh = () => state.listeners.forEach((listener) => listener());
+  const insets = mountInsets(targets, group, state, refresh);
   function scale(amount) {
     state.scale = Math.min(4, Math.max(1, amount));
     if (state.scale === 1) state.x = state.y = 50;
@@ -53,11 +59,15 @@ export function zoomControls(run, targets, reset) {
       host.style.setProperty('--pan', state.x + '% ' + state.y + '%');
       host.style.setProperty('--zoom', state.scale);
     }
+    insets.render();
   }
   for (const target of targets) pan(target, state, refresh);
   state.listeners.add(render);
   render();
-  return () => state.listeners.delete(render);
+  return () => {
+    state.listeners.delete(render);
+    insets.destroy();
+  };
 }
 
 function pan(host, state, refresh) {
@@ -69,7 +79,7 @@ function pan(host, state, refresh) {
     refresh();
   }
   host.onpointerdown = (event) => {
-    if (!host.classList.contains('pannable') || event.button !== 0) return;
+    if (state.inset || !host.classList.contains('pannable') || event.button !== 0) return;
     const target = event.target.closest('figure') ?? host;
     drag = { x: event.clientX, y: event.clientY, target };
     host.setPointerCapture(event.pointerId);
@@ -137,7 +147,7 @@ export function markSource(mark, file, channel) {
   };
 }
 
-export function evidenceTicks(host, points, duration, open) {
+export function evidenceTicks(host, points, duration, open, offset) {
   host.replaceChildren();
   const grouped = new Map();
   for (const point of points) {
@@ -162,6 +172,8 @@ export function evidenceTicks(host, points, duration, open) {
       last = pos;
     }
     button.title = seconds.toFixed(3) + ' s · ' + items.map((item) => item.source).join(' / ');
+    const difference = items.some((item) => item.type !== 'metric') && offset?.(seconds);
+    if (difference) button.title += ' · ' + difference;
     button.setAttribute('aria-label', button.title);
     button.onclick = () => open(items[0]);
     host.append(button);
@@ -401,6 +413,7 @@ export function player(urls, run, scene, plot, invalid) {
     $('clock').textContent = t.toFixed(3) + ' / ' + duration.toFixed(2) + ' s';
     if (!seriesOnly && plot && !plot.disposed) {
       plot.time = t;
+      plot.onTime?.(t);
       plot.draw?.(t);
     }
   }
@@ -521,6 +534,9 @@ export function player(urls, run, scene, plot, invalid) {
     v.src = urls[i];
     v.playbackRate = speed;
   });
+  function difference(seconds) {
+    return seriesOnly ? '' : peakDelta(plot?.cues ?? [], seconds, plot?.currentMetric?.());
+  }
   function drawTicks() {
     const marks = [...teamMarks(run), ...(run.marks ?? [])];
     const points = marks.flatMap((mark) =>
@@ -531,8 +547,11 @@ export function player(urls, run, scene, plot, invalid) {
           ...markSource(mark, file, file.id === run.v ? visual : collision),
         })),
     );
-    if (!seriesOnly) points.push(...(plot?.cues ?? []));
-    evidenceTicks(ticks, points, duration, (point) => jump(point.seconds));
+    if (!seriesOnly) {
+      plot?.showOffsets?.(points.filter((point) => point.seconds <= duration));
+      points.push(...(plot?.cues ?? []));
+    }
+    evidenceTicks(ticks, points, duration, (point) => jump(point.seconds), difference);
   }
   if (plot && !seriesOnly) plot.refreshTicks = drawTicks;
   let previous;
@@ -556,6 +575,7 @@ export function player(urls, run, scene, plot, invalid) {
     return true;
   }
   return {
+    peakDelta: difference,
     jump,
     back,
     loopPeak,

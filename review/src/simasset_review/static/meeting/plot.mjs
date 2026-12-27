@@ -1,6 +1,7 @@
 import { $, esc } from './ui.mjs';
 import { tracePath } from './metrics.mjs';
 import { words } from './decision-evidence.mjs';
+import { evidenceOffsets, sampleLabel } from './sample-summary.mjs';
 
 export const metricName = (key) =>
   ({
@@ -105,21 +106,29 @@ export function mountPlot(p, m) {
   let selected = 0;
   const cues = document.createElement('div');
   cues.className = 'meeting-cues';
-  area.before(cues);
+  const summary = document.createElement('div');
+  summary.className = 'meeting-sample-summary';
+  const offsets = document.createElement('div');
+  offsets.className = 'meeting-offsets';
+  area.before(cues, summary, offsets);
+  p.showOffsets = (marks) =>
+    evidenceOffsets(offsets, p.cues, marks, p.currentMetric(), (mark) => jump(mark.seconds));
   function jump(seconds) {
     if (p.jump) return p.jump(seconds);
     if (p.seek) return p.seek(seconds, true);
     p.time = seconds;
     p.draw(seconds);
   }
-  p.currentMetric = () => m.columns[tabs[selected]?.indices[0]];
+  let activeMetric = m.columns[tabs[selected]?.indices[0]];
+  p.currentMetric = () => activeMetric;
   p.selectMetric = (key) => {
     const index = tabs.findIndex((tab) => tab.indices.includes(m.columns.indexOf(key)));
     if (index < 0 || p.disposed) return false;
+    activeMetric = key;
     if (index !== selected) {
       selected = index;
       chart();
-    }
+    } else p.refreshTicks?.();
     return true;
   };
   p.updateCues = () => {
@@ -142,12 +151,20 @@ export function mountPlot(p, m) {
       (el, i) =>
         (el.onclick = () => {
           selected = i;
+          activeMetric = m.columns[tabs[selected]?.indices[0]];
           chart();
         }),
     );
     if (p.metricTab !== selected) {
       p.metricTab = selected;
       p.cues = metricCues(m, indices);
+      summary.textContent = indices
+        .map((index) => {
+          const info = sampleLabel(m, index);
+          return info && heightPair ? cap[m.columns[index]] + ' · ' + info : info;
+        })
+        .filter(Boolean)
+        .join(' / ');
       p.updateCues();
     }
     const min = Math.min(...p.cues.map((cue) => cue.value));

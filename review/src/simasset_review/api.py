@@ -23,6 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .case_api import register as register_case_search
 from .case_source import PublishedCases
+from .cohort import cohort
 from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
 from .decisions import DecisionForbidden, decision_state, record_team_review
@@ -297,7 +298,7 @@ def create_app(settings: Settings | None = None):
         path = request.url.path
         if (path.startswith(('/api/reviewer-session','/api/variants/','/api/ops','/api/meeting-position/'))
                 or path in ('/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue','/api/shared-review-queue')
-                or (path.startswith('/api/runs/') and path.count('/')==3)):
+                or (path.startswith('/api/runs/') and (path.count('/')==3 or path.endswith('/cohort')))):
             result.headers['Cache-Control']='no-store'
         result.headers['X-Content-Type-Options']='nosniff'
         result.headers['Referrer-Policy']='same-origin'
@@ -367,6 +368,13 @@ def create_app(settings: Settings | None = None):
         row=get_run(settings,run_id)
         if not row: raise HTTPException(404,'실행이 없습니다.')
         return row
+
+    @app.get('/api/runs/{run_id}/cohort')
+    def run_cohort(run_id: UUID):
+        result = cohort(settings, run_id)
+        if result is None:
+            raise HTTPException(404, '실행이 없습니다.')
+        return result
 
     @app.get('/api/artifacts/{artifact_id}')
     def media(artifact_id:UUID):

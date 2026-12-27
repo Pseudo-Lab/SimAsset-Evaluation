@@ -121,6 +121,75 @@
 #info .op-links:empty {
   display: none;
 }
+#info .op-row .op-byline {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 4px;
+  background: var(--paper);
+}
+#info[data-opinion-mode="issue"] .op-row .badge,
+#info[data-opinion-mode="test"] .op-row .badge {
+  display: none;
+}
+#info .opinion-modes {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+#info .opinion-modes button {
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+}
+#info .opinion-modes button[aria-pressed='true'] {
+  color: var(--green);
+  background: transparent;
+  border-color: currentColor;
+}
+#info .issue-record {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+#info .issue-record strong {
+  margin-right: auto;
+}
+#info .issue-record button {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#info .issue-record button[data-choice]::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+#info .issue-record button[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+  font-weight: 700;
+}
+#info .issue-record button[aria-pressed="true"]::before {
+  box-shadow: inset 0 0 0 2px var(--paper);
+  background: var(--green);
+}
+#info .issue-record .issue-copy {
+  border: 0;
+  color: var(--green);
+}
+#info .issue-record .issue-copy[hidden] {
+  display: none;
+}
 @media (max-height: 820px) {
   #info .summary-top {
     padding-top: 8px;

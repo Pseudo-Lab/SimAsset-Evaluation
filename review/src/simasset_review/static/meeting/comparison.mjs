@@ -11,6 +11,7 @@ import {
   zoomControls,
 } from './player.mjs';
 import { cueButtons, metricCues, metricName } from './plot.mjs';
+import { evidenceOffsets, peakDelta, sampleLabel } from './sample-summary.mjs';
 
 // The desk owns the URLs and the evidence source. This view only borrows them.
 export function createComparison(host, { urls, run, scenes, selected, initialTime }) {
@@ -108,7 +109,11 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   metricSelect.setAttribute('aria-label', label('시계열 지표', 'Series metric'));
   metricSelect.onchange = () => selectMetric(metricSelect.value);
   chartTitle.after(metricSelect, target);
-  heightSummary.before(cueBar);
+  const summary = document.createElement('div');
+  summary.className = 'meeting-sample-summary';
+  const offsets = document.createElement('div');
+  offsets.className = 'meeting-offsets';
+  heightSummary.before(cueBar, summary, offsets);
   const segment = segmentControls(
     area.querySelector('.meeting-segment'),
     () => panes.map((p) => p.video),
@@ -131,7 +136,9 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       panes.forEach((p) => {
         p.panel.hidden = Boolean(slot && slot !== p.slot);
       });
-      for (const item of views.children) item.setAttribute('aria-pressed', String(item === button));
+      for (const item of views.querySelectorAll('[aria-pressed]')) {
+        item.setAttribute('aria-pressed', String(item === button));
+      }
     };
     views.append(button);
   }
@@ -142,7 +149,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   returnButton.disabled = true;
   returnButton.onclick = back;
   views.append(returnButton);
-  area.querySelector('.meeting-segment').append(area.querySelector('.meeting-zoom'));
+  area.querySelector('.meeting-segment').append(area.querySelector('.meeting-view-controls'));
   align.onclick = () => {
     segment.stop();
     const channel = panes.every((p) => p.channel === 0) ? 1 : 0;
@@ -286,10 +293,19 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     return pane;
   }
 
+  function difference(seconds) {
+    return peakDelta(cues, seconds, metricSelect.value);
+  }
   function drawTicks(pane) {
     const points = marks.filter((m) => m.channel === pane.channel);
     if (pane.channel !== 2) points.push(...cues);
-    evidenceTicks(pane.ticks, points, pane.duration, (point) => jump(pane.slot, point.seconds));
+    evidenceTicks(
+      pane.ticks,
+      points,
+      pane.duration,
+      (point) => jump(pane.slot, point.seconds),
+      pane.channel !== 2 ? difference : undefined,
+    );
   }
   function setVideo(pane, channel, time) {
     segment.stop();
@@ -754,6 +770,14 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     columns.unshift(metric);
     metricSelect.value = key;
     cues = metricCues(series, [metric.index]);
+    summary.textContent = sampleLabel(series, metric.index);
+    evidenceOffsets(offsets, cues, marks, key, (mark) =>
+      setPoint(target.value, {
+        run_id: run.id,
+        artifact_id: channels[mark.channel].id,
+        seconds: mark.seconds,
+      }),
+    );
     cueButtons(cueBar, cues, (seconds) => jump(target.value, seconds), loopPeak);
     for (const pane of panes) if (pane.duration !== null) drawTicks(pane);
     schedule();
@@ -773,6 +797,8 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     if (columns.length) selectMetric(columns[0].key);
     else {
       cues = [];
+      summary.textContent = '';
+      offsets.replaceChildren();
       cueBar.replaceChildren();
       for (const pane of panes) if (pane.duration !== null) drawTicks(pane);
     }
@@ -815,5 +841,17 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     b.sources.value = '';
     setVideo(b, 2, b.time);
   }
-  return { destroy, setSeries, setPoint, getTimes, attachSide, currentMetric: () => metricSelect.value, selectMetric, jump, back, loopPeak };
+  return {
+    destroy,
+    setSeries,
+    setPoint,
+    getTimes,
+    attachSide,
+    currentMetric: () => metricSelect.value,
+    selectMetric,
+    jump,
+    back,
+    loopPeak,
+    peakDelta: difference,
+  };
 }
