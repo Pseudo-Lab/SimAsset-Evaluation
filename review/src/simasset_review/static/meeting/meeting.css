@@ -66,8 +66,170 @@
   object-fit: contain;
 }
 .meeting-video.meeting-enlarged video {
-  transform: scale(2.29);
-  transform-origin: 50% 53%;
+  transform: scale(var(--zoom, 1));
+  transform-origin: var(--pan, 50% 50%);
+}
+#stage .stage.zoom:not(:fullscreen) video {
+  transform: scale(var(--zoom, 1));
+  transform-origin: var(--pan, 50% 50%);
+}
+.meeting-zoom {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  margin-left: auto;
+}
+.meeting-zoom button {
+  padding: 3px 6px;
+  min-width: 25px;
+}
+.meeting-zoom button:nth-child(2) {
+  min-width: 52px;
+  border-inline: 1px solid var(--line);
+}
+.meeting-cues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.meeting-cues button {
+  padding: 3px 4px;
+  color: var(--green);
+  font-weight: 600;
+}
+.meeting-cues button:focus-visible,
+.meeting-zoom button:focus-visible {
+  outline: 2px solid var(--green);
+}
+.meeting-chart-head select {
+  min-width: 0;
+  max-width: 42%;
+  padding: 3px;
+  font-size: 12px;
+}
+.pannable:not(:fullscreen) {
+  cursor: grab;
+  touch-action: none;
+}
+.pannable:not(:fullscreen):active {
+  cursor: grabbing;
+}
+.meeting-pair.focus {
+  grid-template-columns: minmax(0, 1fr);
+}
+.meeting-pair.focus .meeting-video:not(:fullscreen) {
+  max-height: 49dvh;
+}
+.meeting-segment,
+.meeting-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.meeting-segment {
+  padding-block: 3px;
+}
+.meeting-views {
+  margin-right: auto;
+}
+.meeting-segment button {
+  padding: 4px 7px;
+  border-radius: 4px;
+}
+.meeting-segment button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--green);
+}
+.meeting-segment output {
+  color: var(--muted);
+}
+.meeting-timeline {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-items: center;
+  grid-template-rows: 16px 24px;
+  margin-inline: 5px;
+}
+#stage .controls .meeting-timeline input,
+.meeting-controls .meeting-timeline input {
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+}
+.meeting-ticks {
+  position: relative;
+  height: 24px;
+  margin-inline: 7px;
+}
+.meeting-ticks button {
+  position: absolute;
+  top: 0;
+  width: 13px;
+  height: 12px;
+  padding: 0;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+}
+.meeting-ticks button span {
+  position: absolute;
+  top: 11px;
+  font-size: 10px;
+  line-height: 12px;
+  white-space: nowrap;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.meeting-ticks button[data-kind='team']::after {
+  background: var(--ink);
+  width: 4px;
+}
+.meeting-ticks button[data-kind='metric']::after {
+  background: var(--object-height-color, #415caf);
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+}
+.meeting-ticks button::after {
+  content: '';
+  height: 7px;
+  width: 3px;
+  border-radius: 1px;
+  background: var(--green);
+}
+.meeting-ticks button:hover::after,
+.meeting-ticks button:focus-visible::after {
+  width: 6px;
+  height: 10px;
+}
+.meeting-pane-head {
+  flex-wrap: wrap;
+}
+.meeting-chart-head {
+  flex-wrap: wrap;
+}
+@media (max-width: 500px) {
+  #stage .controls {
+    flex-wrap: wrap;
+  }
+  #stage .controls .meeting-timeline {
+    order: 1;
+    flex-basis: 100%;
+  }
+  #stage .tabline .tabs {
+    gap: 7px;
+  }
 }
 .meeting-video:fullscreen {
   max-height: none;

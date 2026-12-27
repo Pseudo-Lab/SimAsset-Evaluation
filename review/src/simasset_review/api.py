@@ -167,6 +167,12 @@ class ReasonEvidence(BaseModel):
     seconds: float | None = Field(default=None, ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False, strict=True)
 
 
+class DiscussionHint(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    adopted: list[UUID] = Field(max_length=20)
+    lang: Literal['ko', 'en'] = 'ko'
+
+
 class PersonalReview(VerdictFields):
     model_config = ConfigDict(extra='forbid')
 
@@ -289,7 +295,7 @@ def create_app(settings: Settings | None = None):
                                     headers={'Cache-Control':'no-store'})
         result=await call_next(request)
         path = request.url.path
-        if (path.startswith(('/api/reviewer-session','/api/variants/','/api/ops'))
+        if (path.startswith(('/api/reviewer-session','/api/variants/','/api/ops','/api/meeting-position/'))
                 or path in ('/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue','/api/shared-review-queue')
                 or (path.startswith('/api/runs/') and path.count('/')==3)):
             result.headers['Cache-Control']='no-store'
@@ -441,6 +447,9 @@ def create_app(settings: Settings | None = None):
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 공동 검토 사례가 없습니다.') from error
 
+    from .meeting_position import register_positions
+    register_positions(app, shared_review, selection)
+
     @app.get('/api/variants/{variant_id}/review-publication')
     def review_publication(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
         return read_publication(settings, variant_id, round_id, selection(request))
@@ -469,6 +478,23 @@ def create_app(settings: Settings | None = None):
             return read_personal_review(settings, variant_id, selection(request), round_id)
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 개인 평가 배정이 없습니다.') from error
+
+    @app.post('/api/variants/{variant_id}/discussion-hint')
+    def discussion_hint(variant_id: UUID, data: DiscussionHint, request: Request,
+                        round_id: str = Query(pattern=ROUND_ID_PATTERN)):
+        from .discussion_hints import discussion
+
+        before = shared_review(variant_id, request, round_id)
+        opinions = before.get('opinions') or []
+        if len(opinions) < 2 or not all(o.get('reviewer_id') and o.get('reviewer_name') for o in opinions):
+            raise HTTPException(409, 'Closed, published reviews required')
+        try:
+            answer = discussion(before, {str(item) for item in data.adopted}, data.lang)
+        except ValueError as error:
+            raise HTTPException(409, 'Evidence is outside the published review') from error
+        if shared_review(variant_id, request, round_id) != before:
+            raise HTTPException(409, 'Review evidence has changed')
+        return answer
 
     @app.post('/api/variants/{variant_id}/review-hint')
     def review_hint(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):

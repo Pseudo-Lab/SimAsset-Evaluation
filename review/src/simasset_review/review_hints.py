@@ -89,26 +89,16 @@ def output_texts(data):
                 yield part['text']
 
 
-@lru_cache(maxsize=256)
-def summarize(payload, model):
+def request_ai(payload, model, name, fields, instructions):
     global _requests
     with _lock:
         if _requests >= MAX_REQUESTS:
             raise ValueError('request limit')
         _requests += 1
-    ids = [rubric['rubric_id'] for rubric in json.loads(payload)]
-    fields = {'main_rubric': {'type': 'string', 'enum': ids}, 'summary': {'type': 'string'}, 'look_for': {'type': 'string'}}
     body = {
         'model': model, 'store': False, 'max_output_tokens': 2000, 'reasoning': {'effort': 'low'},
-        'instructions': ('The input lists rubrics worth checking by eye for a simulation asset, with the measurements '
-                         'that raised them. They are not failures. A null value means the object did not come to rest '
-                         'within the time limit. Pick the rubric most worth checking first as main_rubric. Write summary as one short, '
-                         'natural Korean sentence that only restates the given measurements, and look_for as one short '
-                         'Korean sentence telling the reviewer which movement to watch in the video, without repeating '
-                         'summary. Both end in the polite -습니다 or -세요 form. Copy the test and condition names exactly '
-                         'as given, including gripper names such as RG6 and RHP12. Use no other English except units. Do not decide pass or fail, guess causes, or '
-                         'mention anything that is not in the input.'),
-        'text': {'format': {'type': 'json_schema', 'name': 'rubric_summary', 'strict': True,
+        'instructions': instructions,
+        'text': {'format': {'type': 'json_schema', 'name': name, 'strict': True,
                             'schema': {'type': 'object', 'additionalProperties': False,
                                        'properties': fields, 'required': list(fields)}}},
         'input': payload,
@@ -126,10 +116,40 @@ def summarize(payload, model):
             answer = json.loads(text)
         except ValueError:
             continue
-        if (isinstance(answer, dict) and set(answer) == set(fields) and answer['main_rubric'] in ids
-                and all(isinstance(value, str) and value.strip() for value in answer.values())):
+        if (isinstance(answer, dict) and set(answer) == set(fields)
+                and all(isinstance(value, str) and value.strip() and value in fields[key].get('enum', [value])
+                        for key, value in answer.items())):
             return {key: value.strip()[:MAX_TEXT] for key, value in answer.items()}
     raise ValueError('unusable response')
+
+
+@lru_cache(maxsize=256)
+def summarize(payload, model):
+    ids = [rubric['rubric_id'] for rubric in json.loads(payload)]
+    fields = {'main_rubric': {'type': 'string', 'enum': ids}, 'summary': {'type': 'string'}, 'look_for': {'type': 'string'}}
+    return request_ai(payload, model, 'rubric_summary', fields,
+                      'The input lists rubrics worth checking by eye for a simulation asset, with the measurements '
+                      'that raised them. They are not failures. A null value means the object did not come to rest '
+                      'within the time limit. Pick the rubric most worth checking first as main_rubric. Write summary as one short, '
+                      'natural Korean sentence that only restates the given measurements, and look_for as one short '
+                      'Korean sentence telling the reviewer which movement to watch in the video, without repeating '
+                      'summary. Both end in the polite -습니다 or -세요 form. Copy the test and condition names exactly '
+                      'as given, including gripper names such as RG6 and RHP12. Use no other English except units. Do not decide pass or fail, guess causes, or '
+                      'mention anything that is not in the input.')
+
+
+def run_hint(generate):
+    if not enabled():
+        return {'status': 'off'}
+    try:
+        return {'status': 'ok', **generate(os.getenv('SIMASSET_HINT_MODEL', '').strip() or DEFAULT_MODEL)}
+    except HTTPError as error:
+        if error.code in (401, 403):
+            logging.getLogger('uvicorn.error').warning('OpenAI rejected SIMASSET_HINT_API_KEY (%s)', error.code)
+            return {'status': 'key_rejected'}
+    except (ValueError, KeyError, TypeError, OSError):
+        pass
+    return {'status': 'unavailable'}
 
 
 def ai_summary(results):
@@ -147,15 +167,7 @@ def ai_summary(results):
                           **{key: item[key] for key in ('label', 'value', 'unit', 'limit')}}
                          for item in rubric['findings'][:8]],
     } for rubric in hits], ensure_ascii=False)
-    try:
-        return {'status': 'ok', **summarize(payload, os.getenv('SIMASSET_HINT_MODEL', '').strip() or DEFAULT_MODEL)}
-    except HTTPError as error:
-        if error.code not in (401, 403):
-            return {'status': 'unavailable'}
-        logging.getLogger('uvicorn.error').warning('OpenAI rejected SIMASSET_HINT_API_KEY (%s); showing rubric checks only', error.code)
-        return {'status': 'key_rejected'}
-    except (ValueError, KeyError, TypeError, OSError):
-        return {'status': 'unavailable'}
+    return run_hint(lambda model: summarize(payload, model))
 
 
 def hint(settings, variant_id, assignment):

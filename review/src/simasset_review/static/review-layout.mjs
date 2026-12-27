@@ -17,6 +17,15 @@ export function shortName(raw){
   const label=(ko&&kr[id.toLowerCase()])||slug.replaceAll('-',' ');
   return label+' · '+id.toUpperCase()+(suffix||'');
 }
+// The queue API searches source identifiers. Resolve unambiguous display names only.
+export function sharedQuery(text){
+  if(!text)return text;
+  const clean=s=>s.normalize('NFC').replace(/\s/g,'').toLowerCase();
+  const term=clean(text);
+  const matches=[...names,...Object.entries(defaults),...Object.entries(kr)]
+    .filter(([id,name])=>clean(name).includes(term)||clean(name+' · '+(id.endsWith('_sim')?'sim':id))===term);
+  return matches.length===1?matches[0][0]:text;
+}
 export function customName(raw){return names.get(raw);}
 export function displayName(raw){return customName(raw)||shortName(raw);}
 export function editName(raw,changed){

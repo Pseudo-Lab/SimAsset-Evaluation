@@ -165,3 +165,8 @@
 @media(max-width:860px) {
   .shared-scene-list > :is(ul,details) {max-height:32vh;}
 }
+.shared-scene-choice-text .citation-author {display:flex;align-items:baseline;gap:6px;min-width:0;}
+.citation-author b {color:var(--ink);}
+.citation-author > :not(:last-child) {flex:none;}
+.citation-author span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.shared-opinions > li[hidden] {display:none;}

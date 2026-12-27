@@ -1,9 +1,12 @@
+import {parseScene} from './meeting/scene-link.mjs';
+let pendingScene=parseScene(location.hash);
 import {videoView} from './video-view.mjs';
 import {coverRuns,visualClip,frameQueue,decodeFrame} from './thumbnail-frames.mjs';
-import {pane,divider,displayName,editName} from './review-layout.mjs';
+import {pane,divider,displayName,sharedQuery,editName} from './review-layout.mjs';
 import {inspectionGroups,inspectionValue,firstClip,videoContext,executionSettings} from './view-model.mjs';
 import {mountRubricChecks} from './review-hints.mjs';
 import {observationCounts,linkedReasons} from './observation-filter.mjs';
+import {mountOpinionGroups,highlightMemo} from './meeting/opinions.mjs';
 import {formDraft} from './meeting/discussion.mjs';
 import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,statsRuns,runListPage,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics,engineNames,knownEngine} from './view-model.mjs';
 import {executionLabelLine,executionLabels,executionMetadata} from './execution-labels.mjs';
@@ -216,7 +219,9 @@ async function refreshVisibility(){
       $('#detail').replaceChildren();
       if(activeAsset)await showAsset(activeAsset);
       else if(active)await showRun(active);
-    }else if(view==='shared'&&changed.includes(sharedSelection?.variant_id)){
+    }else if(view==='shared'&&changed.includes(sharedSelection?.variant_id)&&!comparisonDialog?.open){
+      // The desk revalidates its selected publication independently. A list refresh
+      // must not tear it down when the user is reviewing another asset.
       clearSharedEvidence();
       $('#detail').replaceChildren();
       await refreshSharedPage(sharedOffset,sharedSelection);
@@ -357,6 +362,7 @@ async function refreshSharedAvailability(){
     const {available}=await request('/api/shared-review-queue?limit=0',{headers:session.headers(writer)});
     if(!session.checkWriter(writer))return;
     sharedAvailable=available;
+    if(available && pendingScene && view!=='shared') enterSharedView(pendingScene);
     $('[data-view=shared]').hidden=!available;
     document.querySelectorAll('.open-shared-review').forEach(button=>{button.hidden=!available;});
   }catch(error){
@@ -388,7 +394,7 @@ async function refreshSharedPage(offset,row){
   const list=$('#run-list');
   list.setAttribute('aria-busy','true');
   try{
-    const path='/api/shared-review-queue?'+new URLSearchParams({offset,limit:sharedPageSize,sort:sharedSort,decision:sharedDecision,q:sharedSearch});
+    const path='/api/shared-review-queue?'+new URLSearchParams({offset,limit:sharedPageSize,sort:sharedSort,decision:sharedDecision,q:sharedQuery(sharedSearch)});
     const page=await request(path,{headers:session.headers(writer)});
     if(view!=='shared'||ticket!==sharedTicket||!session.checkWriter(writer))return;
     if(offset&&!page.files.length)return refreshSharedPage(Math.max(0,offset-sharedPageSize),row);
@@ -457,7 +463,10 @@ async function showSharedReview(row,focus=false){
     const actions=node('div',undefined,'shared-heading-actions');
     actions.append(result.outcomes&&decision.decision?decisionBadge(decision.decision.outcome):badge(sharedLabels[result.status]));
     if(decision.available)actions.append(button('팀 결론으로 이동',()=>root.querySelector('.team-decision')?.focus()));
-    if(result.outcomes)actions.append(button('비교 화면 열기',()=>openDesk(row,writer)));
+    if(result.outcomes){
+      actions.append(button('비교 화면 열기',()=>openDesk({...row,asset:result.asset,asset_hash:result.asset_hash},writer)));
+      actions.append(button('회의 보기',()=>openDesk({...row,asset:result.asset,asset_hash:result.asset_hash},writer,{meeting:true})));
+    }
     head.append(identity,actions);root.append(head);
     useRubrics(result.rubrics);
     if(result.outcomes){
@@ -484,6 +493,10 @@ async function showSharedReview(row,focus=false){
     }
     if(decision.available)root.append(teamDecisionPanel(row,result,decision,writer));
     root.scrollTop=0;
+    if(pendingScene&&sameSharedCase(row,pendingScene)&&result.outcomes){
+      const scene=pendingScene;pendingScene=null;
+      openDesk({...row,asset:result.asset,asset_hash:result.asset_hash},writer,scene);
+    }
   }catch(error){
     if(ticket!==loading||!session.checkWriter(writer))return;
     if(error.status===403)session.check();
@@ -662,7 +675,7 @@ function teamDecisionForm(row,result,state,writer){
 }
 // Keep the current form and reviewer in this tab. The frame only receives read functions.
 let comparisonDialog;
-function openDesk(row,writer){
+function openDesk(row,writer,scene){
   const valid=()=>view==='shared'&&sameSharedCase(row,sharedSelection)&&session.checkWriter(writer);
   if(!valid()||comparisonDialog)return;
   const dialog=document.createElement('dialog');
@@ -676,19 +689,35 @@ function openDesk(row,writer){
     const options=signal=>({headers:session.headers(writer),signal,cache:'no-store'});
     const check=()=>{if(!dialog.open||!valid())throw Error('inactive');};
     frame.contentWindow.startDesk({
-      row,close,dark:document.documentElement.dataset.theme==='dark',
+      row,close,scene,
+      async present(room,position,signal){
+        check();
+        const headers=new Headers(session.headers(writer));
+        const method=position===undefined?'GET':position===null?'DELETE':'POST';
+        if(position)headers.set('Content-Type','application/json');
+        return request('/api/meeting-position/'+room,{method,headers,signal,cache:'no-store',
+          body:position?JSON.stringify(position):undefined});
+      },
+      lang:document.documentElement.lang,dark:document.documentElement.dataset.theme==='dark',
       draft(item){
         const prev=teamDrafts.get('team:'+item.round_id+':'+item.variant_id);
-        return {text:prev?.reason??'',selection:prev?.action==='confirm'&&prev.outcome?prev.outcome:'continue'};
+        return {evidence:prev && {evidence_ids:prev.evidence_ids??[],evidence_points:prev.evidence_points??[]},text:prev?.reason??'',selection:prev?.action==='confirm'&&prev.outcome?prev.outcome:prev?.action==='continue'?'continue':''};
       },
       async transfer(item,draft){
         check();
         const key='team:'+item.round_id+':'+item.variant_id;
-        teamDrafts.set(key,formDraft(teamDrafts.get(key),draft.text,draft.selection));
+        teamDrafts.set(key,formDraft(teamDrafts.get(key),draft.text,draft.selection,draft.evidence));
         dirtyRuns.add(key);
         close();
         await showSharedReview(item,true);
         if(sameSharedCase(item,sharedSelection))$('#detail').querySelector('.team-decision-form textarea')?.focus();
+      },
+      async assist(item,adopted,signal){
+        check();
+        const headers=new Headers(session.headers(writer));
+        headers.set('Content-Type','application/json');
+        return request(sharedPath(item,'discussion-hint'),{method:'POST',headers,signal,cache:'no-store',
+          body:JSON.stringify({adopted,lang:document.documentElement.lang==='en'?'en':'ko'})});
       },
       async queue(offset,signal){
         check();
@@ -701,7 +730,7 @@ function openDesk(row,writer){
           request(teamDecisionPath(item),options(signal))
         ]);
         check();
-        return {shared,decision:state.decision,canRecord:state.available&&state.can_record};
+        return {shared,decision:state.decision,discussions:state.discussions,canRecord:state.available&&state.can_record};
       }
     });
   };
@@ -875,6 +904,18 @@ function renderSharedEvidence(root,row,result,writer){
     const heading=node('span',undefined,'shared-scene-choice-head');
     heading.append(ui('strong',sharedRunLabel(run)),ui('span',m('{count}명',{count:reviews}),'shared-scene-count'));
     label.append(heading);
+    const authors=shownOpinions.filter(o=>o.evidence_points?.some(p=>p.run_id===run.run_id
+      &&artifacts.some(a=>a.artifact_id===p.artifact_id)&&p.seconds===reference.seconds));
+    for(const o of authors){
+      const byline=node('small',undefined,'citation-author');
+      byline.append(userText('b',o.reviewer_name),ui('span',outcomes[o.outcome]));
+      if(o.memo){
+        const excerpt=userText('span',o.memo);
+        excerpt.title=o.memo;
+        byline.append(excerpt);
+      }
+      label.append(byline);
+    }
     if(additional.length)label.append(ui('small',reasonText(additional)));
     label.append(fileLabel,ui('span',sharedSceneTime(artifact,reference.seconds),'shared-scene-time'));
     control(item,address,label);
@@ -894,13 +935,13 @@ function renderSharedEvidence(root,row,result,writer){
   if(result.without_structured_reason)findings.append(ui('p','선택형 사유가 없는 의견이 있습니다. 실행의 조건, 영상 또는 측정값을 확인하세요.','hint'));
   if(result.outcomes.inconclusive)findings.append(ui('p','보류된 건은 자료가 부족했는지, 기준이 모호했는지, 재실험이 필요한지 확인하세요.','hint'));
   if(shownOpinions.length){
-    const opinions=node('ul',undefined,'shared-findings shared-opinions');
+    const opinions=node('ul',undefined,'shared-findings shared-opinions'), memoByOpinion=new Map();
     for(const opinion of shownOpinions){
       const item=node('li'),head=node('span',undefined,'run-top');
       head.append(userText('strong',opinion.reviewer_name),badge(outcomes[opinion.outcome],opinion.outcome));
       item.append(head);
       if(opinion.reasons?.length)item.append(node('p',reasonText(opinion.reasons),'history-reasons'));
-      if(opinion.memo)item.append(userText('p',opinion.memo));
+      if(opinion.memo){const memo=userText('p',opinion.memo);memoByOpinion.set(opinion,memo);item.append(memo);}
       const evidence=node('div',undefined,'shared-scene-entries');
       if(opinion.reviewer_id&&Array.isArray(opinion.evidence_points)){
         for(const point of opinion.evidence_points){
@@ -926,15 +967,30 @@ function renderSharedEvidence(root,row,result,writer){
       if(evidence.childElementCount)item.append(evidence);
       opinions.append(item);
     }
-    findings.append(ui('h4','평가자별 의견'),ui('p','회차를 마감한 뒤에는 고정된 의견을 평가자 이름과 함께 공유합니다.','hint'));
+    findings.append(ui('h4','평가 의견'),ui('p','회차를 마감한 뒤에는 고정된 의견을 평가자 이름과 함께 공유합니다.','hint'));
+    const selector=node('div');
+    findings.append(selector);
+    const groupState={};
+    function regroup(source){
+      selector.replaceChildren();
+      mountOpinionGroups(selector,{opinions:source,runs:result.runs,reasonName,state:groupState,
+        render(items,terms){
+          [...opinions.children].forEach((item,i)=>{
+            const opinion=shownOpinions[i];
+            item.hidden=!items.includes(opinion);
+            const memo=memoByOpinion.get(opinion);
+            if(memo)highlightMemo(memo,opinion.memo,terms);
+          });
+          opinions.scrollTop=0;
+        }});
+    }
+    regroup(shownOpinions);
     const counts=observationCounts(shownOpinions);
     if(counts.length){
       const filter=node('select');
       filter.append(option(m('모든 사유'),''));
       for(const [reason,count] of counts)filter.append(option(()=>reasonLabel(reason)+' ('+count+')',reason));
-      filter.onchange=()=>[...opinions.children].forEach((item,index)=>{
-        item.hidden=Boolean(filter.value&&!shownOpinions[index].reasons?.includes(filter.value));
-      });
+      filter.onchange=()=>regroup(shownOpinions.filter(o=>!filter.value||o.reasons?.includes(filter.value)));
       const caption=node('label',m('사유 · 평가자 수'));
       caption.append(filter);findings.append(caption);
     }

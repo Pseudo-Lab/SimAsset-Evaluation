@@ -1,0 +1,55 @@
+#progress {display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+#progress span {color:var(--muted);margin-right:6px}
+#progress button:disabled {opacity:.4}
+.vote-line small {order:1;color:var(--muted);font-size:12px}
+#cues button {max-width:100%;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1150px){#round {display:none}}
+@media(max-width:840px){#progress span {display:none}}
+@media(max-width:630px){#progress {display:none}}
+#info .op-density, #info .op-expand {font-size:12px;padding:3px 5px;min-height:24px;color:var(--green);background:none;border:0;}
+#info:not(.op-compact) .op-expand,#info .op-expand[hidden] {display:none}
+#info.op-compact .op-row p:not(.expanded) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#info .summary-top .line {flex-wrap:wrap}
+#meetingTools {position:relative;z-index:20;font-size:14px;white-space:nowrap}
+#meetingTools summary {cursor:pointer;padding:7px 3px}
+#meetingTools > div {position:absolute;right:0;top:100%;width:min(310px,85vw);display:grid;gap:8px;
+ padding:14px;background:var(--paper);border:1px solid var(--line);box-shadow:0 8px 24px #0002;white-space:normal}
+#meetingTools label {display:flex;align-items:center;justify-content:space-between}
+#meetingTools button {justify-content:flex-start;padding:8px}
+#meetingTools small {color:var(--muted);line-height:1.5}
+#toolStatus {overflow-wrap:anywhere}
+#liveStop {color:var(--red)}
+#follow[hidden],#liveStop[hidden],#live[hidden]{display:none}
+body[data-read-size=large]{--reader-font:18px}
+body[data-read-size=larger]{--reader-font:21px}
+body:not([data-read-size=standard]) #desk #info .op-row :is(p,bdi),body:not([data-read-size=standard]) :is(.decision-drawer p,#discussion,#chart .label,#opinionList p) {font-size:var(--reader-font);line-height:1.55}
+@media(min-width:1100px) {
+ .presenting #round,.presenting header > strong,.presenting header .spacer {display:none}
+ .presenting header {gap:10px;justify-content:flex-end}
+ .presenting header .brand {margin-right:auto}
+ .presenting #desk.meeting .heading {position:fixed;top:0;left:155px;border:0;height:var(--top);max-width:calc(100vw - 840px);z-index:3;padding:0;gap:8px}
+ .presenting #heading .title {min-width:105px}
+ .presenting #heading .title h1 {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:18px}
+ .presenting #heading #detail,.presenting #openRail{display:none}
+ .presenting #heading #picker {min-width:65px;flex:1}
+ .presenting #desk.meeting #heading #picker select {width:100%}
+ .presenting #desk.meeting #work:not(.pane-sized):not(.pane-closed) {grid-template-columns:minmax(0,1fr) clamp(370px,35vw,620px)}
+ .presenting #desk.meeting #center {padding-inline:14px}
+ .presenting #desk.meeting #compareBar {height:34px}
+ .presenting #desk.meeting #cues {min-height:28px;flex-wrap:wrap;gap:6px}
+ .presenting #desk.meeting #cues button {padding:4px;font-size:13px}
+ .presenting #desk.meeting #chart .graph {height:clamp(80px,13vh,170px)}
+}
+@media(max-width:1180px){#progress span{display:none}}
+@media(max-width:740px){header .brand,header>strong{display:none}}
+.presenting #desk.meeting #heading #picker .line select {max-width:100%; min-width:0; flex:1 1 auto}
+@media(min-width:1280px){.presenting #desk.meeting #heading #picker {width:215px;flex:0 1 215px}}
+
+.meeting-readings > div {white-space:nowrap}
+@media(min-width:1100px){
+  .presenting .meeting-readings {font-size:14px;gap:3px 10px}
+  .presenting .meeting-readings strong {margin:0}
+  .presenting .meeting-video {max-height:clamp(158px,calc(100dvh - 514px),39dvh)}
+  .presenting .meeting-plot {height:clamp(120px,calc(50dvh - 275px),215px)}
+  .presenting .meeting-chart {margin-top:2px}
+}
