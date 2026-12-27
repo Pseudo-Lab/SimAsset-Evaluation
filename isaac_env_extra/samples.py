@@ -1,0 +1,151 @@
+"""답을 아는 시험용 에셋을 만듭니다 (pxr 만 씀). 정상과 일부러 망가뜨린 것을 짝으로 둡니다.
+
+  python3 samples.py ~/extra_samples
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from pxr import Gf, Usd, UsdGeom, UsdPhysics
+
+from scenes import write_mesh
+
+
+def _new(path):
+    st = Usd.Stage.CreateNew(str(path))
+    UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(st, 1.0)
+    st.SetDefaultPrim(UsdGeom.Xform.Define(st, "/Asset").GetPrim())
+    return st
+
+
+def _part(st, name, pos, boxes, mass, collide=True):
+    x = UsdGeom.Xform.Define(st, f"/Asset/{name}")
+    x.AddTranslateOp().Set(Gf.Vec3d(*pos))
+    UsdPhysics.RigidBodyAPI.Apply(x.GetPrim())
+    UsdPhysics.MassAPI.Apply(x.GetPrim()).CreateMassAttr(mass)
+    for i, (c, s) in enumerate(boxes):
+        b = UsdGeom.Cube.Define(st, f"/Asset/{name}/box{i}")
+        b.CreateSizeAttr(1.0)
+        b.AddTranslateOp().Set(Gf.Vec3d(*c))
+        b.AddScaleOp().Set(Gf.Vec3f(*s))
+        if collide:
+            UsdPhysics.CollisionAPI.Apply(b.GetPrim())
+    return x
+
+
+def _joint(st, cls, name, a, b, pa, pb, axis, lo, hi):
+    j = cls.Define(st, f"/Asset/{name}")
+    if a:
+        j.CreateBody0Rel().SetTargets([f"/Asset/{a}"])
+    j.CreateBody1Rel().SetTargets([f"/Asset/{b}"])
+    j.CreateLocalPos0Attr(Gf.Vec3f(*pa))
+    j.CreateLocalPos1Attr(Gf.Vec3f(*pb))
+    if axis:
+        j.CreateAxisAttr(axis)
+    if lo is not None:
+        j.CreateLowerLimitAttr(lo)
+        j.CreateUpperLimitAttr(hi)
+    return j
+
+
+CASE = [((0, 0, -0.095), (0.30, 0.30, 0.01)), ((0, 0, 0.095), (0.30, 0.30, 0.01)),
+        ((-0.145, 0, 0), (0.01, 0.30, 0.18)), ((0.145, 0, 0), (0.01, 0.30, 0.18)), ((0, 0.145, 0), (0.28, 0.01, 0.18))]
+
+
+def drawer(path, blocked=False, held=True, shift=0.0):
+    """서랍. 레일 0~200 mm. shift: 관절 위치를 옆으로 어긋나게 적은 파일 (m). blocked: 60 mm 앞에 판이 있어 끝까지 못 나옴. held: 세상에 고정된 채 내보낸 파일."""
+    st = _new(path)
+    UsdPhysics.ArticulationRootAPI.Apply(st.GetPrimAtPath("/Asset"))
+    boxes = CASE + ([((0, -0.21, 0), (0.30, 0.02, 0.19))] if blocked else [])
+    _part(st, "case", (0, 0, 0.1), boxes, 4.0)
+    _part(st, "tray", (0, 0, 0.1), [((0, -0.01, 0), (0.26, 0.26, 0.14))], 1.0)
+    _joint(st, UsdPhysics.PrismaticJoint, "rail", "case", "tray", (shift, 0, 0), (0, 0, 0), "Y", -0.2, 0.0)
+    if held:
+        _joint(st, UsdPhysics.FixedJoint, "world_fixed", None, "case", (0, 0, 0.1), (0, 0, 0), None, None, None)
+    st.Save()
+
+
+def bucket(path, unlimited=False):
+    """양동이. 손잡이가 회전 관절이고 충돌 형상이 없음 (TRINIX n00588 과 같은 구성)."""
+    st = _new(path)
+    _part(st, "pail", (0, 0, 0.1), [((0, 0, 0), (0.2, 0.2, 0.2))], 0.8)
+    _part(st, "handle", (0, 0, 0.2), [((0, 0, 0.1), (0.2, 0.01, 0.01))], 0.05, collide=False)
+    _joint(st, UsdPhysics.RevoluteJoint, "hinge", "pail", "handle", (0, 0, 0.1), (0, 0, 0), "X",
+           *((None, None) if unlimited else (-90.0, 90.0)))
+    st.Save()
+
+
+def jar(path):
+    """뚜껑이 관절 없이 얹힌 통."""
+    st = _new(path)
+    _part(st, "body", (0, 0, 0.05), [((0, 0, 0), (0.1, 0.1, 0.1))], 0.5)
+    _part(st, "lid", (0, 0, 0.106), [((0, 0, 0), (0.1, 0.1, 0.01))], 0.1)
+    st.Save()
+
+
+def cloth(path, n=20, size=0.4):
+    st = _new(path)
+    g = np.linspace(-size / 2, size / 2, n + 1)
+    pts = [(x, y, 0) for y in g for x in g]
+    tris = [t for j in range(n) for i in range(n) for a in [j * (n + 1) + i]
+            for t in ((a, a + 1, a + n + 2), (a, a + n + 2, a + n + 1))]
+    write_mesh(st, "/Asset/mesh", pts, np.array(tris))
+    st.Save()
+
+
+def sponge(path, size=(0.12, 0.08, 0.04), n=6, open_top=False):
+    """닫힌 상자 메시. open_top 은 윗면이 뚫려 속을 채울 수 없는 파일."""
+    st = _new(path)
+    pts, tris = [], []
+    for a in range(3):
+        for s in (-1, 1):
+            if open_top and a == 2 and s == 1:
+                continue
+            u, v = (a + 1) % 3, (a + 2) % 3
+            base = len(pts)
+            for j in range(n + 1):
+                for i in range(n + 1):
+                    p = np.zeros(3)
+                    p[a], p[u], p[v] = s / 2, i / n - 0.5, j / n - 0.5
+                    pts.append(p * size)
+            for j in range(n):
+                for i in range(n):
+                    q = base + j * (n + 1) + i
+                    for t in ((q, q + 1, q + n + 2), (q, q + n + 2, q + n + 1)):
+                        tris.append(t if s > 0 else t[::-1])
+    write_mesh(st, "/Asset/mesh", pts, np.array(tris))
+    st.Save()
+
+
+CSV = """asset_id,usd_path,kind,mesh_prim,youngs_pa,poisson,density,thickness_m,friction,note
+drawer,drawer.usda,parts,,,,,,,정상 서랍
+drawer_blocked,drawer_blocked.usda,parts,,,,,,,60 mm 앞이 막힌 서랍
+drawer_shifted,drawer_shifted.usda,parts,,,,,,,관절 위치가 30 mm 어긋난 서랍
+bucket,bucket.usda,parts,,,,,,,손잡이에 충돌 형상 없음
+bucket_unlimited,bucket_unlimited.usda,parts,,,,,,,손잡이 각도 한계 없음
+jar,jar.usda,parts,,,,,,,뚜껑이 얹힌 통
+cloth,cloth.usda,surface,,1e6,0.3,300,0.002,0.5,천
+sponge,sponge.usda,volume,,2e4,0.3,100,,0.6,스펀지
+"""
+
+
+def make_all(folder):
+    d = Path(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    drawer(d / "drawer.usda")
+    drawer(d / "drawer_blocked.usda", blocked=True)
+    drawer(d / "drawer_shifted.usda", shift=0.03)
+    bucket(d / "bucket.usda")
+    bucket(d / "bucket_unlimited.usda", unlimited=True)
+    jar(d / "jar.usda")
+    cloth(d / "cloth.usda")
+    sponge(d / "sponge.usda")
+    (d / "assets_extra.csv").write_text(CSV, encoding="utf-8")
+    return d
+
+
+if __name__ == "__main__":
+    print(make_all(sys.argv[1]))

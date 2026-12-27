@@ -1,0 +1,6 @@
+asset_id,usd_path,kind,mesh_prim,youngs_pa,poisson,density,thickness_m,friction,note
+# 관절체와 여러 부품 에셋은 kind=parts 와 파일 경로만 적습니다
+TRINIX_Drawer,TRINIX_Drawer/drawer.usdz,parts,,,,,,,예시 경로입니다. 실제 파일 이름으로 바꾸세요
+# 연체는 파일에 물성값이 없으면 엔진 기본값으로 계산되므로 반드시 적습니다. 아래 숫자는 형식 예시이고 실측값이 아닙니다
+soft_cloth,soft/cloth.usd,surface,,1e6,0.3,300,0.002,0.5,surface = 천처럼 두께가 얇은 것
+soft_sponge,soft/sponge.usd,volume,,2e4,0.3,100,,0.6,volume = 속이 찬 것. 닫힌 메시여야 합니다

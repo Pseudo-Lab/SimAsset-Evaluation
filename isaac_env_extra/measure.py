@@ -1,0 +1,150 @@
+"""기록한 자세와 절점에서 수치를 계산합니다 (numpy 만 씀). 통과·불통과는 판정하지 않습니다."""
+from __future__ import annotations
+
+import numpy as np
+
+from parts import lowest_z, quat_to_mat
+
+MAX_SPEED = 50.0                     # [제안] m/s. 1 m 낙하는 4.4 m/s 라서 이보다 빠르면 계산이 터진 것으로 봄
+
+
+def unpack(row, bodies):
+    return {b: (row[i, :3], quat_to_mat(row[i, 3:])) for i, b in enumerate(bodies)}
+
+
+def finite(row):
+    return bool(np.isfinite(row).all() and np.abs(row).max() < 1e4)
+
+
+def speeds(prev, cur, dt):
+    """강체마다 원점 속력(m/s)과 각속도(rad/s)."""
+    v = np.linalg.norm(cur[:, :3] - prev[:, :3], axis=1) / dt
+    d = np.clip(np.abs((cur[:, 3:] * prev[:, 3:]).sum(1)) / np.linalg.norm(cur[:, 3:], axis=1)
+                / np.linalg.norm(prev[:, 3:], axis=1), 0, 1)
+    # 1e-4 rad 이하의 회전은 float32 반올림과 구분되지 않아 쿼터니언 차이로 계산
+    s = np.where((cur[:, 3:] * prev[:, 3:]).sum(1) < 0, -1.0, 1.0)[:, None]
+    w = np.minimum(2 * np.arccos(d), 2 * np.linalg.norm(cur[:, 3:] - s * prev[:, 3:], axis=1)) / dt
+    return v, w
+
+
+def parts_metrics(scene, t, rows, settled_at, status):
+    """관절체 낙하·가만히 두기. rows: [시간, 강체, 7]."""
+    ok = [r for r in rows if finite(r)]
+    out = dict(duration_s=float(t[-1]), settle_time_s=settled_at)
+    if not ok:
+        return out, []
+    sample = ok[:: max(1, len(ok) // 800)] + [ok[-1]]
+    low = [lowest_z(scene.colliders, unpack(r, scene.bodies)) for r in sample]
+    first, last = scene.start, unpack(ok[-1], scene.bodies)
+    r0, r1 = first[scene.root][1], last[scene.root][1]
+    out["root_tilt_deg"] = float(np.degrees(np.arccos(np.clip((r1 @ scene.upright.T)[2, 2], -1, 1))))
+    out["max_floor_penetration_mm"] = float(max(0.0, -min(low)) * 1000)
+    out["final_floor_penetration_mm"] = float(max(0.0, -low[-1]) * 1000)
+    js = []
+    for j in scene.joints:
+        s = [j.state(unpack(r, scene.bodies)) for r in ok]
+        pos = np.array([x["position"] for x in s])
+        if j.type == "revolute":
+            pos = np.degrees(np.unwrap(np.radians(pos)))
+        js.append(dict(name=j.name, type=j.type, unit=j.unit if j.movable else None, low=j.low, high=j.high,
+                       start=float(j.state(first)["position"]), final=float(pos[-1]), min=float(pos.min()),
+                       start_gap_mm=float(j.state(first)["gap_mm"]), max=float(pos.max()), over_limit=over(pos, j), max_gap_mm=float(max(x["gap_mm"] for x in s)),
+                       final_gap_mm=float(s[-1]["gap_mm"]), max_twist_deg=float(max(x["twist_deg"] for x in s))))
+    linked = {b for j in scene.joints for b in j.body}
+    loose = {}
+    for b in scene.bodies:                               # 관절 없이 얹힌 부품이 밑판에서 얼마나 벗어났나
+        if b in linked or b == scene.root:
+            continue
+        d0 = r0.T @ (first[b][0] - first[scene.root][0])
+        d1 = r1.T @ (last[b][0] - last[scene.root][0])
+        loose[b.rsplit("/", 1)[-1]] = float(np.linalg.norm(d1 - d0) * 1000)
+    if loose:
+        out["loose_part_shift_mm"] = loose
+    return out, js
+
+
+def over(pos, j):
+    if j.low is None:
+        return None
+    return float(max(0.0, j.low - pos.min(), pos.max() - j.high))
+
+
+def sweep_metrics(scene, rows):
+    """관절 검사: 끝까지 밀었을 때 도달했는지."""
+    tg = scene.target
+    j = next(x for x in scene.joints if x.name == tg["joint"])
+    ok = [r for r in rows if finite(r)]
+    s = [j.state(unpack(r, scene.bodies)) for r in ok]
+    pos = np.array([x["position"] for x in s])
+    if j.type == "revolute":
+        pos = np.degrees(np.unwrap(np.radians(np.concatenate([[tg["start"]], pos]))))[1:]
+    span = (j.high - j.low) if j.low is not None else abs(tg["goal"] - tg["start"])
+    miss = float(abs(pos[-1] - tg["goal"]))
+    return dict(**tg, limited=j.low is not None, final=float(pos[-1]), miss=miss,
+                miss_pct=100 * miss / span if span else None, over_limit=over(pos, j),
+                max_gap_mm=float(max(x["gap_mm"] for x in s)), max_twist_deg=float(max(x["twist_deg"] for x in s)))
+
+
+# ---------------------------------------------------------------- 연체
+
+def edges(elements):
+    k = elements.shape[1]
+    e = np.concatenate([elements[:, [a, b]] for a in range(k) for b in range(a + 1, k)])
+    return np.unique(np.sort(e, axis=1), axis=0)
+
+
+def tet_volumes(x, tets):
+    a, b, c, d = (x[tets[:, i]] for i in range(4))
+    return np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a)) / 6
+
+
+def tri_areas(x, tris):
+    a, b, c = (x[tris[:, i]] for i in range(3))
+    return np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
+
+
+def surface(tets, x):
+    """사면체 메시의 겉면 삼각형 (바깥쪽이 앞면)."""
+    flip = tet_volumes(x, tets) < 0
+    t = tets.copy()
+    t[flip] = t[flip][:, [0, 2, 1, 3]]
+    f = np.concatenate([t[:, [0, 2, 1]], t[:, [0, 1, 3]], t[:, [0, 3, 2]], t[:, [1, 2, 3]]])
+    _, idx, n = np.unique(np.sort(f, axis=1), axis=0, return_index=True, return_counts=True)
+    return f[idx[n == 1]]
+
+
+def soft_metrics(rest, elements, t, nodes, settled_at):
+    """nodes: [시간, 절점, 3]. 원래 모양(rest) 대비 늘어남, 부피·넓이 변화, 뒤집힌 요소, 바닥 관통."""
+    e = edges(elements)
+    l0 = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
+    keep = l0 > 1e-9
+    e, l0 = e[keep], l0[keep]
+    volume = elements.shape[1] == 4
+    size = tet_volumes if volume else tri_areas
+    s0 = size(rest, elements)
+    good = [x for x in nodes if np.isfinite(x).all() and np.abs(x).max() < 1e4]
+    out = dict(duration_s=float(t[-1]), settle_time_s=settled_at, nodes=int(len(rest)), elements=int(len(elements)))
+    if not good:
+        return out
+    sample = good[:: max(1, len(good) // 400)] + [good[-1]]
+    stretch, change, bad, low = [], [], [], []
+    for x in sample:
+        r = np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / l0 - 1
+        s = size(x, elements)
+        stretch.append((np.percentile(r, 99), r.max(), r.min()))
+        change.append(s.sum() / s0.sum() - 1)
+        bad.append(int((s * np.sign(s0) <= 0).sum()) if volume else 0)
+        low.append(float(x[:, 2].min()))
+    st = np.array(stretch) * 100
+    name = "volume" if volume else "area"
+    h0, h1 = np.ptp(sample[0][:, 2]), np.ptp(sample[-1][:, 2])
+    out.update(max_stretch_p99_pct=float(st[:, 0].max()), max_stretch_pct=float(st[:, 1].max()),
+               max_compress_pct=float(-st[:, 2].min()), final_stretch_p99_pct=float(st[-1, 0]),
+               **{f"{name}_min_change_pct": float(min(change) * 100), f"{name}_max_change_pct": float(max(change) * 100),
+                  f"final_{name}_change_pct": float(change[-1] * 100)},
+               start_height_mm=float(h0 * 1000), final_height_mm=float(h1 * 1000),
+               max_floor_penetration_mm=float(max(0.0, -min(low)) * 1000),
+               final_floor_penetration_mm=float(max(0.0, -low[-1]) * 1000))
+    if volume:
+        out["max_inverted_elements"] = max(bad)
+    return out
