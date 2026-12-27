@@ -7,6 +7,9 @@
   let preference = 'dark';
   try { preference = normalize(localStorage.getItem(key)); } catch { /* Storage may be blocked. */ }
 
+  const requested = new URLSearchParams(location.search).get('theme');
+  if (choices.has(requested)) preference = requested;
+
   function apply() {
     const theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
     document.documentElement.dataset.theme = theme;

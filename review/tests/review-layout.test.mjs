@@ -36,3 +36,17 @@ test('a different seed must have the same asset, condition, protocol, batch and 
   assert.equal(videoContext(noVideo,[base]).alternate,base);
   for(const state of ['skipped','error'])assert.equal(videoContext({...noVideo,execution_status:state},[base]).kind,state);
 });
+
+import {inspectionGroups,inspectionValue} from '../src/simasset_review/static/view-model.mjs';
+test('inspection tabs retain each engine and tests without footage',()=>{
+  const r={run_id:'one',seed:0,test_type:'settle',videos:1,execution_status:'completed',engine:'mujoco'};
+  const empty={...r,test_type:'probe',videos:0,execution_status:'skipped'};
+  const groups=inspectionGroups([empty,r,{...r,run_id:'two',engine:'isaacsim'}]);
+  assert.equal(groups[0].options.length,2);
+  assert.equal(groups[1].selected,empty);
+  assert.deepEqual(inspectionGroups([]),[]);
+});
+test('readable metric labels keep zero, null and tiny measurements distinct',()=>{
+  assert.deepEqual([0,null,6.98e-8,0.001,-1].map(value=>inspectionValue({value})),['0','—','0.001 미만','0.001','-1']);
+  assert.equal(inspectionValue({key:'settle_class',value:'still'}),'정지 상태');
+});

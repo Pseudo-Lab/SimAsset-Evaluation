@@ -2,31 +2,20 @@
 <html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8">
+  <script src="/static/theme.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>SimAsset · 사례 검색</title>
   <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/cases/style.css">
   <script type="module" src="/static/cases/app.mjs"></script>
-<link rel="stylesheet" href="/static/split.css"></head>
+<link rel="stylesheet" href="/static/split.css">
+<link rel="stylesheet" href="/static/navigation.css">
+</head>
 <body>
   <a class="skip" href="#search-input" data-label="skipSearch">검색으로 이동</a>
-  <header class="masthead">
-    <a class="brand" href="/" aria-label="SimAsset">
-      <svg viewBox="0 0 32 36" width="30" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-        <path d="m16 2 14 8v16l-14 8L2 26V10Z"/><path d="m2 10 14 8 14-8M16 18v16M9 6l14 8"/>
-      </svg>SimAsset
-    </a>
-    <nav aria-label="작업 공간" data-aria="workspace">
-      <a href="/" id="review-home" data-label="myReview" hidden>내 평가</a>
-      <a href="/case-search" aria-current="page" data-label="title">사례 검색</a>
-    </nav>
-    <div class="preferences">
-      <span id="round" data-label="round">1회차</span>
-      <button type="button" id="language" aria-label="English">EN</button>
-      <button type="button" id="theme" aria-label="라이트 테마">☼</button>
-    </div>
-  </header>
+  <header class="app-header" data-grafana="http://127.0.0.1:3015/d/simasset-local-review" data-workspace="cases"></header>
+<script src="/static/navigation.js"></script>
 
   <main>
     <h1 class="visually-hidden" data-label="title">사례 검색</h1>

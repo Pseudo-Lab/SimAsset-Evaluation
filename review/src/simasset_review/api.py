@@ -262,7 +262,14 @@ def drop_tilt(row):
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.load()
     app = FastAPI(title='SimAsset Review',version='0.1.0')
-    register_case_search(app, PublishedCases(settings, selection), settings.state)
+    # Give the whole UI a new path when any file changes. Relative module
+    # imports and CSS URLs then inherit the same version as the entry point.
+    fingerprint = hashlib.sha256()
+    for path in sorted(p for p in STATIC_DIR.rglob('*') if p.is_file()):
+        fingerprint.update(path.relative_to(STATIC_DIR).as_posix().encode() + b'\0')
+        fingerprint.update(hashlib.sha256(path.read_bytes()).digest())
+    static_path = f'/static/v-{fingerprint.hexdigest()[:16]}'
+    register_case_search(app, PublishedCases(settings, selection), settings.state, static_path=static_path)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','::1','testserver'])
 
     @app.exception_handler(RequestValidationError)
@@ -558,13 +565,6 @@ def create_app(settings: Settings | None = None):
         with settings.connect() as conn: conn.execute('SELECT 1')
         return {'status':'ok','scope':'local-prototype'}
 
-    # Give the whole UI a new path when any file changes. Relative module
-    # imports and CSS URLs then inherit the same version as the entry point.
-    fingerprint = hashlib.sha256()
-    for path in sorted(p for p in STATIC_DIR.rglob('*') if p.is_file()):
-        fingerprint.update(path.relative_to(STATIC_DIR).as_posix().encode() + b'\0')
-        fingerprint.update(hashlib.sha256(path.read_bytes()).digest())
-    static_path = f'/static/v-{fingerprint.hexdigest()[:16]}'
     html = (STATIC_DIR/'index.html').read_text(encoding='utf-8')
     html = html.replace('"/static/', f'"{static_path}/')
 

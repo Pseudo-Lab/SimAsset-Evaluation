@@ -156,3 +156,18 @@ export function videoContext(run,runs){
   const alternate=firstClip(runs.filter(other=>other.seed!==run.seed && key(other)===target));
   return alternate?{kind:'alternate',alternate}:{kind:'missing'};
 }
+
+// Preserve distinct runs even if two engines share a test, condition and seed.
+export function inspectionGroups(runs){
+  return [...new Set(runs.map(r=>r.test_type))].sort(byTest).map(test=>{
+    const rows=runs.filter(r=>r.test_type===test);
+    const clips=rows.filter(r=>r.videos>0 && r.execution_status==='completed');
+    const selected=firstClip(clips)||rows.find(r=>r.execution_status==='completed')||rows[0];
+    return {test,selected,options:clips.length?clips:rows};
+  });
+}
+export function inspectionValue({key,value}){
+  if(key==='settle_class'&&value==='still')return '정지 상태';
+  if(typeof value==='number'&&value>0&&value<0.001)return '0.001 미만';
+  return format(value,4);
+}

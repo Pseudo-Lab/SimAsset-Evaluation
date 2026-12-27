@@ -7,7 +7,7 @@
   --green: #006b50;
   --rail: clamp(234px, 20.4vw, 338px);
   --side: clamp(315px, 27vw, 480px);
-  --top: clamp(50px, 6.6vh, 68px);
+  --top: 54px;
 }
 :root.dark {
   --ink: #f1f4f5;
@@ -27,12 +27,12 @@ body {
   letter-spacing: -0.02em;
 }
 header {
-  font-size: clamp(14px, 1.06vw, 18px);
-  padding-inline: clamp(18px, 2vw, 32px);
+  font-size: 14px;
+  padding-inline: 18px;
 }
 .brand {
   letter-spacing: -0.035em;
-  font-size: clamp(20px, 1.65vw, 28px);
+  font-size: 20px;
 }
 nav button[aria-pressed='true'],
 .tabs button[aria-pressed='true'] {

@@ -1,0 +1,32 @@
+/* Keep names and status readable even when the list is resized. */
+.run.asset-row.with-thumb {
+  display:grid; grid-template-columns:44px minmax(0,1fr); gap:9px;
+  align-items:center; padding:8px; border-bottom-color:var(--subtle);
+}
+.run.asset-row.with-thumb.active {border-color:var(--selected-border);}
+.with-thumb .run-top {flex-wrap:wrap; gap:4px 6px;}
+.with-thumb .run-top strong {line-height:1.35;}
+.with-thumb .badge {white-space:normal;overflow-wrap:anywhere;}
+.asset-thumb {display:grid;place-items:center;color:var(--faint);background:var(--segmented);height:44px;overflow:hidden;border-radius:5px;}
+.asset-thumb canvas {display:block;width:100%;height:100%;object-fit:cover;}
+.detail-head:has(.asset-photo) {justify-content:flex-start;align-items:center;}
+.detail-head:has(.asset-photo) .identity {flex:1 1 180px;}
+.detail-head .asset-photo:not([hidden]) {
+  width:clamp(78px,8vw,116px); height:auto; aspect-ratio:1;
+  flex:none; grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+}
+.asset-photo .frame-button {position:relative;cursor:zoom-in;}
+.asset-photo .frame-button canvas {display:block;width:100%;height:100%;object-fit:cover;transform:none;}
+.asset-photo .frame-button::after {
+  position:absolute;bottom:3px;right:3px;content:'⤢';color:white;
+  background:#17191ec4;border-radius:3px;width:18px;line-height:18px;font-size:14px;
+}
+.frame-dialog.workspace-dialog {height:auto;width:fit-content;max-width:94vw;}
+.frame-dialog .dialog-body {display:flex;align-items:center;flex-direction:column;flex:0 1 auto;gap:12px;}
+.frame-dialog .frame-viewport {overflow:hidden;background:var(--segmented);max-width:100%;}
+.frame-dialog .frame-viewport canvas {display:block;max-width:82vw;max-height:calc(100dvh - 200px);width:auto;height:auto;}
+.frame-controls {display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.frame-controls button {padding:7px 12px;font-size:13px;}
+@media(max-width:700px){
+  .detail-head .asset-photo:not([hidden]) {width:70px;}
+}
