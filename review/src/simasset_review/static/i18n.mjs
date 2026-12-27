@@ -109,6 +109,7 @@ export const english = {
   '공동 검토를 불러오지 못했습니다.':'Could not load the shared review.',
   '공개 조건이 충족되면 익명 결과와 근거를 확인할 수 있습니다.':'Anonymous outcomes and evidence will appear once release conditions are met.',
   '고정된 근거를 확인할 때까지 비교할 수 없습니다.':'Comparison is blocked until the fixed evidence is verified.',
+  '실행 목록 페이지':'Run list page', '현재 실행':'Current run',
   '다음 페이지':'Next page',
   '이전 페이지':'Previous page',
   '공동 검토 목록을 불러오는 중입니다.':'Loading the shared review queue.',

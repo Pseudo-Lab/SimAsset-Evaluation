@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterRuns,assetRows,conditionGrid,cellState,seedSiblings,conditionSiblings,reasonOptions,reasonName,seriesSegments,keyMetrics,format} from '../src/simasset_review/static/view-model.mjs';
+import {filterRuns,runListPage,assetRows,conditionGrid,cellState,seedSiblings,conditionSiblings,reasonOptions,reasonName,seriesSegments,keyMetrics,format} from '../src/simasset_review/static/view-model.mjs';
 
 test('execution success never implies human approval and skipped is not an error',()=>{
   const runs=[
@@ -117,4 +117,33 @@ test('a published team decision is visible on the asset while its run assessment
   const [reopened]=assetRows([run],new Map([['asset',{judgments_hidden:true}]]));
   assert.equal(reopened.judgment,null);
   assert.equal(reopened.judgments_hidden,true);
+});
+
+test('run paging keeps every row in order and follows deep links and condition changes',()=>{
+  const runs=Array.from({length:10169},(_,i)=>({run_id:String(i)}));
+  const last=runListPage(runs,'10168');
+  assert.equal(last.page,102);
+  assert.equal(last.total,102);
+  assert.equal(last.items.length,69);
+  assert.equal(runListPage(runs,'99').page,1);
+  assert.equal(runListPage(runs,'100').page,2);
+  const pages=Array.from({length:last.total},(_,i)=>runListPage(runs,'10168',i+1));
+  assert.ok(pages.every(p=>p.items.length<=100&&p.selected===102));
+  assert.deepEqual(pages.flatMap(p=>p.items),runs);
+  assert.equal(runListPage(runs,'10168',1).page,1);
+  assert.equal(runListPage(runs.slice(0,100),'10168',102).page,1);
+});
+
+test('global search and judgment visibility apply before paging',()=>{
+  const runs=Array.from({length:245},(_,i)=>({run_id:String(i),asset:i<123?'cup':'bowl',seed:0,judgments:0}));
+  runs[244].judgments_hidden=true;
+  const rows=filterRuns(runs,{search:'bowl',seed:'0',queue:'unreviewed'});
+  assert.equal(rows.length,121);
+  assert.equal(runListPage(rows,'244').selected,0);
+  assert.equal(runListPage(rows,'244').page,1);
+  const last=runListPage(rows,'243');
+  assert.equal(last.page,2);
+  assert.equal(last.items.length,21);
+  assert.equal(last.items.at(-1).run_id,'243');
+  assert.deepEqual(runListPage([],'243'),{page:1,total:0,selected:0,items:[]});
 });

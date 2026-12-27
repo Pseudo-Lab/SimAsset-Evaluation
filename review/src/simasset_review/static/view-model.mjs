@@ -35,6 +35,13 @@ export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',s
     && (queue!=='unreviewed' || (!r.judgments_hidden && r.judgments===0)) && (queue!=='error' || r.execution_status==='error')
     && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
 }
+// Page requests browse the list without changing the selected detail.
+export function runListPage(rows,active,requested){
+  const size=100,total=Math.ceil(rows.length/size);
+  const selected=Math.floor(rows.findIndex(r=>r.run_id===active)/size)+1;
+  const page=Math.max(1,Math.min(requested??selected,total));
+  return {page,total,selected,items:rows.slice((page-1)*size,page*size)};
+}
 // #33: when a batch has both Palatial density (`X_sim`) and json-mass (`X_sim_json`) files, only json is reviewed.
 export const supersededAsset = (name,names) => name.endsWith('_sim') && names.has(name+'_json');
 // One row per asset file (variant). The representative run is seed 0 with a video when there is one.

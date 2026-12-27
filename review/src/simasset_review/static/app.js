@@ -1,7 +1,7 @@
 import {mountRubricChecks} from './review-hints.mjs';
 import {observationCounts,linkedReasons} from './observation-filter.mjs';
 import {formDraft} from './meeting/discussion.mjs';
-import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics,engineNames,knownEngine} from './view-model.mjs';
+import {originLabel,outcomes,reasonLabels,executionLabel,testLabel,conditionLabel,versionKey,versionText,format,filterRuns,runListPage,assetRows,conditionGrid,cellState,conditionSiblings,conditionReason,reasonOptions,seriesSegments,keyMetrics,engineNames,knownEngine} from './view-model.mjs';
 import {executionLabelLine,executionLabels,executionMetadata} from './execution-labels.mjs';
 import {m,t,join,dateText,setText,attribute,initializeLanguage} from './i18n.mjs';
 import {codePointLength,invalidUnicode} from './unicode.mjs';
@@ -1125,22 +1125,50 @@ function renderList(){
   if(view==='mine')return renderMyReviews();
   if(view==='shared')return renderSharedQueue();
   if(view==='assets')return renderAssets();
+  renderRunList();
+}
+// Only reuse a row while it still represents the same data and visibility.
+const runBindings=new WeakMap();
+function renderRunList(requested){
   const rows=filterRuns(allRuns,{asset:$('#asset').value,test:$('#test').value,version:$('#version').value,origin:$('#origin').value,seed:$('#seed').value,search:$('#search').value,queue});
   $('#run-count').textContent=`${rows.length} / ${allRuns.length}`;
   const extras=Number(Boolean($('#version').value))+Number(Boolean($('#origin').value));$('#filter-count').textContent=extras?`· ${extras}`:'';
-  $('#run-list').replaceChildren();
-  for(const r of rows){
-    const b=button('',()=>{detailSection='metrics';showRun(r.run_id);},'run'+(r.run_id===active?' active':''));
-    b.dataset.runId=r.run_id;b.setAttribute('aria-current',String(r.run_id===active));
-    attribute(b,'title',m('{source}\n실행 {id}\n{origin} · {date}\n{version}',{source:r.source_run_id,id:r.run_id,origin:m(originLabel[r.origin]),date:date(r.imported_at),version:r.asset_version||m('해시 미기록')}));
-    const top=node('div',undefined,'run-top');top.append(node('strong',r.asset),ui('span',r.videos?'▷ 영상':'수치','run-media'));
-    const bottom=node('div',undefined,'run-bottom');bottom.append(badge(executionLabel[r.execution_status]||r.source_status,r.execution_status),ui('span',
-      r.judgments_hidden?'판정 가림':r.judgments?m('판정 {count}',{count:r.judgments}):'판정 없음','review-mark'));
-    b.append(top,node('small',join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)))),node('small',executionLabelLine(r)),ui('small',m('seed {seed} · 실행 {id}',{seed:r.seed,id:r.run_id.slice(0,8)})),bottom);
-    $('#run-list').append(b);
+  const {items,page,total,selected}=runListPage(rows,active,requested);
+  const picker=$('#run-page'),list=$('#run-list');
+  $('#run-pager').hidden=total<=1;
+  if(picker.options.length!==total){
+    picker.replaceChildren(...Array.from({length:total},(_,i)=>option(`${i+1} / ${total}`,String(i+1))));
   }
-  if(!rows.length)$('#run-list').append(ui('p','조건에 맞는 실행이 없습니다. 필터를 초기화해보세요.','list-empty'));
-  scrollToCurrent();
+  picker.value=String(page);
+  $('#run-prev').disabled=page<=1;
+  $('#run-next').disabled=page>=total;
+  $('#run-current').hidden=!selected||selected===page;
+  const reuse=items.length>0&&list.children.length===items.length&&items.every((r,i)=>{
+    const binding=runBindings.get(list.children[i]);
+    return binding?.run===r&&binding.hidden===r.judgments_hidden&&binding.count===r.judgments;
+  });
+  if(!reuse){
+    list.replaceChildren(...items.map(runButton));
+    list.scrollTop=0;
+  }
+  if(!rows.length)list.append(ui('p','조건에 맞는 실행이 없습니다. 필터를 초기화해보세요.','list-empty'));
+  for(const b of list.querySelectorAll('[data-run-id]')){
+    const current=b.dataset.runId===active;
+    b.classList.toggle('active',current);
+    b.setAttribute('aria-current',String(current));
+  }
+  if(requested===undefined)scrollToCurrent();
+}
+function runButton(r){
+  const b=button('',()=>{detailSection='metrics';showRun(r.run_id);},'run');
+  b.dataset.runId=r.run_id;
+  runBindings.set(b,{run:r,hidden:r.judgments_hidden,count:r.judgments});
+  attribute(b,'title',m('{source}\n실행 {id}\n{origin} · {date}\n{version}',{source:r.source_run_id,id:r.run_id,origin:m(originLabel[r.origin]),date:date(r.imported_at),version:r.asset_version||m('해시 미기록')}));
+  const top=node('div',undefined,'run-top');top.append(node('strong',r.asset),ui('span',r.videos?'▷ 영상':'수치','run-media'));
+  const bottom=node('div',undefined,'run-bottom');bottom.append(badge(executionLabel[r.execution_status]||r.source_status,r.execution_status),ui('span',
+    r.judgments_hidden?'판정 가림':r.judgments?m('판정 {count}',{count:r.judgments}):'판정 없음','review-mark'));
+  b.append(top,node('small',join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)))),node('small',executionLabelLine(r)),ui('small',m('seed {seed} · 실행 {id}',{seed:r.seed,id:r.run_id.slice(0,8)})),bottom);
+  return b;
 }
 function setQueue(value){queue=value;document.querySelectorAll('[data-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.queue===value)));renderList();}
 function setAssetQueue(value){assetQueue=value;document.querySelectorAll('[data-asset-queue]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.assetQueue===value)));renderList();}
@@ -2184,6 +2212,10 @@ async function renderImports(){
   rows.forEach(r=>{const article=node('article'),body=node('div');body.append(node('strong',r.source_namespace),ui('p',r.diagnostics.message||r.diagnostics.code||'파일 검증 완료'));article.append(badge(labels[r.status]||r.status,['conflict','invalid'].includes(r.status)?'error':''),body,node('small',date(r.created_at)));$('#imports').append(article);});
 }
 ['#asset','#test','#version','#origin','#seed'].forEach(id=>$(id).onchange=renderList);
+$('#run-page').onchange=event=>renderRunList(Number(event.target.value));
+$('#run-prev').onclick=()=>renderRunList(Number($('#run-page').value)-1);
+$('#run-next').onclick=()=>renderRunList(Number($('#run-page').value)+1);
+$('#run-current').onclick=()=>renderRunList();
 $('#namespace').onchange=()=>{renderStats();renderList();};
 $('#search').oninput=renderList;$('#clear-filters').onclick=clearFilters;
 $('#refresh').onclick=refreshCurrentView;
