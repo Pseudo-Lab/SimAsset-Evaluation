@@ -181,19 +181,24 @@ class Scene:
             raise RuntimeError("충돌 형상 바운딩박스를 구하지 못했습니다")
         return np.array(pts, dtype=float)
 
-    def collider_points_body(self) -> np.ndarray:
-        """충돌 형상의 점들 (body 좌표, m). 메시는 꼭짓점, 기본 도형은 바운딩박스 꼭짓점."""
+    def exact_collider_points_body(self):
+        """충돌 메시의 꼭짓점 (body 좌표, m). 메시가 아닌 충돌 형상이 섞여 있으면 None."""
         from pxr import UsdGeom
         cache = UsdGeom.XformCache()
         body = self.stage.GetPrimAtPath(self.body_path)
         meshes = [p for p in self.colliders if p.IsA(UsdGeom.Mesh) and UsdGeom.Mesh(p).GetPointsAttr().Get()]
         if len(meshes) != len(self.colliders):
-            return self.corners_body
+            return None
         out = []
         for p in meshes:
             M = np.array(cache.ComputeRelativeTransform(p, body)[0])       # 행 벡터 규칙
             out.append(np.array(UsdGeom.Mesh(p).GetPointsAttr().Get(), float) @ M[:3, :3] + M[3, :3])
         return np.concatenate(out)
+
+    def collider_points_body(self) -> np.ndarray:
+        """충돌 형상의 점들 (body 좌표, m). 메시는 꼭짓점, 기본 도형은 바운딩박스 꼭짓점."""
+        points = self.exact_collider_points_body()
+        return self.corners_body if points is None else points
 
     def bbox_diag_m(self) -> float:
         c = self.corners_body
