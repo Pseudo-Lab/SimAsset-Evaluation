@@ -2,6 +2,7 @@ import { $, btn, icon } from './ui.mjs';
 import { frameAt, frameTime } from '../comparison.mjs';
 import { mountInsets } from './inset.mjs';
 import { peakDelta } from './sample-summary.mjs';
+import { runEvents, eventStage, eventTicks } from './events.mjs';
 
 export const label = (ko, en) => (document.documentElement.lang.startsWith('en') ? en : ko);
 const knownRate = (fps) => Number.isFinite(fps) && fps > 0;
@@ -362,6 +363,8 @@ export function player(urls, run, scene, plot, invalid) {
     vs = [a, b],
     track = $('track'),
     play = $('play');
+  const events = run.events ?? runEvents(run.test, plot?.series, run.detail?.metrics);
+  plot?.showEvents?.(events);
   const fps = run.rates?.[0] === run.rates?.[1] ? run.rates?.[0] : null;
   stepLabels($('back'), $('step'), fps);
   const releaseZoom = zoomControls(run, [pair], $('zoom'));
@@ -535,7 +538,11 @@ export function player(urls, run, scene, plot, invalid) {
     v.playbackRate = speed;
   });
   function difference(seconds) {
-    return seriesOnly ? '' : peakDelta(plot?.cues ?? [], seconds, plot?.currentMetric?.());
+    if (seriesOnly) return '';
+    const stage = eventStage(events, seconds);
+    const key = plot?.currentMetric?.();
+    if (run.test === 'pick' && ['grip_z_mm', 'z'].includes(key)) return stage;
+    return [stage, peakDelta(plot?.cues ?? [], seconds, key)].filter(Boolean).join(' · ');
   }
   function drawTicks() {
     const marks = [...teamMarks(run), ...(run.marks ?? [])];
@@ -549,7 +556,9 @@ export function player(urls, run, scene, plot, invalid) {
     );
     if (!seriesOnly) {
       plot?.showOffsets?.(points.filter((point) => point.seconds <= duration));
-      points.push(...(plot?.cues ?? []));
+      const cues = plot?.cues ?? [];
+      points.push(...cues.filter((cue) => run.test !== 'pick' || !['grip_z_mm', 'z'].includes(cue.key)));
+      points.push(...eventTicks(events));
     }
     evidenceTicks(ticks, points, duration, (point) => jump(point.seconds), difference);
   }
@@ -575,6 +584,8 @@ export function player(urls, run, scene, plot, invalid) {
     return true;
   }
   return {
+    events,
+    eventStage: (seconds) => eventStage(events, seconds),
     peakDelta: difference,
     jump,
     back,

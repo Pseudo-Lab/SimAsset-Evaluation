@@ -12,6 +12,7 @@ import {
 } from './player.mjs';
 import { cueButtons, metricCues, metricName } from './plot.mjs';
 import { evidenceOffsets, peakDelta, sampleLabel } from './sample-summary.mjs';
+import { eventButtons, eventStage, eventTicks, runEvents, stageButtons, stageMarks } from './events.mjs';
 
 // The desk owns the URLs and the evidence source. This view only borrows them.
 export function createComparison(host, { urls, run, scenes, selected, initialTime }) {
@@ -55,6 +56,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   );
   const defaults = distinct.length >= 2 ? distinct.slice(0, 2) : [];
   let series;
+  let events = run.events ?? [];
   let columns = [];
   let cues = [];
   let previous;
@@ -113,7 +115,9 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   summary.className = 'meeting-sample-summary';
   const offsets = document.createElement('div');
   offsets.className = 'meeting-offsets';
-  heightSummary.before(cueBar, summary, offsets);
+  const eventBar = document.createElement('div');
+  eventBar.className = 'meeting-offsets';
+  heightSummary.before(eventBar, cueBar, summary, offsets);
   const segment = segmentControls(
     area.querySelector('.meeting-segment'),
     () => panes.map((p) => p.video),
@@ -294,11 +298,16 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   }
 
   function difference(seconds) {
-    return peakDelta(cues, seconds, metricSelect.value);
+    const stage = eventStage(events, seconds);
+    if (run.test === 'pick' && ['grip_z_mm', 'z'].includes(metricSelect.value)) return stage;
+    return [stage, peakDelta(cues, seconds, metricSelect.value)].filter(Boolean).join(' · ');
   }
   function drawTicks(pane) {
     const points = marks.filter((m) => m.channel === pane.channel);
-    if (pane.channel !== 2) points.push(...cues);
+    if (pane.channel !== 2) {
+      points.push(...cues);
+      points.push(...eventTicks(events));
+    }
     evidenceTicks(
       pane.ticks,
       points,
@@ -769,15 +778,18 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     const [metric] = columns.splice(index, 1);
     columns.unshift(metric);
     metricSelect.value = key;
-    cues = metricCues(series, [metric.index]);
+    const height = run.test === 'pick' && ['grip_z_mm', 'z'].includes(key);
+    cues = height ? [] : metricCues(series, [metric.index]);
     summary.textContent = sampleLabel(series, metric.index);
-    evidenceOffsets(offsets, cues, marks, key, (mark) =>
+    const staged = stageMarks(events, marks);
+    const open = (mark) =>
       setPoint(target.value, {
         run_id: run.id,
         artifact_id: channels[mark.channel].id,
         seconds: mark.seconds,
-      }),
-    );
+      });
+    if (height) stageButtons(offsets, staged, open);
+    else evidenceOffsets(offsets, cues, staged, key, open);
     cueButtons(cueBar, cues, (seconds) => jump(target.value, seconds), loopPeak);
     for (const pane of panes) if (pane.duration !== null) drawTicks(pane);
     schedule();
@@ -786,6 +798,11 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   function setSeries(data) {
     if (destroyed) return;
     series = data?.values?.length && data.columns?.length > 1 ? data : null;
+    events = run.events ?? runEvents(run.test, series, run.detail?.metrics);
+    eventButtons(eventBar, events, (event) => {
+      if (event.key) selectMetric(event.key);
+      jump(target.value, event.seconds);
+    });
     columns = series
       ? series.columns
           .slice(1)
@@ -853,5 +870,6 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     back,
     loopPeak,
     peakDelta: difference,
+    eventStage: (seconds) => eventStage(events, seconds),
   };
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { topicGuide } from '../src/simasset_review/static/meeting/topic.mjs';
 import {
   groupOpinions, highlightMemo, opinionMode, runDifferences, saveOpinionMode, relatedSentences, uniqueTopicRun,
-  topicEvidence, issueRecord, mountIssueRecord,
+  topicEvidence, issueRecord, mountIssueRecord, groupedOpinions, copyIssueRecord,
 } from '../src/simasset_review/static/meeting/opinions.mjs';
 
 const runs = [
@@ -147,6 +147,46 @@ test('issue records are isolated by round, variant, hash and topic and can be cl
   assert.equal(issueRecord(shared, group, null), undefined);
 });
 
+test('grouped views distinguish asset verdicts without inferring a position from the memo', () => {
+  const fail = { outcome: 'fail', memo: '해당 장면은 판정에서 제외.' };
+  const pass = { outcome: 'pass', memo: '기준 초과를 확인함.' };
+  const hold = { outcome: 'inconclusive' };
+  const scene = { outcome: 'pass', evidence_points: [{ run_id: 'one', artifact_id: 'clip', seconds: 0 }] };
+  const items = [pass, hold, fail, scene];
+  for (const mode of ['issue', 'test']) {
+    const groups = groupedOpinions(items, mode);
+    assert.deepEqual(groups.map((g) => g.items), [[fail], [pass, scene], [hold]]);
+    assert.equal(groups[1].label, '에셋 통과 · 2명');
+  }
+  assert.equal(groupedOpinions(items, 'reviewer')[0].items, items);
+});
+
+test('a scene without a memo or linked reason remains visible by its own test', () => {
+  const point = { run_id: 'one', artifact_id: 'clip', seconds: 0 };
+  const item = { outcome: 'fail', evidence_points: [point] };
+  const [group] = groupOpinions([item], runs, 'issue');
+  assert.equal(group.key, 'scene:drop');
+  assert.deepEqual(group.items, [item]);
+  assert.deepEqual(topicEvidence(item, { mode: 'issue', group }, runs).points, [point]);
+  assert.equal(topicGuide(group, 'drop').chart, 'max_pen');
+  assert.equal(topicEvidence(item, { mode: 'issue', group: { key: '관통' } }, runs).points.length, 0);
+  const linked = { ...item, reasons: ['penetration'], reason_evidence: [{ ...point, reason: 'penetration' }] };
+  assert.deepEqual(groupOpinions([linked], runs, 'issue').map((g) => g.key), ['관통']);
+});
+
+test('recopying a record replaces only the previously copied, unedited block', () => {
+  const draft = { text: '기존 기록' };
+  const group = { key: '관통' };
+  const first = '쟁점 기록 · 관통 · 제외\n반대 의견: 다른 조건에서 재검사\n제외 사유: 기준 내';
+  const second = '쟁점 기록 · 관통 · 보류\n반대 의견: 재검사';
+  assert.equal(copyIssueRecord(draft, group, first), '기존 기록\n' + first);
+  assert.equal(copyIssueRecord(draft, group, first), '기존 기록\n' + first);
+  draft.text += '\n다른 기록';
+  assert.equal(copyIssueRecord(draft, group, second), '기존 기록\n' + second + '\n다른 기록');
+  draft.text = draft.text.replace('재검사', '사용자 수정');
+  assert.equal(copyIssueRecord(draft, group, first), '기존 기록\n' + second.replace('재검사', '사용자 수정') + '\n다른 기록\n' + first);
+});
+
 test('copying a decision is explicit and includes only the selected issue', () => {
   const element = () => ({
     dataset: {}, children: [], setAttribute() {},
@@ -172,6 +212,19 @@ test('copying a decision is explicit and includes only the selected issue', () =
     assert.equal(transfer.hidden, true);
     transfer.onclick();
     assert.equal(copied.length, 1);
+    const notes = host.children[0].children.at(-1);
+    const dissent = notes.children[1].children[0];
+    const exclusion = notes.children[2].children[0];
+    dissent.value = '조건을 다시 확인';
+    dissent.oninput();
+    exclusion.value = '다른 시드';
+    exclusion.oninput();
+    exclude.onclick();
+    const next = element();
+    mountIssueRecord(next, shared, group, (line) => copied.push(line));
+    next.children[0].children[4].onclick();
+    assert.equal(copied.at(-1), '쟁점 기록 · 관통 · 제외\n반대 의견: 조건을 다시 확인\n제외 사유: 다른 시드');
+    assert.equal(next.children[0].children.at(-1).children[1].children[0].value, '조건을 다시 확인');
   } finally {
     delete globalThis.document;
   }

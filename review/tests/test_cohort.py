@@ -31,7 +31,48 @@ def test_raw_units_statuses_and_axis_membership():
     assert [row['metrics']['peak_pen']['status'] for row in result['assets']] == [
         'ok', 'unit_mismatch', 'missing', 'invalid', 'skipped', 'error', 'error', 'ambiguous', 'ambiguous']
     assert result['assets'][0]['metrics']['jitter']['status'] == 'missing'
+    assert result['ranges']['peak_pen'] == {'min': 0, 'max': 1.25, 'count': 2, 'unit': 'mm'}
+    assert result['ranges']['jitter'] == {'min': None, 'max': None, 'count': 0, 'unit': 'mm/s'}
     assert 'private' not in str(result) and 'note' not in result['assets'][0]['metrics']
+
+
+def test_pick_outcomes_exclusions_and_recorded_properties():
+    anchor = sample('a', 0, '0', metric_name='success', raw_unit='bool') | {
+        'test_type': 'pick', 'metric_rules': {'success': 'bool', 'fail_phase': '', 'fail_code': '',
+                                              'mass_kg': 'kg', 'required_mu': ''},
+        'raw_meta': {'asset': {'mass_kg': .15, 'friction': [.7, .005, .0001], 'path': 'private'}},
+    }
+    rows = [anchor,
+            sample('a', 0, 'lift', metric_name='fail_phase', raw_unit=''),
+            sample('a', 0, 'F4', metric_name='fail_code', raw_unit=''),
+            sample('a', 0, '0.1', metric_name='mass_kg', raw_unit='kg'),
+            sample('a', 0, '0.8', metric_name='required_mu', raw_unit=''),
+            sample('a', 1, '1', metric_name='success', raw_unit='bool'),
+            sample('a', 1, '-', metric_name='fail_phase', raw_unit=''),
+            sample('a', 1, 'private', metric_name='fail_code', raw_unit=''),
+            sample('a', 2, '0', metric_name='success', raw_unit='bool', execution_status='skipped'),
+            sample('a', 2, 'precheck', metric_name='fail_phase', raw_unit='')]
+    data = comparison(anchor, rows, {})
+    failed, passed, skipped = data['seeds']
+    assert (failed['fail_phase'], failed['fail_code']) == ('lift', 'F4')
+    assert passed['fail_phase'] is passed['fail_code'] is None
+    assert skipped['fail_phase'] == 'precheck' and skipped['metrics']['success']['status'] == 'skipped'
+    assert skipped['metrics']['success']['value'] is None
+    assert 'success' not in data['ranges']
+    assert data['physics'] == {
+        'mass_kg': {'value': .1, 'unit': 'kg', 'source': 'summary.csv · mass_kg'},
+        'friction': {'value': [.7, .005, .0001], 'unit': '', 'source': 'meta.json · asset.friction'},
+    }
+    assert 'private' not in str(data)
+
+
+def test_unknown_material_is_not_inferred():
+    anchor = sample('a', 0, '0.7', metric_name='mu_applied', raw_unit='') | {
+        'metric_rules': {'mu_applied': '', 'mass_kg': 'kg'},
+        'raw_meta': {'asset': {'mass_kg': 'unknown', 'friction': [.5, None, .0001]}},
+    }
+    result = comparison(anchor, [anchor], {})
+    assert result['physics'] == {'mu_applied': {'value': .7, 'unit': '', 'source': 'summary.csv · mu_applied'}}
 
 
 def test_endpoint_no_store_and_not_found(tmp_path, monkeypatch):

@@ -13,7 +13,8 @@ const prompts = {
 };
 export function topicGuide(group, test, english = false) {
   if (!group?.key) return null;
-  const key = ({'홈 검사':'probe',RG6:'pick',RHP12:'pick',회전:'spin',떨림:'settle'})[group.key] ?? group.key;
+  const key = group.key.startsWith('scene:') ? group.key.slice(6)
+    : ({'홈 검사':'probe',RG6:'pick',RHP12:'pick',회전:'spin',떨림:'settle'})[group.key] ?? group.key;
   const prompt = prompts[key];
   if (!prompt) return null;
   const matchingRun = !group.runs?.length || group.runs.some((run) => run.test_type === test);

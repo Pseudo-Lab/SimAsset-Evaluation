@@ -1,0 +1,200 @@
+#crossRuns {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.run-tools,
+.run-events {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+.run-tools strong {
+  flex: 0 0 calc(50% - 6px);
+}
+.run-tools select {
+  max-width: 32%;
+  min-width: 0;
+}
+.run-tools button,
+.run-events button,
+#physics summary,
+.run-body summary {
+  color: var(--green);
+  cursor: pointer;
+}
+.run-events button[aria-pressed='true'] {
+  border-bottom: 2px solid currentColor;
+}
+.run-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.run-grid video {
+  display: block;
+  width: 100%;
+  height: clamp(150px, 31vh, 380px);
+  background: #111518;
+  object-fit: contain;
+}
+.run-grid div div {
+  padding: 5px 0;
+}
+.run-table table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0;
+  text-align: left;
+  table-layout: fixed;
+}
+.run-table th,
+.run-table td {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.run-table th {
+  font-weight: 550;
+}
+.run-table thead th {
+  color: var(--green);
+}
+#physics,
+.run-body details {
+  padding: 7px 0;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  #desk.meeting #work:not(.pane-closed) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    height: 100%;
+    min-height: 0;
+  }
+  #desk.meeting #work:not(.pane-closed) #center {
+    flex: 0 0 57%;
+    overflow: auto;
+    min-height: 0;
+  }
+  #desk.meeting #work:not(.pane-closed) #info {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    border-top: 1px solid var(--line);
+  }
+  #desk.meeting .meeting-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .run-grid video {
+    height: clamp(110px, 19vh, 180px);
+  }
+  .run-tools strong {
+    flex: 1;
+  }
+  .run-tools select {
+    max-width: 46%;
+  }
+}
+@media (max-width: 760px) and (min-height: 580px) {
+  body.presenting:has(.decision-drawer:not([hidden])) {
+    display: grid;
+    height: 100dvh;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: hidden;
+  }
+  body.presenting #desk.meeting {
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+  #desk.meeting main {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    overflow: hidden;
+  }
+  #desk.meeting #work:not(.pane-closed) {
+    height: auto;
+    min-height: 0;
+  }
+  #desk.meeting #work:not(.pane-closed) #center {
+    flex-basis: 53%;
+  }
+  #desk.meeting #work.pane-closed {
+    overflow: auto;
+  }
+  #desk.meeting #work.pane-closed #info {
+    display: none;
+  }
+  #desk.meeting .meeting-pair video {
+    max-height: 18vh;
+  }
+}
+@media (max-height: 579px) and (max-width: 760px) {
+  #desk.meeting #work:not(.pane-closed) {
+    display: block;
+    overflow: visible;
+    height: auto;
+  }
+}
+#crossRuns .run-frame {
+  position: relative;
+  padding: 0;
+}
+.run-frame.meeting-pointing {
+  cursor: crosshair;
+}
+.run-events {
+  gap: 3px 8px;
+}
+.run-events button {
+  font-size: 13px;
+  padding: 4px;
+}
+.phase-alert {
+  color: var(--red);
+  font-size: 13px;
+}
+#desk.meeting #compareBar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--paper);
+}
+@media (min-width: 761px) and (max-height: 820px) {
+  #desk.meeting #info .op-row {
+    padding-block: 5px;
+  }
+  #desk.meeting #info .op-row p {
+    line-height: 1.45;
+    font-size: 15px;
+    margin-block: 3px;
+  }
+  #desk.meeting #info .discuss {
+    padding: 5px 0;
+  }
+  #desk.meeting #info .discuss p {
+    font-size: 15px;
+    margin: 3px 0;
+  }
+  #desk.meeting #info .opinion-outcome {
+    margin: 3px 0;
+    padding: 4px 8px;
+  }
+  #desk.meeting .run-grid video {
+    height: 27vh;
+  }
+  .run-table td,
+  .run-table th {
+    padding-block: 5px;
+  }
+}
+@media (max-width: 760px) and (min-height: 580px) {
+  #desk.meeting #stage .stage:not(.single):not(:fullscreen) figure {
+    max-height: 20vh;
+  }
+}

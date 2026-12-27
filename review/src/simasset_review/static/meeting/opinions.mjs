@@ -1,5 +1,5 @@
 import { t, locale } from '../i18n.mjs';
-import { testLabel } from '../view-model.mjs';
+import { outcomes, testLabel } from '../view-model.mjs';
 import { searchText } from '../unicode.mjs';
 
 const modes = { reviewer: '평가자별', test: '검사별', issue: '쟁점별' };
@@ -45,6 +45,22 @@ const issueTerms = {
 };
 const issueTags = { penetration: '관통', mass_only: '질량', gap_filled: '홈 검사' };
 const descriptions = [...Object.values(testTerms), ...Object.values(issueTerms)];
+
+// The verdict is for the asset. Preserve authored positions and their order
+// within each verdict, including opinions with only a scene citation.
+export function groupedOpinions(items, mode) {
+  if (mode !== 'test' && mode !== 'issue') return [{ items }];
+  const english = locale() === 'en-US';
+  const groups = [];
+  for (const outcome of ['fail', 'pass', 'inconclusive', 'unknown']) {
+    const members = items.filter((item) => (Object.hasOwn(outcomes, item.outcome) ? item.outcome : 'unknown') === outcome);
+    if (!members.length) continue;
+    const verdict = t(outcomes[outcome] ?? '판정 없음');
+    const label = english ? 'Asset ' + verdict + ' · ' + members.length : '에셋 ' + verdict + ' · ' + members.length + '명';
+    groups.push({ label, outcome, items: members });
+  }
+  return groups;
+}
 
 function pattern(terms) {
   const choices = terms.filter(Boolean).sort((a, b) => b.length - a.length).map((term) => {
@@ -128,16 +144,19 @@ export function topicEvidence(item, topic, runs) {
   const reasons = item.reasons ?? [];
   if (!topic?.group) return { runs: citedRuns(item, runs), points, reasons };
   const key = topic.group.key;
-  const scoped = topic.mode === 'test'
-    ? runs.filter((run) => run.test_type === key)
+  const scene = topic.mode === 'issue' && key.startsWith('scene:');
+  const scoped = topic.mode === 'test' || scene
+    ? runs.filter((run) => run.test_type === (scene ? key.slice(6) : key))
     : runs;
   const matches = (reason) => topic.mode === 'test'
-    ? scoped.some((run) => reason === run.test_type + ':' + run.condition)
+    ? scoped.some((run) => reason === run.test_type + ':' + (run.condition ?? ''))
     : (issueTags[reason] ?? reason) === key;
   const links = (item.reason_evidence ?? []).filter((link) => reasons.includes(link.reason));
   const related = points.filter((point) => {
     if (!scoped.some((run) => run.run_id === point.run_id)) return false;
     if (topic.mode === 'test') return true;
+    if (scene) return !links.some((link) => link.run_id === point.run_id &&
+      link.artifact_id === point.artifact_id && link.seconds === point.seconds);
     return links.some((link) => matches(link.reason) && link.run_id === point.run_id &&
       link.artifact_id === point.artifact_id && link.seconds === point.seconds);
   });
@@ -179,7 +198,7 @@ export function groupOpinions(opinions, runs, mode, reasonName = () => undefined
       for (const run of runs) {
         const key = run.test_type;
         const linked = cited.includes(run);
-        if (linked || item.reasons?.includes(key + ':' + run.condition)) {
+        if (linked || item.reasons?.includes(key + ':' + (run.condition ?? ''))) {
           add(key, testLabel(key), testTerms[key] ?? [], linked ? [run] : []);
         }
       }
@@ -190,6 +209,15 @@ export function groupOpinions(opinions, runs, mode, reasonName = () => undefined
         const key = issueTags[reason] ?? reason;
         const linked = topicEvidence(item, { mode, group: { key } }, runs).runs;
         add(key, issueTags[reason] ?? name, issueTerms[key] ?? [name], linked);
+      }
+      if (!memo.trim()) {
+        for (const type of new Set(cited.map((run) => run.test_type))) {
+          const key = 'scene:' + type;
+          const linked = topicEvidence(item, { mode, group: { key } }, runs).runs;
+          if (!linked.length) continue;
+          const label = t(testLabel(type)) + (locale() === 'en-US' ? ' · Scene' : ' · 장면 근거');
+          add(key, label, [], linked);
+        }
       }
     }
     if (!found) missing.items.push(item);
@@ -216,15 +244,38 @@ export function runDifferences(runs) {
 const issueRecords = new Map();
 const decisions = { adopt: ['채택', 'Adopt'], exclude: ['제외', 'Exclude'], defer: ['보류', 'Defer'] };
 
-export function issueRecord(shared, group, choice) {
+function issueEntry(shared, group) {
   const key = JSON.stringify([shared.round_id, shared.variant_id ?? shared.asset, shared.asset_hash, group.key]);
-  if (choice === null) issueRecords.delete(key);
-  else if (Object.hasOwn(decisions, choice)) issueRecords.set(key, choice);
+  if (!issueRecords.has(key)) issueRecords.set(key, { dissent: '', exclusion: '' });
   return issueRecords.get(key);
+}
+
+export function issueRecord(shared, group, choice) {
+  const entry = issueEntry(shared, group);
+  if (choice === null) delete entry.choice;
+  else if (Object.hasOwn(decisions, choice)) entry.choice = choice;
+  return entry.choice;
+}
+
+const copiedRecords = new WeakMap();
+export function copyIssueRecord(draft, group, text) {
+  if (!copiedRecords.has(draft)) copiedRecords.set(draft, new Map());
+  const records = copiedRecords.get(draft);
+  const previous = records.get(group.key);
+  const body = draft.text ?? '';
+  const padded = '\n' + body + '\n';
+  if (previous && padded.includes('\n' + previous + '\n')) {
+    draft.text = padded.replace('\n' + previous + '\n', () => '\n' + text + '\n').slice(1, -1);
+  } else if (!padded.includes('\n' + text + '\n')) {
+    draft.text = body + (body && !body.endsWith('\n') ? '\n' : '') + text;
+  }
+  records.set(group.key, text);
+  return draft.text;
 }
 
 export function mountIssueRecord(host, shared, group, copy) {
   const lang = locale() === 'en-US' ? 1 : 0;
+  const entry = issueEntry(shared, group);
   const row = document.createElement('div');
   row.className = 'issue-record';
   row.setAttribute('role', 'group');
@@ -238,7 +289,11 @@ export function mountIssueRecord(host, shared, group, copy) {
   transfer.className = 'issue-copy';
   transfer.onclick = () => {
     const selected = issueRecord(shared, group);
-    if (selected) copy([title.textContent, t(group.label), decisions[selected][lang]].join(' · '));
+    if (!selected) return;
+    const lines = [[lang ? 'Issue record' : '쟁점 기록', t(group.label), decisions[selected][lang]].join(' · ')];
+    if (entry.dissent.trim()) lines.push((lang ? 'Dissent: ' : '반대 의견: ') + entry.dissent.trim());
+    if (entry.exclusion.trim()) lines.push((lang ? 'Reason for exclusion: ' : '제외 사유: ') + entry.exclusion.trim());
+    copy(lines.join('\n'));
   };
   function update() {
     const selected = issueRecord(shared, group);
@@ -259,6 +314,32 @@ export function mountIssueRecord(host, shared, group, copy) {
     row.append(button);
   }
   row.append(transfer);
+  const notes = document.createElement('details');
+  notes.className = 'issue-notes';
+  notes.open = Boolean(entry.open);
+  notes.ontoggle = () => { entry.open = notes.open; };
+  const summary = document.createElement('summary');
+  const refresh = () => {
+    const count = [entry.dissent, entry.exclusion].filter((text) => text.trim()).length;
+    summary.textContent = (lang ? 'Dissent and exclusions' : '반대 의견 및 제외 사유') + (count ? ' · ' + count : '');
+  };
+  notes.append(summary);
+  for (const [field, label] of [['dissent', lang ? 'Dissent' : '반대 의견'], ['exclusion', lang ? 'Reason for exclusion' : '제외 사유']]) {
+    const caption = document.createElement('label');
+    caption.textContent = label;
+    const input = document.createElement('textarea');
+    input.rows = 2;
+    input.dir = 'auto';
+    input.value = entry[field];
+    input.oninput = () => {
+      entry[field] = input.value;
+      refresh();
+    };
+    caption.append(input);
+    notes.append(caption);
+  }
+  row.append(notes);
+  refresh();
   update();
   host.append(row);
 }
@@ -315,7 +396,7 @@ export function mountOpinionGroups(host, { opinions, runs, reasonName, render, c
       const label = locale() === 'en-US' ? 'No matching topic' : '현재 검사와 연결된 의견 없음';
       selector.add(new Option(label, '__no_link'));
     }
-    selector.selectedIndex = noMatch ? groups.length : selected >= 0 ? selected : related >= 0 ? related : Math.max(0,match);
+    selector.selectedIndex = noMatch ? groups.length : selected >= 0 ? selected : match >= 0 ? match : Math.max(0, related);
     choose();
   }
   selector.onchange = () => choose(true);

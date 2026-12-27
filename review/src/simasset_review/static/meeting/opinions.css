@@ -121,6 +121,27 @@
 #info .op-links:empty {
   display: none;
 }
+#info .opinion-outcome {
+  font-size: 14px;
+  font-weight: 650;
+  margin: 10px 0 0;
+  padding: 5px 8px;
+  border-left: 3px solid currentColor;
+  background: var(--hover);
+  color: var(--muted);
+}
+#info .opinion-outcome[data-outcome="pass"] {
+  color: var(--green);
+}
+#info .opinion-outcome[data-outcome="fail"] {
+  color: var(--red);
+}
+#info .opinion-outcome[data-outcome="inconclusive"] {
+  color: var(--amber);
+}
+#info .opinion-outcome + .op-row {
+  padding-top: 5px;
+}
 #info .op-row .op-byline {
   position: sticky;
   top: 0;
@@ -189,6 +210,74 @@
 }
 #info .issue-record .issue-copy[hidden] {
   display: none;
+}
+#info .issue-notes {
+  flex: 1 0 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+#info .issue-notes summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 4px 0;
+}
+#info .issue-notes label {
+  display: block;
+  margin-top: 5px;
+}
+#info .issue-notes textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 3px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+#info .issue-record:has(.issue-notes[open]) {
+  max-height: min(40vh, 260px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#info .opinion-groups,
+#info .op-row,
+#info .issue-record {
+  overflow-wrap: anywhere;
+}
+#info {
+  container-type: inline-size;
+}
+@container (max-width: 360px) {
+  #info .opinion-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #info .opinion-notice {
+    grid-row: auto;
+  }
+  #info .topic-controls {
+    justify-content: space-between;
+  }
+  #info .opinion-modes button {
+    white-space: normal;
+    font-size: 13px;
+  }
+  #info .issue-record {
+    gap: 4px;
+  }
+  #info .issue-record strong {
+    flex-basis: 100%;
+  }
+  #info .issue-record button {
+    padding: 5px 6px;
+  }
+  #info .op-row .op-byline {
+    flex-wrap: wrap;
+  }
 }
 @media (max-height: 820px) {
   #info .summary-top {

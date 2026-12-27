@@ -2,6 +2,7 @@ import { $, esc } from './ui.mjs';
 import { tracePath } from './metrics.mjs';
 import { words } from './decision-evidence.mjs';
 import { evidenceOffsets, sampleLabel } from './sample-summary.mjs';
+import { eventButtons, stageButtons, stageMarks } from './events.mjs';
 
 export const metricName = (key) =>
   ({
@@ -106,13 +107,28 @@ export function mountPlot(p, m) {
   let selected = 0;
   const cues = document.createElement('div');
   cues.className = 'meeting-cues';
+  const events = document.createElement('div');
+  events.className = 'meeting-offsets';
   const summary = document.createElement('div');
   summary.className = 'meeting-sample-summary';
   const offsets = document.createElement('div');
   offsets.className = 'meeting-offsets';
-  area.before(cues, summary, offsets);
-  p.showOffsets = (marks) =>
-    evidenceOffsets(offsets, p.cues, marks, p.currentMetric(), (mark) => jump(mark.seconds));
+  area.before(events, cues, summary, offsets);
+  p.showEvents = (items) => {
+    p.events = items;
+    eventButtons(events, items, (event) => {
+      if (event.key) p.selectMetric(event.key);
+      jump(event.seconds);
+    });
+  };
+  p.showOffsets = (marks) => {
+    const staged = stageMarks(p.events ?? [], marks);
+    const key = p.currentMetric();
+    const open = (mark) => jump(mark.seconds);
+    if (m.columns.includes('grip_z_mm') && ['grip_z_mm', 'z'].includes(key)) {
+      stageButtons(offsets, staged, open);
+    } else evidenceOffsets(offsets, p.cues, staged, key, open);
+  };
   function jump(seconds) {
     if (p.jump) return p.jump(seconds);
     if (p.seek) return p.seek(seconds, true);
@@ -132,7 +148,9 @@ export function mountPlot(p, m) {
     return true;
   };
   p.updateCues = () => {
-    cueButtons(cues, p.cues, jump, p.loopPeak);
+    const pick = m.columns.includes('grip_z_mm');
+    const visible = pick ? p.cues.filter((cue) => !['grip_z_mm', 'z'].includes(cue.key)) : p.cues;
+    cueButtons(cues, visible, jump, p.loopPeak);
     p.refreshTicks?.();
     p.onMetricChange?.(p.cues);
   };

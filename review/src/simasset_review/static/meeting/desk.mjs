@@ -1,3 +1,7 @@
+import {mountRuns,alternatives,physicsInfo} from './runs.mjs';
+import {runEvents} from './events.mjs';
+import {groupedOpinions,copyIssueRecord} from './opinions.mjs';
+let crossTask;
 import {mountCohort} from './cohort.mjs';
 let linkCohort, cohortTopic;
 import {topicGuide} from './topic.mjs';
@@ -125,7 +129,17 @@ async function queue() {
   list();
   $('list').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
 }
+function closeRuns() {
+  crossTask?.abort();
+  crossTask=null;
+  $('cross').setAttribute('aria-pressed','false');
+  $('crossRuns').hidden=true;
+  $('cohort').hidden=$('physics').hidden=$('resultText').hidden=false;
+}
 function resetRun() {
+  closeRuns();
+  $('cross').hidden=true;
+  $('physics').replaceChildren();
   linkCohort=null;
   cohortTopic=null;
   $('cohort').replaceChildren();
@@ -291,7 +305,32 @@ function focusTopic(group, mode, enabled) {
 function hasTwo() {
   return new Set(verified?.marks.map((m) => m.seconds)).size > 1;
 }
+async function fetchAlternative(next,signal){
+  const path='/api/runs/'+encodeURIComponent(next.run_id);
+  const channel=['pick','probe'].includes(next.test_type)?next.test_type:'asset';
+  const [detail,data,raw]=await Promise.all([json(path,signal),json(path+'/cohort',signal),
+    next.artifacts.some(a=>a.channel===channel)?json(path+'/series?channel='+channel,signal).catch(()=>null):null]);
+  const fresh=await bridge.read(selected,signal);
+  if(signal.aborted||data.run_id!==next.run_id)throw Error();
+  if(!samePublication(shared,fresh.shared)){unavailable();throw Error()}
+  const checked=checkedRun(shared,fresh.shared,selected.variant_id,next,detail);
+  return {...checked,id:next.run_id,run:next,data,skipped:detail.execution_status==='skipped',
+    events:runEvents(next.test_type,raw,detail.metrics)};
+}
+function openRuns(){
+  if(!verified||!pair||crossTask)return;
+  compare(false);
+  pair.pause();
+  const task=crossTask=new AbortController();
+  $('single').hidden=$('cohort').hidden=$('resultText').hidden=$('physics').hidden=true;
+  $('crossRuns').hidden=false;
+  $('cross').setAttribute('aria-pressed','true');
+  $('same').setAttribute('aria-pressed','false');
+  mountRuns($('crossRuns'),{...verified,run,data:verified.cohort},alternatives(shared.runs,run),
+    next=>fetchAlternative(next,task.signal),task.signal);
+}
 function compare(on) {
+  closeRuns();
   if (on && !pair) return;
   comparison?.destroy();
   comparison = null;
@@ -377,7 +416,7 @@ function openMark(point, slot) {
     if (!comparison) compare(true);
     comparison.setPoint(slot, point);
   } else {
-    if (comparison) compare(false);
+    if (comparison||crossTask) compare(false);
     if (pair.jump ? pair.jump(point.seconds) : pair.seek(point.seconds, true)) highlight(point.seconds);
   }
 }
@@ -432,11 +471,12 @@ async function select(next, teamPoint) {
     const detail = await json(path, task.signal);
     if (task.signal.aborted) return;
     const channel = ['pick', 'probe'].includes(next.test_type) ? next.test_type : 'asset';
-    let series = null,
+    let rawSeries, series = null,
       seriesError = false;
     if (detail.execution_status === 'completed' && next.artifacts.some((a) => a.channel === channel)) {
       try {
-        series = chartData(channel, await json(path + '/series?channel=' + channel, task.signal));
+        rawSeries = await json(path + '/series?channel=' + channel, task.signal);
+        series = chartData(channel,rawSeries);
       } catch {
         seriesError = true;
       }
@@ -466,8 +506,14 @@ async function select(next, teamPoint) {
     discussions = fresh.discussions ?? [];
     canRecord = !!fresh.canRecord;
     verified = checkedRun(shared, fresh.shared, selected.variant_id, next, detail);
+    if(verified)verified.events=runEvents(next.test_type,rawSeries,detail.metrics);
     json(path + '/cohort', task.signal).then(data => {
       if (task.signal.aborted || data.run_id !== next.run_id) return;
+      physicsInfo($('physics'),[{label:runLabel(next),data}]);
+      if(verified){
+        verified.cohort=data;
+        $('cross').hidden=!pair||!alternatives(shared.runs,next).length;
+      }
       linkCohort = mountCohort($('cohort'), data);
       linkCohort?.(cohortTopic);
     }).catch(() => {
@@ -651,10 +697,7 @@ function topicControls(host, topic, explicit = false) {
     mountIssueRecord($('info'),shared,group,text=>{
       const draft=drafts.get(noteKey(selected));
       if (!draft) return;
-      const prefix=text.slice(0,text.lastIndexOf(' · ')+3);
-      const lines=draft.text.split('\n').filter(line=>!line.startsWith(prefix) ||
-        !['채택','제외','보류','Adopt','Exclude','Defer'].includes(line.slice(prefix.length)));
-      draft.text=[...lines,text].join('\n').trim();
+      copyIssueRecord(draft,group,text);
       panel='note';
       renderOpinions();
     });
@@ -764,7 +807,7 @@ function renderOpinions() {
       drafts.get(key),
       () => ({
         label: runLabel(run) + words(' · 시드 ', ' · Seed ') + run.seed + ' · ' + run.run_id,
-        points: comparison ? comparison.getTimes() : pair?.ready() ? [{ seconds: pair.time() }] : [],
+        points: comparison ? comparison.getTimes() : !crossTask && pair?.ready() ? [{ seconds: pair.time() }] : [],
       }),
       canRecord && bridge.transfer
         ? async (draft) => {
@@ -868,9 +911,18 @@ function renderOpinions() {
         selector.querySelector('.topic-controls')?.remove();
         const folded = document.createElement('details');
         folded.className = 'rest';
-        for (const item of items) {
+        for (const section of groupedOpinions(items,state.mode)){
+          if(section.label){
+            const h=document.createElement('h3');
+            h.className='opinion-outcome';
+            h.dataset.outcome=section.outcome;
+            h.textContent=section.label;
+            box.append(h);
+          }
+          for(const item of section.items){
           const include = item.memo?.trim() || item.reasons?.length || item.evidence_points?.length;
-          (include ? box : folded).append(opinion(item, topic));
+            (include || section.label ? box : folded).append(opinion(item, topic));
+          }
         }
         if (!items.length) box.textContent = t('해당 의견이 없습니다.');
         if (folded.childElementCount) {
@@ -903,6 +955,7 @@ window.startDesk = (options) => {
     list();
   };
   $('exit').onclick = options.close;
+  $('cross').onclick=openRuns;
   $('same').onclick = () => compare(false);
   $('dual').onclick = () => compare(true);
   document.addEventListener('keydown', (e) => {
@@ -921,7 +974,7 @@ window.startDesk = (options) => {
           panel,
           filter,
           dual: !!comparison,
-          point: !comparison && pair?.ready() ? {seconds: pair.time(), artifact_id: verified.v} : null,
+          point: !crossTask && !comparison && pair?.ready() ? {seconds: pair.time(), artifact_id: verified.v} : null,
           times: comparison?.getTimes() ?? [],
           ids: pins.map((o) => o.reviewer_id).filter(Boolean),
         };
@@ -936,7 +989,7 @@ window.startDesk = (options) => {
   window.addEventListener('focus', recheck);
   tools = installMeetingTools({
     bridge, choose, select, setMeeting,
-    state: () => ({rows,selected,shared,run,pair,comparison,meeting,verified}),
+    state: () => ({rows,selected,shared,run,pair,comparison:comparison||crossTask,meeting,verified}),
   });
   choose(options.row).then(() => tools.start(options.scene));
   queue().catch(() => {
