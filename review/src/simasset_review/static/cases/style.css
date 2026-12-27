@@ -254,3 +254,9 @@ mark { color: inherit; background: var(--selected); box-shadow: inset 0 -1px var
   .case-meta, .panel-head { font-size: 13px; }
   .panel-head .push { margin-left: 0; }
 }
+.workspace {position:relative;}
+.rail-toggle {padding:6px 12px; margin:6px 0;}
+.workspace.pane-closed {grid-template-columns:minmax(0,1fr);}
+@media(min-width:1024px){
+  .workspace.pane-sized:not(.pane-closed){grid-template-columns:var(--pane-size) minmax(0,1fr);}
+}

@@ -1,0 +1,8 @@
+.split-handle { display:none; }
+@media(min-width:1024px){
+  .split-handle { display:block; position:absolute; inset-block:0; width:10px; margin-left:-5px; z-index:2; touch-action:none; cursor:col-resize; }
+  .split-handle::after { content:""; position:absolute; top:calc(50% - 18px); left:3px; width:4px; height:36px; background:currentColor; opacity:.45; border-radius:4px; }
+  .split-handle:hover::after,.split-handle:focus-visible::after { opacity:1; }
+  .resizing-list { user-select:none; cursor:col-resize; }
+}
+.split-handle[hidden] { display:none; }

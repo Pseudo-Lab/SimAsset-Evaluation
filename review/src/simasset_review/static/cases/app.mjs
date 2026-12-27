@@ -1,3 +1,4 @@
+import {customName,pane,divider} from '../review-layout.mjs';
 import { $, esc, icon, name as koreanName } from '../meeting/ui.mjs';
 import { ReviewerSession } from '../reviewer-session.mjs';
 import { words, filters, metrics } from './labels.mjs';
@@ -57,6 +58,7 @@ const time = (value, precision) => numeric(value, precision) + (lang === 'ko' ? 
 const keyAsset = (raw) => /^palatial_([dn]?\d+)-/i.exec(raw)?.[1].toUpperCase() ??
   raw.replace(/^libero_/, '').replace(/_sim$/, '');
 function assetName(asset) {
+  if(customName(asset))return customName(asset);
   if (lang === 'ko') return koreanName({ asset });
   const simple = asset.replace(/^(libero_|palatial_([dn]?\d+-)?)/i, '')
     .replace(/_sim$/, '').replace(/-[0-9a-f]{6}$/i, '').replaceAll(/[-_]/g, ' ');
@@ -1156,3 +1158,20 @@ if (session) {
 } else {
   search(false);
 }
+
+const caseRoot=document.querySelector('.workspace');
+const toggleRail=document.createElement('button');
+toggleRail.className='rail-toggle';
+caseRoot.before(toggleRail);
+const railHandle=divider(caseRoot,'검색 목록 너비 조절');
+function localizeRail(){
+  railHandle.title=lang==='ko'?'두 번 누르면 기본 너비':'Double-click to reset width';
+  railHandle.setAttribute('aria-label',lang==='ko'?'검색 목록 너비 조절':'Resize search results');
+  toggleRail.textContent=caseRoot.classList.contains('pane-closed')?
+    (lang==='ko'?'검색 목록 펼치기':'Show results'):(lang==='ko'?'검색 목록 접기':'Hide results');
+}
+pane({root:caseRoot,side:caseRoot.querySelector('.rail'),handle:railHandle,toggle:toggleRail,
+  key:'case-list',min:260,maximum:w=>w*.55,opened:()=>lang==='ko'?'검색 목록 접기':'Hide results',
+  closed:()=>lang==='ko'?'검색 목록 펼치기':'Show results'});
+localizeRail();
+$('language').addEventListener('click',localizeRail);

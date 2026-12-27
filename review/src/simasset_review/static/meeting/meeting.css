@@ -368,3 +368,15 @@
     margin-top: 0;
   }
 }
+#desk,#work {position:relative;}
+#desk.slim>.split-handle {display:none;}
+#desk #work.pane-closed {grid-template-columns:minmax(0,1fr);}
+@media(min-width:1024px){
+  #desk #work.pane-sized:not(.pane-closed){grid-template-columns:minmax(0,1fr) var(--pane-size);}
+}
+@media(min-width:1051px){
+  #desk.pane-sized:not(.slim){grid-template-columns:var(--pane-size) minmax(0,1fr);}
+}
+@media(max-width:1050px){
+  #desk>.split-handle {display:none;}
+}

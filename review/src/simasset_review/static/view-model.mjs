@@ -24,7 +24,7 @@ export function format(value,precision=5) {
   if(value!==0 && Math.abs(value)<.0001) return value.toExponential(2);
   return value.toLocaleString('ko-KR',{maximumSignificantDigits:precision});
 }
-export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',search='',queue='all'}={}) {
+export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',displayName=()=>'',search='',queue='all'}={}) {
   const query=searchText(search.trim());
   const aliases={probe:'cavity test',incline:'incline test',settle:'settle test',drop:'drop test',spin:'spin test',pick:'pick and place · 파지',
     decomposed:'convex decomposition',single_hull:'single convex hull',ramp45deg:'45° incline',
@@ -33,7 +33,7 @@ export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',s
   return runs.filter(r=>(!asset || r.asset===asset) && (!test || r.test_type===test)
     && (!version || versionKey(r)===version) && (!origin || r.origin===origin) && (seed==='' || String(r.seed)===String(seed))
     && (queue!=='unreviewed' || (!r.judgments_hidden && r.judgments===0)) && (queue!=='error' || r.execution_status==='error')
-    && (!query || searchText([r.asset,r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed} 시드 ${r.seed} 시드${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
+    && (!query || searchText([r.asset,displayName(r.asset),r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed} 시드 ${r.seed} 시드${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
 }
 // Page requests browse the list without changing the selected detail.
 export function statsRuns(runs,view,namespace){
@@ -48,7 +48,7 @@ export function runListPage(rows,active,requested){
 // #33: when a batch has both Palatial density (`X_sim`) and json-mass (`X_sim_json`) files, only json is reviewed.
 export const supersededAsset = (name,names) => name.endsWith('_sim') && names.has(name+'_json');
 // One row per asset file (variant). The representative run is seed 0 with a video when there is one.
-export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',search=''}={}) {
+export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',displayName=()=>'',search=''}={}) {
   const rows=new Map();
   for(const r of runs) {
     if(namespace && r.source_namespace!==namespace) continue;
@@ -66,7 +66,7 @@ export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',
     return {...r,superseded:supersededAsset(r.asset,names),judgments_hidden:hidden,
       judgment:!hidden && verdict?.outcome?verdict:null};
   })
-    .filter(r=>(queue==='all' || !r.superseded) && (queue!=='unreviewed' || (!r.judgments_hidden && !r.judgment)) && (!query || searchText(r.asset).includes(query)))
+    .filter(r=>(queue==='all' || !r.superseded) && (queue!=='unreviewed' || (!r.judgments_hidden && !r.judgment)) && (!query || searchText(r.asset).includes(query) || searchText(displayName(r.asset)).includes(query)))
     .sort((a,b)=>a.asset.localeCompare(b.asset) || String(a.asset_version).localeCompare(String(b.asset_version)));
 }
 export function seriesSegments(points,key) {
@@ -134,4 +134,25 @@ export function reasonOptions(runs,chosen=[]) {
 export function conditionSiblings(runs,run) {
   return runs.filter(r=>r.variant_id===run.variant_id && r.seed===run.seed && (r.execution_status!=='skipped' || r.run_id===run.run_id))
     .sort((a,b)=>byTest(a.test_type,b.test_type) || String(a.condition||'').localeCompare(String(b.condition||'')) || String(a.run_id).localeCompare(String(b.run_id)));
+}
+
+// Keep the preview and the first review action tied to the same listed run.
+export function firstClip(runs) {
+  const candidates=runs.filter(r=>r.videos>0 && r.execution_status==='completed');
+  const rank=r=>[testOrder.indexOf(r.test_type)<0?99:testOrder.indexOf(r.test_type),
+    r.condition==='base'?0:1,Number(r.seed)];
+  return candidates.sort((a,b)=>{
+    const x=rank(a),y=rank(b);
+    return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];
+  })[0];
+}
+
+export function videoContext(run,runs){
+  if(run.execution_status==='skipped')return {kind:'skipped'};
+  if(run.execution_status==='error')return {kind:'error'};
+  const key=r=>JSON.stringify([r.variant_id,r.test_type,r.condition,r.source_namespace,
+    r.protocol_version,r.common_hash,...executionSettings(r)]);
+  const target=key(run);
+  const alternate=firstClip(runs.filter(other=>other.seed!==run.seed && key(other)===target));
+  return alternate?{kind:'alternate',alternate}:{kind:'missing'};
 }

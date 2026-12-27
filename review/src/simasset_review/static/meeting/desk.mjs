@@ -1,14 +1,16 @@
+import {customName,pane,divider} from '../review-layout.mjs';
 import { reasonName, useRubrics } from '../personal-review-reasons.mjs';
 import { observationCounts, linkedReasons } from '../observation-filter.mjs';
 import { checkFiles } from './side.mjs';
 import { togglePin, noteKey, renderNote } from './discussion.mjs';
-import { $, btn, esc, icon, fact, name, nameRun } from './ui.mjs';
+import { $, btn, esc, icon, fact, name as standardName, nameRun } from './ui.mjs';
 import { checkedRun, namedMark, preferredRun, samePublication } from './evidence.mjs';
 import { chartData, displayMetrics, mergePickHeights } from './metrics.mjs';
 import { mountPlot } from './plot.mjs';
 import { player } from './player.mjs';
 import { createComparison } from './comparison.mjs';
 
+const name = row => customName(row.asset)||standardName(row);
 const label = { pass: '통과', fail: '불통과', inconclusive: '보류' };
 const questions = {
   pick: '집게가 올라갈 때 물체도 함께 들렸나요?',
@@ -686,3 +688,12 @@ window.startDesk = (options) => {
 };
 if (window === window.parent)
   document.body.textContent = '함께 검토에서 에셋을 선택한 뒤 비교 화면 열기를 눌러주세요.';
+
+else {
+  const infoToggle=document.createElement('button');
+$('theme').before(infoToggle);
+pane({root:$('work'),side:$('info'),toggle:infoToggle,handle:divider($('work'),'의견 너비 조절'),
+  key:'meeting-opinions',right:true,min:270,maximum:w=>w*.52,opened:'의견 접기',closed:'의견 펼치기'});
+pane({root:$('desk'),side:$('rail'),external:true,handle:divider($('desk'),'목록 너비 조절'),
+  key:'meeting-list',min:220,maximum:w=>w*.34});
+}

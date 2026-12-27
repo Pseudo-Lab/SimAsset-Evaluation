@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {shortName} from '../src/simasset_review/static/review-layout.mjs';
+import {assetRows,filterRuns} from '../src/simasset_review/static/view-model.mjs';
+
+const raw='palatial_d00048-bottle-container-591d14';
+test('short names use the shared dictionary and keep variant identifiers',()=>{
+  assert.equal(shortName(raw),'병 모양 용기 · D00048');
+  assert.equal(shortName(raw+'_sim_json'),'병 모양 용기 · D00048_sim_json');
+  assert.equal(shortName('custom_object'),'custom_object');
+});
+test('asset aliases and raw identifiers locate the same record without changing its identity',()=>{
+  const run={asset:raw,variant_id:'v',run_id:'r',test_type:'drop',condition:'base'};
+  for(const search of ['내 병',raw]){
+    const filters={search,displayName:()=>'내 병'};
+    assert.equal(assetRows([run],new Map(),filters)[0].asset,raw);
+    assert.equal(filterRuns([run],filters)[0],run);
+  }
+});
+
+import {firstClip,videoContext} from '../src/simasset_review/static/view-model.mjs';
+test('preview uses an available base-pose video and skips failures and non-targets',()=>{
+  const base={seed:0,condition:'base',test_type:'settle',execution_status:'completed',videos:2};
+  const drop={...base,test_type:'drop'};
+  assert.equal(firstClip([drop,{...base,seed:1},base]),base);
+  assert.equal(firstClip([{...base,videos:0},{...base,execution_status:'skipped'},drop]),drop);
+  assert.equal(firstClip([{...base,execution_status:'error'}]),undefined);
+});
+test('a different seed must have the same asset, condition, protocol, batch and engine',()=>{
+  const base={variant_id:'a',seed:0,condition:'base',test_type:'settle',execution_status:'completed',
+    engine:'mujoco',batch:'one',common_hash:'hash',videos:1};
+  const noVideo={...base,seed:1,videos:0};
+  for(const field of ['variant_id','condition','test_type','engine','engine_version','engine_variant','batch','common_hash','source_namespace','protocol_version']){
+    assert.equal(videoContext(noVideo,[{...base,[field]:'other'}]).kind,'missing');
+  }
+  assert.equal(videoContext(noVideo,[base]).alternate,base);
+  for(const state of ['skipped','error'])assert.equal(videoContext({...noVideo,execution_status:state},[base]).kind,state);
+});

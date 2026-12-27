@@ -1,3 +1,5 @@
+import {pane,divider,displayName,editName} from './review-layout.mjs';
+import {firstClip,videoContext,executionSettings} from './view-model.mjs';
 import {mountRubricChecks} from './review-hints.mjs';
 import {observationCounts,linkedReasons} from './observation-filter.mjs';
 import {formDraft} from './meeting/discussion.mjs';
@@ -256,7 +258,7 @@ async function refresh(){
     const first=!allRuns.length;allRuns=runs;assetJudgments=new Map(judged.map(j=>[j.variant_id,j]));
     for(const row of [...judged,...runs])if(row.judgments_hidden)protectedVariants.add(row.variant_id);
     for(const id of protectedVariants)protectVariant(id,assetJudgments.get(id));
-    optionFilter('#asset',runs.map(r=>r.asset),'전체 에셋');optionFilter('#test',runs.map(r=>r.test_type),'전체 검사',v=>m(testLabel(v)));
+    optionFilter('#asset',runs.map(r=>r.asset),'전체 에셋',displayName);optionFilter('#test',runs.map(r=>r.test_type),'전체 검사',v=>m(testLabel(v)));
     optionFilter('#version',runs.map(versionKey),'전체 버전',v=>v==='__missing__'?m('해시 미기록'):versionText(v));
     optionFilter('#seed',runs.map(r=>String(r.seed)),'전체');optionFilter('#namespace',runs.map(r=>r.source_namespace),'모든 실행 묶음');
     if(first&&runs.length){
@@ -406,8 +408,9 @@ function renderSharedQueue(){
     const current=sameSharedCase(row,sharedSelection);
     const item=button('',()=>showSharedReview(row,true),'run asset-row'+(current?' active':''));
     item.setAttribute('aria-current',String(current));
-    const name=node('span',undefined,'run-top');
-    name.append(userText('strong',row.asset),row.decided?decisionBadge(row.decision_outcome??undefined):badge(sharedLabels[row.status]));
+    const name=node('span',undefined,'shared-asset-name');
+    item.title=row.asset;
+    name.append(userText('strong',displayName(row.asset)),row.decided?decisionBadge(row.decision_outcome??undefined):badge(sharedLabels[row.status]));
     if(row.outcomes)name.append(badge(()=>t('불통과 {fail} · 보류 {hold} / {total}',sharedFailCount(row.outcomes)),'shared-fail-count'));
     item.append(name,node('small',join(row.round_id,' · ',versionText(row.asset_hash)),'my-review-hash'));
     list.append(item);
@@ -439,7 +442,7 @@ async function showSharedReview(row,focus=false){
     for(const item of sharedPage?.files??[])if(sameSharedCase(item,row))item.status=result.status;
     renderSharedQueue();
     const head=node('header',undefined,'detail-head shared-heading'),identity=node('div',undefined,'identity');
-    identity.append(userText('h2',result.asset),ui('p',m('회차 {round} · 기준 {rubric}',{round:result.round_id,rubric:result.rubric_version}),'hint'),
+    identity.append(userText('h2',displayName(result.asset)),ui('p',m('회차 {round} · 기준 {rubric}',{round:result.round_id,rubric:result.rubric_version}),'hint'),
       ui('p',m('에셋 해시 {version}',{version:result.asset_hash}),'hint'));
     if(decision.available)identity.append(
       ui('p',decision.closed_at?m('운영자 마감 · {when}',{when:date(decision.closed_at)}):'운영자 마감 대기','hint'),
@@ -450,7 +453,15 @@ async function showSharedReview(row,focus=false){
     if(result.outcomes)actions.append(button('비교 화면 열기',()=>openDesk(row,writer)));
     head.append(identity,actions);root.append(head);
     useRubrics(result.rubrics);
-    if(result.outcomes)renderSharedEvidence(root,row,result,writer);
+    if(result.outcomes){
+      renderSharedEvidence(root,row,result,writer);
+      const panel=root.querySelector('.shared-scene-workspace');
+      const toggle=button('근거 목록 접기',null,'pane-toggle');
+      actions.append(toggle);
+      sharedPaneCleanup=pane({root:panel,side:panel.querySelector('.shared-scene-list'),
+        handle:divider(panel,'근거 목록 너비 조절'),toggle,key:'evidence',min:224,
+        maximum:w=>w*.48,opened:'근거 목록 접기',closed:'근거 목록 펼치기'});
+    }
     else if(result.evidence_issue==='mixed_common_protocol')
       root.append(ui('p','공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.','hint'));
     else root.append(ui('p',result.status==='evidence_required'
@@ -685,7 +696,9 @@ function openDesk(row,writer){
   comparisonDialog=dialog;
   dialog.showModal();
 }
+let sharedPaneCleanup;
 function clearSharedEvidence(){
+  sharedPaneCleanup?.();sharedPaneCleanup=null;
   comparisonDialog?.close();
   sharedEvidence?.dispose();
   sharedEvidence=null;
@@ -1090,7 +1103,7 @@ function renderMyReviews(){
     item.setAttribute('aria-current',String(current));
     attribute(item,'title',m('{asset}\n에셋 해시 {version}',{asset:row.asset,version:row.asset_hash}));
     const name=node('div',undefined,'run-top');
-    name.append(userText('strong',row.asset),badge(row.submitted?'제출 완료':'미제출'));
+    name.append(userText('strong',displayName(row.asset)),badge(row.submitted?'제출 완료':'미제출'));
     item.append(name,node('small',versionText(row.asset_hash),'my-review-hash'));
     list.append(item);
   }
@@ -1109,13 +1122,13 @@ function openFirstMyReview(){
 }
 function openAsset(row){detailSection='metrics';return showAsset(row.variant_id);}
 function renderAssets(){
-  const rows=assetRows(allRuns,assetJudgments,{namespace:$('#namespace').value,queue:assetQueue,search:$('#search').value});
+  const rows=assetRows(allRuns,assetJudgments,{namespace:$('#namespace').value,queue:assetQueue,displayName,search:$('#search').value});
   const total=assetRows(allRuns,assetJudgments,{namespace:$('#namespace').value,queue:'all'}).length;
   $('#run-count').textContent=`${rows.length} / ${total}`;$('#run-list').replaceChildren();
   for(const r of rows){
     const current=r.variant_id===activeVariant,b=button('',()=>openAsset(r),'run asset-row'+(current?' active':''));b.setAttribute('aria-current',String(current));
     attribute(b,'title',m('{asset}\n에셋 해시 {version}',{asset:r.asset,version:r.asset_version||m('해시 미기록')}));
-    const top=node('div',undefined,'run-top');top.append(node('strong',r.asset),
+    const top=node('div',undefined,'run-top');top.append(node('strong',displayName(r.asset)),
       r.judgments_hidden?badge('판정 가림'):r.judgment?badge(outcomes[r.judgment.outcome],r.judgment.outcome):badge('미판정'));
     const bottom=node('div',undefined,'run-bottom');bottom.append(node('small',m(versionText(r.asset_version))),ui('span',r.superseded?'json 변형본이 있어 판정에서 뺌':r.judgment?m('{reviewer} · {date}',{reviewer:r.judgment.reviewer,date:date(r.judgment.reviewed_at)}):'','review-mark'));
     b.append(top,ui('small',m('실행 {runs} · 미정지 {unsettled} · 대상 아님 {skipped} · 오류 {errors}',r)),bottom);$('#run-list').append(b);
@@ -1136,7 +1149,7 @@ function renderList(){
 // Only reuse a row while it still represents the same data and visibility.
 const runBindings=new WeakMap();
 function renderRunList(requested){
-  const rows=filterRuns(allRuns,{asset:$('#asset').value,test:$('#test').value,version:$('#version').value,origin:$('#origin').value,seed:$('#seed').value,search:$('#search').value,queue});
+  const rows=filterRuns(allRuns,{asset:$('#asset').value,test:$('#test').value,version:$('#version').value,origin:$('#origin').value,seed:$('#seed').value,displayName,search:$('#search').value,queue});
   const number=value=>value.toLocaleString('ko-KR');
   setText($('#run-count'),m(rows.length===allRuns.length?'전체 {n}건':'검색 결과 {n}건',{n:number(rows.length)}));
   const extras=Number(Boolean($('#version').value))+Number(Boolean($('#origin').value));$('#filter-count').textContent=extras?`· ${extras}`:'';
@@ -1174,7 +1187,7 @@ function runButton(r){
   b.dataset.runId=r.run_id;
   runBindings.set(b,{run:r,hidden:r.judgments_hidden,count:r.judgments});
   attribute(b,'title',m('{source}\n실행 {id}\n{origin} · {date}\n{version}',{source:r.source_run_id,id:r.run_id,origin:m(originLabel[r.origin]),date:date(r.imported_at),version:r.asset_version||m('해시 미기록')}));
-  const top=node('div',undefined,'run-top');top.append(node('strong',r.asset),ui('span',r.videos?'▷ 영상':'수치','run-media'));
+  const top=node('div',undefined,'run-top');top.append(node('strong',displayName(r.asset)),ui('span',r.videos?'▷ 영상':'수치','run-media'));
   const bottom=node('div',undefined,'run-bottom');bottom.append(badge(executionLabel[r.execution_status]||r.source_status,r.execution_status),ui('span',
     r.judgments_hidden?'판정 가림':r.judgments?m('판정 {count}',{count:r.judgments}):'판정 없음','review-mark'));
   b.append(top,node('small',join(m(testLabel(r.test_type)),' · ',m(conditionLabel(r.condition)))),node('small',executionLabelLine(r)),ui('small',m('시드 {seed}',{seed:r.seed})),bottom);
@@ -1202,10 +1215,7 @@ function mediaPanel(d,scene,{playerControls=true,picker}={}){
   head.append(ui('h3',replay?'강체 자세 재생':'시뮬레이션 영상'),duration);panel.append(head);
   if(replay)panel.append(ui('p','검사 중 기록한 위치와 회전으로 나중에 만든 영상입니다.','replay-note'));
   const videos=d.artifacts.filter(a=>a.artifact_type==='video').sort((a,b)=>Number(b.filename==='clip_visual.mp4')-Number(a.filename==='clip_visual.mp4'));
-  if(!videos.length){
-    const empty=node('div',undefined,'no-media');empty.append(node('div','◇','empty-symbol'),ui('h3',d.execution_status==='skipped'?'검사 대상이 아닙니다.':'영상이 없는 실행입니다.'),ui('p',d.execution_status==='skipped' && d.test_type!=='pick'?'이 결과에는 영상과 시계열을 생성하지 않습니다.':'수치와 원본 상태를 확인해주세요.'));
-    panel.append(empty);return panel;
-  }
+  if(!videos.length){missingVideo(panel,d);return panel;}
   const tabs=node('div',undefined,'media-switch'),video=node('video'),caption=node('div',undefined,'media-caption'),filename=node('span'),link=ui('a','영상 열기 ↗');
   tabs.setAttribute('role','group');attribute(tabs,'aria-label',m('영상 표현'));
   // The browser's own controls cover the frame while paused; ours sit below the clip.
@@ -1602,9 +1612,75 @@ function verdictBanner(s){
   if(details.memo)box.append(userText('p',details.memo));
   return box;
 }
+function reviewEntry(runs,head,identity){
+  const run=firstClip(runs);
+  const entry=node('div',undefined,'review-entry');
+  const photo=node('span',undefined,'asset-photo');
+  const text=node('div',undefined,'entry-copy');
+  entry.append(photo,text);
+  head.insertBefore(entry,identity.nextSibling);
+  if(!run){
+    photo.hidden=true;
+    const next=runs.find(r=>r.execution_status==='completed');
+    if(next)text.append(button('측정값부터 보기',()=>showRun(next.run_id),'primary'));
+    text.append(ui('small',next?'영상이 등록되지 않아 측정값부터 확인합니다.':'표에서 실행 상태를 확인하세요.'));
+    return;
+  }
+  const open=()=>{detailSection='metrics';showRun(run.run_id);};
+  const start=button('첫 영상 보기',open,'primary');
+  const context=join(m(testLabel(run.test_type)),' · ',m(conditionLabel(run.condition)),' · ',m('시드 {seed}',{seed:run.seed}));
+  text.append(start,node('small',context));
+  attribute(start,'title',join(context,' · ',executionLabelLine(run)));
+  photo.append(ui('small','불러오는 중'));
+  const fallback=()=>{photo.replaceChildren(ui('small','미리보기 없음'));};
+  async function load(){
+    const detail=run.artifacts?run:await request('/api/runs/'+run.run_id);
+    if(!photo.isConnected)return;
+    if(detail.run_id!==run.run_id || (detail.variant_id&&detail.variant_id!==run.variant_id))return fallback();
+    const file=detail.artifacts?.find(a=>a.artifact_type==='video'&&a.filename==='clip_visual.mp4');
+    if(!file)return fallback();
+    const video=node('video');
+    video.muted=true;video.playsInline=true;video.preload='auto';
+    video.onloadeddata=()=>{
+      if(!photo.isConnected)return;
+      const canvas=node('canvas');
+      canvas.width=Math.min(1280,video.videoWidth);canvas.height=Math.max(1,Math.round(canvas.width*video.videoHeight/video.videoWidth));
+      canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+      const preview=button('',()=>{
+        const {body,dialog}=openDialog(join(displayName(run.asset),' · ',context),'frame-dialog');
+        const still=node('canvas');still.width=canvas.width;still.height=canvas.height;
+        still.getContext('2d').drawImage(canvas,0,0);
+        body.append(still,button('첫 영상 보기',()=>{dialog.close();open();},'primary'));
+      },'frame-button');
+      attribute(preview,'aria-label',join(m('외형 보기'),' · ',context));
+      attribute(preview,'title',join(m('외형 보기'),' · ',context));
+      preview.append(canvas);photo.replaceChildren(preview);
+      video.onloadeddata=video.onerror=null;video.removeAttribute('src');video.load();
+    };
+    video.onerror=fallback;
+    video.src='/api/artifacts/'+file.artifact_id;
+  }
+  load().catch(fallback);
+}
+function missingVideo(panel,d){
+  const run=allRuns.find(r=>r.run_id===d.run_id);
+  const info=videoContext(run||d,run?allRuns.filter(r=>r.variant_id===d.variant_id):[]);
+  const empty=node('div',undefined,'no-media');
+  const reasons={
+    skipped:'이 조건은 검사 대상에서 제외됐습니다. 실행 상세에서 사유를 확인하세요.',
+    error:'실행 오류가 기록됐습니다. 원본 상태를 확인하세요.',
+    alternate:'이 시드에는 영상이 없습니다. 같은 조건의 다른 시드에서 촬영한 영상을 볼 수 있습니다.',
+    missing:'이 실행에는 영상 파일이 등록되지 않았습니다. 측정값과 원본 상태를 확인하세요.'
+  };
+  empty.append(ui('h3',info.kind==='skipped'?'검사 대상이 아닙니다.':'영상이 없는 실행입니다.'),ui('p',reasons[info.kind]));
+  if(info.alternate)empty.append(button(m('시드 {seed} 영상으로 이동',{seed:info.alternate.seed}),()=>showRun(info.alternate.run_id)));
+  panel.append(empty);
+}
 function seedTable(runs,{showJudgments=true}={}){
   const panel=node('section',undefined,'panel condition-panel'),head=node('div',undefined,'panel-heading');
-  head.append(ui('h3','조건 × 시드'),ui('small',m('칸을 누르면 그 실행의 영상과 측정값을 봅니다.')));panel.append(head);
+  const help=node('details',undefined,'seed-help');
+  help.append(ui('summary','시드란?'),ui('p','숫자는 같은 조건을 반복할 때 초기 위치나 각도 등을 정하는 난수 시드입니다. 점수나 평가자 번호가 아닙니다. ▶는 영상이 있는 실행입니다.'));
+  head.append(ui('h3','조건 × 시드'),help,ui('small','칸의 색은 실행 상태입니다. 통과 여부는 사람이 판정합니다.'));panel.append(head);
   const filters=node('div',undefined,'grid-filters'),count=node('output');
   const fields=[
     ['test_type','전체 검사',value=>m(testLabel(value))],
@@ -1632,7 +1708,10 @@ function seedTable(runs,{showJudgments=true}={}){
       }
       if(select.value)subset=subset.filter(r=>r[key]===select.value);
     });
-    setText(count,m('실행 {count}',{count:subset.length}));
+    const skipped=subset.filter(run=>cellState(run)==='skipped').length;
+    setText(count,m('기록 {total}건 · 대상 아님 {skipped}건 · 영상 포함 {videos}건',{
+      total:subset.length,skipped,videos:subset.filter(run=>run.videos).length
+    }));
     const next=seedGrid(subset);
     if(grid)grid.replaceWith(next);
     else panel.append(next);
@@ -1640,7 +1719,7 @@ function seedTable(runs,{showJudgments=true}={}){
   }
   refresh(-1);
   const legend=node('div',undefined,'seed-legend');
-  [['ok','정상'],['unsettled','미정지'],['skipped','대상 아님'],['error','실행 오류']].forEach(([state,label])=>{const item=node('span');item.append(node('i','', 'seed-cell '+state),ui('span',label));legend.append(item);});
+  [['ok','정상 실행'],['unsettled','미정지'],['skipped','대상 아님'],['error','실행 오류']].forEach(([state,label])=>{const item=node('span');item.append(node('i','', 'seed-cell '+state),ui('span',label));legend.append(item);});
   legend.append(ui('span','▶ 영상 있음'));
   if(showJudgments)legend.append(ui('span','• 실행 판정 있음'));
   panel.append(legend);
@@ -1649,19 +1728,30 @@ function seedTable(runs,{showJudgments=true}={}){
 function seedGrid(runs){
   const {seeds,rows}=conditionGrid(runs);
   const wrap=node('div',undefined,'table-wrap'),table=node('table',undefined,'seed-table'),thead=node('thead'),tr=node('tr');
-  const corner=ui('th','조건');corner.scope='col';tr.append(corner);
-  seeds.forEach(seed=>{const th=node('th',String(seed));th.scope='col';tr.append(th);});thead.append(tr);table.append(thead);
-  const body=node('tbody');
-  rows.forEach(row=>{
-    const tr=node('tr'),th=node('th');th.scope='row';th.append(node('span',m(testLabel(row.test)),'seed-test'),node('span',m(conditionLabel(row.condition)),'seed-condition'),node('span',executionLabelLine(row.run),'seed-engine'));tr.append(th);
+  const common=new Set(rows.map(row=>JSON.stringify(executionSettings(row.run)))).size===1;
+  if(common) table.append(node('caption',executionLabelLine(rows[0].run),'common-engine'));
+  for(const label of ['검사','조건']){
+    const th=ui('th',label);th.scope='col';tr.append(th);
+  }
+  seeds.forEach(seed=>{const th=node('th',String(seed));attribute(th,'aria-label',m('시드 {seed}',{seed}));attribute(th,'title',m('시드 {seed} · 같은 조건을 반복할 때 쓰는 난수 번호',{seed}));th.scope='col';tr.append(th);});thead.append(tr);table.append(thead);
+  let body,group;
+  rows.forEach((row,index)=>{
+    const tr=node('tr'),th=node('th');th.scope='row';
+    if(!index||row.test!==rows[index-1].test){
+      body=node('tbody');table.append(body);
+      group=node('th',m(testLabel(row.test)),'test-group');group.scope='rowgroup';tr.append(group);
+    }else group.rowSpan++;
+    th.append(node('span',m(conditionLabel(row.condition)),'seed-condition'));
+    if(!common)th.append(node('span',executionLabelLine(row.run),'seed-engine'));
+    tr.append(th);
     seeds.forEach(seed=>{const td=node('td'),r=row.cells.get(seed);
       if(r){const state=cellState(r),b=button('',()=>{detailSection='metrics';showRun(r.run_id);},'seed-cell '+state+(r.judgments?' judged':''));
-        setText(b,r.videos?'▶':'');attribute(b,'aria-label',join(m('{test} · {condition} · 시드 {seed} · {state}',{test:m(testLabel(row.test)),condition:m(conditionLabel(row.condition)),seed,state:m(stateLabel[state])}),' · ',executionLabelLine(r)));
-        attribute(b,'title',m('시드 {seed} · {state}{video}{judged}',{seed,state:m(stateLabel[state]),video:r.videos?m(' · 영상 있음'):'',judged:r.judgments?m(' · 실행 판정 있음'):''}));td.append(b);}
+        setText(b,r.videos?'▶':state==='skipped'?'–':state==='error'?'!':state==='unsettled'?'~':'·');attribute(b,'aria-label',join(m('{test} · {condition} · 시드 {seed} · {state}',{test:m(testLabel(row.test)),condition:m(conditionLabel(row.condition)),seed,state:m(stateLabel[state])}),' · ',executionLabelLine(r)));
+        attribute(b,'title',m('시드 {seed} · {state}{video}{judged}',{seed,state:m(stateLabel[state]),video:r.videos?m(' · 영상 있음'):m(' · 영상 없음'),judged:r.judgments?m(' · 실행 판정 있음'):''}));td.append(b);}
       tr.append(td);});
     body.append(tr);
   });
-  table.append(body);wrap.append(table);return wrap;
+  wrap.append(table);return wrap;
 }
 async function showAsset(id){
   const ticket=++loading;$('#detail').setAttribute('aria-busy','true');
@@ -1688,14 +1778,15 @@ async function showAsset(id){
     activeAsset=id;active=null;activeVariant=id;history.replaceState(null,'','#asset-'+id);renderList();const root=$('#detail');root.replaceChildren();
     root.append(crumbs([[namespaces.join(', ')||m('실행 묶음')],[s.asset]]));
     const head=node('div',undefined,'detail-head'),identity=node('div',undefined,'identity'),title=node('div',undefined,'identity-title'),meta=node('div',undefined,'identity-meta');
-    title.append(node('h2',s.asset),ui('span','에셋','type-tag'));
+    title.append(node('h2',displayName(s.asset)),ui('span','에셋','type-tag'));
     [m('에셋 해시 {version}',{version:versionText(s.asset_version)}),m('실행 {count}',{count:runs.length}),m('미정지 {count}',{count:runs.filter(r=>r.source_status==='unsettled').length})].forEach(t=>meta.append(node('span',t)));
     identity.append(title,meta);head.append(identity);root.append(head);
+    reviewEntry(runs,head,identity);
     if(!hidden||s.details?.kind==='team_decision')root.append(verdictBanner(s));
     const columns=node('div',undefined,'columns asset-page'),side=node('div',undefined,'verdict-column');
     if(s.details?.kind==='team_decision')side.append(teamHistory(review));
     side.append(hidden?personalReviewForm(id,assignment):assetForm({variant_id:id,asset_review:review,runs}));
-    columns.append(seedTable(runs,{showJudgments:!hidden}),side);root.append(columns);pruneCharts();
+    columns.append(seedTable(runs,{showJudgments:!hidden}),side);root.append(columns);layoutDetail(columns,side,head,s.asset);pruneCharts();
   }catch(error){
     if(ticket===loading){
       if(error.status===403 && writer?.reviewer_id)session.check();
@@ -1748,7 +1839,7 @@ async function showRun(id,scene){
     }
     root.append(bar);
     const head=node('div',undefined,'detail-head'),identity=node('div',undefined,'identity'),title=node('div',undefined,'identity-title'),meta=node('div',undefined,'identity-meta');
-    title.append(node('h2',d.asset),ui('span',testLabel(d.test_type),'type-tag'),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
+    title.append(node('h2',displayName(d.asset)),ui('span',testLabel(d.test_type),'type-tag'),badge(executionLabel[d.execution_status]||d.source_status,d.execution_status));
     [m(conditionLabel(d.config.condition)),m('시드 {seed}',{seed:d.seed}),...executionLabels(d,{includeMissing:true})].forEach(t=>meta.append(node('span',t)));
     identity.append(title,meta);const actions=node('div',undefined,'detail-actions');actions.append(button('실행 비교',()=>openRunComparison({d,series,auxiliary})),button('상세 자료',()=>openDetails(d)));head.append(identity,actions);root.append(head);
     if(d.execution_status==='error')root.append(ui('p',m('실행 오류 · {reason}',{reason:d.status_reason||d.source_status}),'warning'));
@@ -1764,7 +1855,7 @@ async function showRun(id,scene){
     if(d.execution_status!=='skipped'||series.points.length)left.append(metricStrip(d),chartPanel(series,auxiliary,scene?.channel==='video'?null:scene));
     const side=node('div',undefined,'verdict-column');side.append(personal||assetLink(d));
     if(!d.judgments_hidden)side.append(judgmentForm(d));
-    columns.append(left,side);root.append(columns);pruneCharts();
+    columns.append(left,side);root.append(columns);layoutDetail(columns,side,head,d.asset);pruneCharts();
   }catch(error){if(ticket===loading){notice(error.message,true);if(!$('#detail .detail-head'))showEmpty('실행을 불러오지 못했습니다.',error.message,true);}}
   finally{if(ticket===loading)$('#detail').setAttribute('aria-busy','false');}
 }
@@ -1775,7 +1866,7 @@ function metricsTable(d){
     value.append(node('span',m.valid?format(m.metric_value??m.metric_text):'—'),node('span',m.valid&&m.metric_value!==null?' '+m.unit:'','unit'));
     raw.append(node('span',m.raw_value),node('span',m.raw_unit?' '+m.raw_unit:'','unit'));
     row.append(node('td',m.metric_name,'metric-name'),value,raw,ui('td',m.valid?'유효':m.invalid_reason==='pick_not_evaluated'?'파지 평가 제외':m.invalid_reason||'미측정'));body.append(row);
-  });table.append(body);wrap.append(table);return wrap;
+  });wrap.append(table);return wrap;
 }
 // A function, like m(), so the text follows a language change.
 const reasonText=(reasons,rubric=true)=>()=>(reasons||[]).map(reason=>reasonLabel(reason,rubric)).join(' · ');
@@ -2288,30 +2379,37 @@ $('#shared-search').oninput=event=>{
   sharedSearchTimer=setTimeout(()=>{const value=event.target.value.trim();if(value!==sharedSearch){sharedSearch=value;refreshSharedPage(0);}},300);
 };
 // Drag the list edge to change its width; the width is kept per browser. Double-click resets it.
-(function listResizer(){
-  const workspace=$('.workspace'),sidebar=$('.run-sidebar'),handle=$('#list-resizer'),key='simasset-list-width';
-  const limit=width=>Math.round(Math.min(Math.max(width,180),workspace.clientWidth*0.6));
-  const place=()=>{handle.style.left=(sidebar.offsetLeft+sidebar.offsetWidth)+'px';};
-  const apply=width=>{
-    if(width){workspace.style.setProperty('--list-width',limit(width)+'px');workspace.classList.add('list-resized');}
-    else{workspace.style.removeProperty('--list-width');workspace.classList.remove('list-resized');}
-    place();
-  };
-  const save=()=>{try{workspace.classList.contains('list-resized')?localStorage.setItem(key,String(sidebar.offsetWidth)):localStorage.removeItem(key);}catch{/* Optional preference. */}};
-  try{apply(Number(localStorage.getItem(key))||0);}catch{place();}
-  handle.onpointerdown=event=>{
-    event.preventDefault();handle.setPointerCapture(event.pointerId);document.body.classList.add('resizing-list');
-    const start=event.clientX,width=sidebar.offsetWidth;
-    handle.onpointermove=move=>apply(width+move.clientX-start);
-    handle.onpointerup=handle.onpointercancel=()=>{handle.onpointermove=handle.onpointerup=handle.onpointercancel=null;document.body.classList.remove('resizing-list');save();};
-  };
-  handle.ondblclick=()=>{apply(0);save();};
-  handle.onkeydown=event=>{
-    const step={ArrowLeft:-20,ArrowRight:20}[event.key];
-    if(!step)return;event.preventDefault();apply(sidebar.offsetWidth+step);save();
-  };
-  window.addEventListener('resize',()=>apply(workspace.classList.contains('list-resized')?sidebar.offsetWidth:0));
-})();
+const listToggle=button('목록 접기',null,'pane-toggle');
+$('.overview h1').append(listToggle);
+$('.run-sidebar').id='review-list';
+listToggle.setAttribute('aria-controls','review-list');
+pane({root:$('.workspace'),side:$('.run-sidebar'),handle:$('#list-resizer'),toggle:listToggle,
+  key:'list',min:184,maximum:w=>Math.min(w*.45,w-680),opened:'목록 접기',closed:'목록 펼치기'});
+
+function layoutDetail(columns,side,head,raw){
+  const toggle=button('평가 접기',null,'pane-toggle');
+  const handle=node('div',undefined,'review-resizer');
+  handle.tabIndex=0;handle.setAttribute('role','separator');handle.setAttribute('aria-orientation','vertical');
+  attribute(handle,'aria-label',m('평가 너비 조절'));
+  attribute(handle,'title',m('끌어서 평가 너비 조절 · 두 번 누르면 기본 너비'));
+  columns.append(handle);side.id='review-pane';toggle.setAttribute('aria-controls',side.id);
+  const heading=head.querySelector('h2');
+  heading.title=raw;
+  const edit=button('별칭',()=>editName(raw,()=>{
+    setText(heading,displayName(raw));
+    $('#run-list').replaceChildren();renderList();
+    for(const o of $('#asset').options)if(o.value)setText(o,displayName(o.value));
+  }),'alias-button');
+  heading.after(edit);
+  const actions=head.querySelector('.detail-actions')||node('div',undefined,'detail-actions');
+  actions.append(toggle);head.append(actions);
+  const stop=pane({root:columns,side,handle,toggle,key:'review',right:true,min:260,
+    maximum:w=>Math.min(w*.52,w-370),opened:'평가 접기',closed:'평가 펼치기'});
+  const cleanup=new MutationObserver(()=>{
+    if(!columns.isConnected){stop();cleanup.disconnect();}
+  });
+  cleanup.observe($('#detail'),{childList:true});
+}
 $('#my-review-next').onclick=()=>{
   const next=nextPendingReview(selectedReviewRound(),activeVariant);
   if(!next)return;
