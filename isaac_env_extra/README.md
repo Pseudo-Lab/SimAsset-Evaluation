@@ -19,15 +19,15 @@
 | 연체 물리 | **안 해봄.** PhysX가 연체는 GPU에서만 계산함 |
 | 연체 측정 코드 | 확인. MuJoCo의 연체 계산 결과를 넣어 봄. 10배 단단하게 하면 눌림이 37%에서 3%로 줄어듦 |
 | 실제 TRINIX 파일 | 관절체·여러 부품 7개는 CPU로 돌림. 천·스펀지는 파일 점검만 함 |
-| Palatial·NVIDIA의 여러 부품 에셋 8개 | **안 해봄.** 파일을 아직 못 열어 봄 |
+| Palatial·NVIDIA의 여러 부품 에셋 8개 | CPU로 돌림 |
 
 ## 쓰는 법
 
-실행 목록은 두 개입니다. 경로는 `--assets-root` 기준입니다. TRINIX는 디스코드에서 받은 폴더 이름 그대로, 나머지는 MinIO 버킷 기준입니다.
+실행 목록은 두 개입니다. 경로는 `--assets-root` 기준입니다. 팀이 만든 에셋은 디스코드 에셋제작 채널의 `SimAsset_final.zip`을 푼 폴더, 나머지는 MinIO 버킷 기준입니다. 이름이 `_before`로 끝나는 3개는 고치기 전 파일이고 `SimAsset_1222-2`, `SimAsset_1224` 폴더에 있습니다.
 
 | 목록 | 내용 | 실행 |
 | --- | --- | --- |
-| `assets_extra.csv` | 관절체·여러 부품 15개, 천·스펀지 2개 | 이 폴더의 `run_extra.py`, `run.sh` |
+| `assets_extra.csv` | 관절체·여러 부품 15개, 천·스펀지 2개, 고치기 전 파일 3개(`_before`) | 이 폴더의 `run_extra.py`, `run.sh` |
 | `assets_trinix.csv` | TRINIX 강체 하나짜리 5개 | 기존 `isaac_env`에 `--assets-csv`로 지정 |
 
 새 목록은 `assets_extra.example.csv`를 복사해 만듭니다.

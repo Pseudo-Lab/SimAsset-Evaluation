@@ -1,6 +1,6 @@
 asset_id,usd_path,usd_sha256,body_prim,mujoco_asset_id,mujoco_material,isaac_only,source,note
-trinix_d00048,SimAsset_1222-2/d00048_bottle_container/d00048_bottle_container.usdz,8d0ae00f7e56dc6746c8d9fe6686e52177e844645940614f13a69198ce337d9d,,,,1,TRINIX,D00048 병 / Palatial D00048 과 다른 파일
-trinix_d00055,SimAsset_1222-2/d00055_bowl_basket/d00055_bowl_basket.usdz,5acdc8572213108cb5ba4514f4f20334185d64158fec3383280ee912d8efd72b,,,,1,TRINIX,D00055 바구니 / 충돌 형상 375개
-trinix_d00298,SimAsset_1222-2/d00298_espresso_cup/d00298_espresso_cup.usdz,fc2f6b59d970c5d1ffad8291469abeb4d191867b01c1be9b1df7b813c5df6bca,,,,1,TRINIX,D00298 에스프레소 잔
-trinix_d00505,SimAsset_1222-2/d00505_measuring_scale/d00505_measuring_scale.usdz,40a5bdf8df36d56c6627268d23196289b09d886f69e8bc84ff25dc98745f1cbf,,,,1,TRINIX,"D00505 저울 / 질량 없음, 밀도 800 으로 계산"
-trinix_n00996,SimAsset_1222-2/n00996_box_cutter/n00996_box_cutter.usdz,4d8f3c0283cc9b57ed623e4d73c6029b975d0c5fef1d6f1eb8ecccaa44af567f,,,,1,TRINIX,N00996 박스 커터 / 충돌 형상 1개
+trinix_d00048,SimAsset_final/d00048_bottle_container/d00048_bottle_container_final.usdz,8d0ae00f7e56dc6746c8d9fe6686e52177e844645940614f13a69198ce337d9d,,,,1,TRINIX,D00048 병 / Palatial D00048 과 다른 파일
+trinix_d00055,SimAsset_final/d00055_bowl_basket/d00055_bowl_basket_final.usdz,5acdc8572213108cb5ba4514f4f20334185d64158fec3383280ee912d8efd72b,,,,1,TRINIX,D00055 바구니 / 충돌 형상 375개
+trinix_d00298,SimAsset_final/d00298_espresso_cup/d00298_espresso_cup_final.usdz,fc2f6b59d970c5d1ffad8291469abeb4d191867b01c1be9b1df7b813c5df6bca,,,,1,TRINIX,D00298 에스프레소 잔
+trinix_d00505,SimAsset_final/d00505_measuring_scale/d00505_measuring_scale_final.usdz,40a5bdf8df36d56c6627268d23196289b09d886f69e8bc84ff25dc98745f1cbf,,,,1,TRINIX,"D00505 저울 / 질량 없음, 밀도 800 으로 계산"
+trinix_n00996,SimAsset_final/n00996_box_cutter/n00996_box_cutter_final.usdz,4d8f3c0283cc9b57ed623e4d73c6029b975d0c5fef1d6f1eb8ecccaa44af567f,,,,1,TRINIX,N00996 박스 커터 / 충돌 형상 1개
