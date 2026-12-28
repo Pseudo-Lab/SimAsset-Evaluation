@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { topicGuide } from '../src/simasset_review/static/meeting/topic.mjs';
 import {
   groupOpinions, highlightMemo, opinionMode, runDifferences, saveOpinionMode, relatedSentences, uniqueTopicRun,
-  topicEvidence, issueRecord, mountIssueRecord, groupedOpinions, copyIssueRecord, relatedTestOpinions,
+  topicEvidence, issueRecord, mountIssueRecord, groupedOpinions, copyIssueRecord,
 } from '../src/simasset_review/static/meeting/opinions.mjs';
 
 const runs = [
@@ -99,24 +99,6 @@ test('mass questions use only a real value from the selected run and retain a ge
   ] };
   assert.equal(topicGuide({ key: '질량' }, 'pick', true, cohort).question, 'Is a mass of 1.7 kg plausible?');
   assert.equal(topicGuide({ key: '관통' }, 'pick', false, cohort).question, topicGuide({ key: '관통' }, 'pick').question);
-});
-
-test('related test opinions retain a scene-only reviewer and exclude primary or unrelated opinions', () => {
-  const pick = { run_id: 'pick', test_type: 'pick', condition: 'rg6_160', seed: 0 };
-  const other = { ...pick, condition: 'rhp12_106', run_id: 'other' };
-  const primary = { memo: '질량이 무거워 들어 올리지 못했습니다.' };
-  const original = 'rg6 파지 들기 실패(F4, lift) — 그리퍼 조건 한계로 판단, 에셋 형상·물성 문제 없음.';
-  const grip = { memo: original + ' 홈 검사 결과는 정상입니다.' };
-  const scene = { evidence_points: [{ run_id: 'pick', seconds: 1 }, { run_id: 'other', seconds: 2 }] };
-  const unrelated = { memo: '낙하 시 관통이 보입니다.' };
-  const opinions = [primary, grip, scene, unrelated];
-  const all = [...runs, pick, other];
-  const group = groupOpinions(opinions, all, 'issue').find((g) => g.key === '질량');
-  const related = relatedTestOpinions(opinions, all, group, pick);
-  assert.deepEqual(related.items, [grip, scene]);
-  assert.equal(relatedSentences(grip.memo, related.terms), original);
-  assert.deepEqual(topicEvidence(scene, { mode: 'test', group: related }, all).points, scene.evidence_points);
-  assert.equal(relatedTestOpinions(opinions, all, { ...group, runs: [runs[0]] }, pick), null);
 });
 
 test('extracts original sentences without splitting decimals or losing negation', () => {
@@ -296,4 +278,15 @@ test('the mounted selector initializes and switches between all three modes', as
     delete globalThis.document;
     delete globalThis.Option;
   }
+});
+
+test('a test name alone cannot connect an opinion to a penetration issue', () => {
+  const normal = { memo: '낙하·경사·공 넣기 정상' };
+  const direct = { memo: '낙하 시 관통이 보입니다.' };
+  const tagged = { reasons: ['penetration'] };
+  const items = [normal, direct, tagged];
+  const group = (mode, key) => groupOpinions(items, runs, mode).find(g => g.key === key).items;
+  assert.deepEqual(group('issue', '관통'), [direct, tagged]);
+  assert.deepEqual(group('test', 'drop'), [normal, direct]);
+  assert.deepEqual(group('reviewer', 'all'), items);
 });

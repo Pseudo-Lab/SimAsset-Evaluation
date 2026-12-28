@@ -42,6 +42,14 @@ export function metricCues(series, indices) {
   return cues;
 }
 
+// The drop starts at release height. Keep the full trace for scaling, but
+// use the contact-based event from runEvents instead of a release-time peak.
+export function evidenceCues(extrema, test) {
+  return test === 'drop'
+    ? extrema.filter(cue => !(cue.key === 'z' && cue.kind === 'max'))
+    : extrema;
+}
+
 export function cueButtons(host, cues, jump, loop) {
   host.replaceChildren();
   for (const cue of cues) {
@@ -61,6 +69,15 @@ export function cueButtons(host, cues, jump, loop) {
       host.append(repeat);
     }
   }
+}
+
+export function measurementDetails(cues, summary, offsets) {
+  const details = document.createElement('details');
+  details.className = 'measurement-details';
+  const label = document.createElement('summary');
+  label.textContent = words('측정값 상세', 'Measurement details');
+  details.append(label, cues, summary, offsets);
+  return details;
 }
 
 export function mountPlot(p, m) {
@@ -113,7 +130,7 @@ export function mountPlot(p, m) {
   summary.className = 'meeting-sample-summary';
   const offsets = document.createElement('div');
   offsets.className = 'meeting-offsets';
-  area.before(events, cues, summary, offsets);
+  area.before(events, measurementDetails(cues, summary, offsets));
   p.showEvents = (items) => {
     p.events = items;
     eventButtons(events, items, (event) => {
@@ -175,7 +192,8 @@ export function mountPlot(p, m) {
     );
     if (p.metricTab !== selected) {
       p.metricTab = selected;
-      p.cues = metricCues(m, indices);
+      p.extrema = metricCues(m, indices);
+      p.cues = evidenceCues(p.extrema, p.test);
       summary.textContent = indices
         .map((index) => {
           const info = sampleLabel(m, index);
@@ -185,8 +203,8 @@ export function mountPlot(p, m) {
         .join(' / ');
       p.updateCues();
     }
-    const min = Math.min(...p.cues.map((cue) => cue.value));
-    const max = Math.max(...p.cues.map((cue) => cue.value));
+    const min = Math.min(...p.extrema.map((cue) => cue.value));
+    const max = Math.max(...p.extrema.map((cue) => cue.value));
     if (!Number.isFinite(min)) {
       p.draw = () => {};
       area.querySelector('.val').textContent = words('미산출', 'No data');

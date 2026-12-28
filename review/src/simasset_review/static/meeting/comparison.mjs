@@ -10,7 +10,7 @@ import {
   teamMarks,
   zoomControls,
 } from './player.mjs';
-import { cueButtons, metricCues, metricName } from './plot.mjs';
+import { measurementDetails, evidenceCues, cueButtons, metricCues, metricName } from './plot.mjs';
 import { evidenceOffsets, peakDelta, sampleLabel } from './sample-summary.mjs';
 import { eventButtons, eventStage, eventTicks, runEvents, stageButtons, stageMarks } from './events.mjs';
 
@@ -117,7 +117,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   offsets.className = 'meeting-offsets';
   const eventBar = document.createElement('div');
   eventBar.className = 'meeting-offsets';
-  heightSummary.before(eventBar, cueBar, summary, offsets);
+  heightSummary.before(eventBar, measurementDetails(cueBar, summary, offsets));
   const segment = segmentControls(
     area.querySelector('.meeting-segment'),
     () => panes.map((p) => p.video),
@@ -779,7 +779,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     columns.unshift(metric);
     metricSelect.value = key;
     const height = run.test === 'pick' && ['grip_z_mm', 'z'].includes(key);
-    cues = height ? [] : metricCues(series, [metric.index]);
+    cues = height ? [] : evidenceCues(metricCues(series, [metric.index]), run.test);
     summary.textContent = sampleLabel(series, metric.index);
     const staged = stageMarks(events, marks);
     const open = (mark) =>

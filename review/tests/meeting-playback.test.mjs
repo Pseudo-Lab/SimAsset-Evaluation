@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { segmentLength, stepTime, teamMarks } from '../src/simasset_review/static/meeting/player.mjs';
-import { metricCues } from '../src/simasset_review/static/meeting/plot.mjs';
+import { evidenceCues, metricCues } from '../src/simasset_review/static/meeting/plot.mjs';
 import {
   sampleSummary,
   sampleLabel,
@@ -162,4 +162,15 @@ test('Inset selection excludes letterboxing and crops within the source at each 
   assert.equal(pictureRect(box, 0, 0), null);
   assert.deepEqual(insetCrop({ u: 0, v: 0 }, 800, 600, 100, 80, 0.5), { x: 0, y: 0, w: 50, h: 40 });
   assert.deepEqual(insetCrop({ u: 1, v: 1 }, 800, 600, 100, 80, 0.5), { x: 750, y: 560, w: 50, h: 40 });
+});
+
+test('drop uses contact events instead of a release-height maximum and keeps trace bounds', () => {
+  const series = { columns:['t','z','max_pen'], units:['s','mm','mm'], values:[[0,150,0],[0.5,10,1],[1,30,0]] };
+  const raw = metricCues(series, [1,2]);
+  const cues = evidenceCues(raw, 'drop');
+  assert.equal(peakDelta(cues, 0.5, 'z'), '');
+  assert.equal(cues.find(c => c.key === 'z').kind, 'min');
+  assert.equal(cues.find(c => c.key === 'max_pen' && c.kind === 'max').seconds, 0.5);
+  assert.equal(raw.find(c => c.kind === 'max' && c.key === 'z').value, 150);
+  assert.deepEqual(evidenceCues(raw, 'settle'), raw);
 });

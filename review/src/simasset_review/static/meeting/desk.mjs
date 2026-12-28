@@ -1,6 +1,6 @@
 import {mountRuns,alternatives,physicsInfo} from './runs.mjs';
 import {runEvents} from './events.mjs';
-import {groupedOpinions,copyIssueRecord,relatedTestOpinions} from './opinions.mjs';
+import {groupedOpinions,copyIssueRecord} from './opinions.mjs';
 let crossTask, snapshotRuns;
 import {mountCohort} from './cohort.mjs';
 let linkCohort, cohortTopic;
@@ -562,7 +562,7 @@ async function select(next, teamPoint, resumeCross) {
       $('discussion').textContent = '이 조건에서 검사를 완료하지 못한 이유를 확인해주세요.';
       return;
     }
-    plot = { time: teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0 };
+    plot = { test: next.test_type, time: teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0 };
     if (series) mountPlot(plot, series);
     else
       $('chart').textContent = seriesError
@@ -623,7 +623,7 @@ function opinion(item, topic) {
   const excerpt = topic?.state.related && item.memo ? relatedSentences(item.memo, terms) : item.memo;
   const row = document.createElement('article');
   row.className = 'op-row';
-  if (topic?.relatedTest) row.classList.add('op-related');
+
   row.innerHTML =
     '<div class="line op-byline"><bdi class="op-author"></bdi><span class="badge"></span></div><p dir="auto"></p><div class="op-links"></div>';
   row.querySelector('bdi').textContent = item.reviewer_name;
@@ -969,17 +969,6 @@ function renderOpinions() {
           for(const item of section.items){
           const include = item.memo?.trim() || item.reasons?.length || item.evidence_points?.length;
             (include || section.label ? box : folded).append(opinion(item, topic));
-          }
-        }
-        if (topic?.mode === 'issue') {
-          const related = relatedTestOpinions(matched, shared.runs, group, run);
-          if (related) {
-            const title = document.createElement('h3');
-            title.className = 'related-opinions';
-            title.textContent = words('관련 검사 의견 ', 'Related test opinions ') + related.items.length;
-            box.append(title);
-            const testTopic = { mode: 'test', group: related, state, relatedTest: true };
-            for (const item of related.items) box.append(opinion(item, testTopic));
           }
         }
         if (!items.length) box.textContent = t('해당 의견이 없습니다.');
