@@ -117,7 +117,7 @@ class InclineTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             replay.render_run(scene, Path(tmp) / "out", meta, poses, {**COND["video"], "width": 3, "height": 2}, Mock(), Mock())
             self.assertTrue((Path(tmp) / "out" / "replay.json").is_file())
-        self.assertEqual(scene._setup_camera.call_args.kwargs, {"camera_path": "/World/ReplayCamera"})
+        self.assertEqual(scene._setup_camera.call_args.kwargs, {"camera_path": "/World/ReplayCamera", "replay": True})
 
 
 if __name__ == "__main__":

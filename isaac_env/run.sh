@@ -80,6 +80,19 @@ done
 command -v nvidia-smi >/dev/null || { echo 'GPU 인스턴스에서 실행하세요' >&2; exit 3; }
 python3 -c "import yaml,json;json.dump(yaml.safe_load(open('$HERE/conditions.yaml',encoding='utf-8')),open('$OUT/conditions.json','w'),ensure_ascii=False)" \
   || { echo 'PyYAML 이 필요합니다: pip install pyyaml' >&2; exit 2; }
+if [[ -n "$REPLAY_ROOT" ]]; then
+  # 하위 셰이더 폴더만 연결하면 상위 폴더가 root 소유가 되어 DerivedDataCache 생성이 실패합니다.
+  cache="${XDG_CACHE_HOME:-$HOME/.cache}/simasset/kit-${IMAGE##*@sha256:}"
+  command -v flock >/dev/null || { echo '재생 캐시 잠금에 flock이 필요합니다.' >&2; exit 4; }
+  mkdir -p "$cache"
+  cache=$(cd "$cache" && pwd)
+  exec 9>"$cache.lock"
+  flock -n 9 || { echo '재생 캐시 사용 중입니다. 동시 실행은 XDG_CACHE_HOME을 분리하세요.' >&2; exit 2; }
+  if [[ $(id -u) != 1234 ]]; then
+    setfacl -m u:1234:rwx "$cache"
+  fi
+  REPLAY_MOUNT+=(-v "$cache:/isaac-sim/kit/cache:rw")
+fi
 WORK=$(mktemp -d "$OUT/.work-XXXX")
 cp -r "$HERE"/. "$WORK"/ && cp "$OUT/conditions.json" "$WORK/conditions.json" && cp "$ASSETS_CSV" "$WORK/assets.csv"
 mkdir -p "$OUT/logs"
