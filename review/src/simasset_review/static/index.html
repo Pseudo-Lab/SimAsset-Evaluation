@@ -26,9 +26,22 @@
 <label id="global-search" class="search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="search" placeholder="에셋·조건 검색" aria-label="실행 검색" autocomplete="off"></label>
 <div id="asset-controls"><div class="filters single"><label>실행 묶음<select id="namespace"><option value="">모든 실행 묶음</option></select></label></div>
 <div id="asset-queue" class="queue-filter" role="group" aria-label="에셋 목록 범위"><button data-asset-queue="target" aria-pressed="true" title="json 질량 변형본(_sim_json)이 있는 밀도 1000 변형본(_sim)은 뺍니다 (#33)">판정 대상</button><button data-asset-queue="unreviewed" aria-pressed="false">판정 없음</button><button data-asset-queue="all" aria-pressed="false">전체</button></div></div>
-<div id="run-controls" hidden><div class="filters run-filters"><label>에셋<select id="asset"><option value="">전체 에셋</option></select></label><label>검사<select id="test"><option value="">전체 검사</option></select></label><label>seed<select id="seed"><option value="">전체</option></select></label></div>
+<div id="run-controls" hidden>
+<details class="run-help">
+  <summary>실행 수가 많은 이유</summary>
+  <p>같은 에셋도 검사·조건·시드가 다르면 실행 기록이 따로 생깁니다. 모든 실행을 하나씩 평가할 필요는 없습니다.</p>
+  <p>난수 시드는 초기 위치나 각도 등의 무작위 변화를 재현하는 번호입니다.</p>
+</details>
+<div class="filters run-filters"><label>에셋<select id="asset"><option value="">전체 에셋</option></select></label><label>검사<select id="test"><option value="">전체 검사</option></select></label><label>난수 시드<select id="seed"><option value="">전체</option></select></label></div>
 <details class="extra-filters"><summary>추가 필터 <span id="filter-count"></span></summary><div class="filters"><label>에셋 버전<select id="version"><option value="">전체 버전</option></select></label><label>자료 구분<select id="origin"><option value="">모든 자료</option><option value="team_shared">팀 공유 결과</option><option value="local_reproduction">로컬 재현 결과</option><option value="fixture">기능 시험 데이터</option></select></label></div></details>
-<div id="run-queue" class="queue-filter" role="group" aria-label="실행 목록 범위"><button data-queue="all" aria-pressed="true">전체</button><button data-queue="unreviewed" aria-pressed="false">판정 없음</button><button data-queue="error" aria-pressed="false">오류</button></div></div>
+<div id="run-queue" class="queue-filter" role="group" aria-label="실행 목록 범위"><button data-queue="all" aria-pressed="true">전체</button><button data-queue="unreviewed" aria-pressed="false">판정 없음</button><button data-queue="error" aria-pressed="false">오류</button></div>
+<div id="run-range" role="status"></div>
+<div id="run-pager" hidden>
+  <button type="button" id="run-prev" class="step-button" aria-label="이전 페이지">‹</button>
+  <select id="run-page" aria-label="실행 목록 페이지"></select>
+  <button type="button" id="run-next" class="step-button" aria-label="다음 페이지">›</button>
+  <button type="button" id="run-current" class="text-button" hidden>선택한 실행으로 돌아가기</button>
+</div></div>
 <div id="shared-controls" hidden><label>정렬<select id="shared-sort"><option value="default">기본 순서</option><option value="fail_ratio">불통과 비율 높은 순</option><option value="fail_ratio_asc">불통과 비율 낮은 순</option></select></label><label>팀 결론<select id="shared-decision"><option value="all">전체</option><option value="undecided">팀 결론 전</option><option value="decided">팀 결론 확정됨</option><option value="pass">팀 결론: 통과</option><option value="fail">팀 결론: 불통과</option><option value="inconclusive">팀 결론: 보류</option></select></label><label>이름 검색<input type="search" id="shared-search" placeholder="에셋 이름 검색" autocomplete="off" maxlength="200"></label></div>
 <div id="my-review-controls" hidden>
   <label>평가 회차<select id="my-review-round"></select></label>

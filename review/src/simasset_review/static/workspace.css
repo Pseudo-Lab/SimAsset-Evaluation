@@ -378,3 +378,15 @@
 .personal-review-actions .draft-state { margin:0 0 4px; }
 .personal-review-actions .draft-state:empty { display:none; }
 .personal-review-actions .primary { width:100%; padding:9px; }
+
+#run-pager:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+#run-page { width:auto; font-size:12px; font-variant-numeric:tabular-nums; }
+#run-pager .step-button { min-width:30px; font-size:16px; line-height:1.2; }
+#run-current { margin-inline-start:auto; }
+
+.run-help { color:var(--muted);font-size:12px;margin-bottom:9px; }
+.run-help summary { cursor:pointer; }
+.run-help p { margin:6px 0; }
+#run-range:not(:empty) { color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;margin-bottom:5px; }
+#run-page { flex:1;min-width:0; }
+#run-current:not([hidden]) { width:100%;text-align:start; }
