@@ -96,7 +96,7 @@ class Scene:
     # ------------------------------------------------------------ 에셋
     def load_asset(self, usd_path, body_prim: str | None = None, anchor="/World/Asset"):
         from isaacsim.core.utils.stage import add_reference_to_stage
-        from pxr import UsdPhysics
+        from pxr import Usd, UsdPhysics
         add_reference_to_stage(usd_path=str(usd_path), prim_path=anchor)
         st = self.stage
         if body_prim:
@@ -109,7 +109,7 @@ class Scene:
                                    f"{[str(b.GetPath()) for b in bodies]}")
             bpath = str(bodies[0].GetPath())
         self.body_path = bpath
-        self.colliders = [p for p in st.Traverse()
+        self.colliders = [p for p in Usd.PrimRange.Stage(st, Usd.TraverseInstanceProxies())
                           if (str(p.GetPath()) == bpath or str(p.GetPath()).startswith(bpath + "/"))
                           and p.HasAPI(UsdPhysics.CollisionAPI)]
         if not self.colliders:

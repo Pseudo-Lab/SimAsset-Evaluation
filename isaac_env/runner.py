@@ -447,6 +447,9 @@ def main(argv=None):
         # Kit의 빠른 종료는 close() 이후의 Python 코드를 실행하지 않을 수 있습니다.
         exit_code = int("error" in summary or "diverged" in summary)
         print("RESULTS", json.dumps(summary), flush=True)
+    except Exception:
+        traceback.print_exc()
+        raise
     finally:
         isaac_scene.close_app(wait_for_replicator=not args.no_video, exit_code=exit_code)
     return exit_code

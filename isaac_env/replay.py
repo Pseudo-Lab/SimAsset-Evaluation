@@ -114,6 +114,8 @@ def static_body(scene):
     body = stage.GetPrimAtPath(scene.body_path)
     UsdPhysics.RigidBodyAPI(body).CreateRigidBodyEnabledAttr(False)
     for collider in scene.colliders:
+        if collider.IsInstanceProxy():
+            continue
         UsdPhysics.CollisionAPI(collider).CreateCollisionEnabledAttr(False)
     transform = UsdGeom.Xformable(body)
     scale = Gf.Transform(transform.GetLocalTransformation()).GetScale()
