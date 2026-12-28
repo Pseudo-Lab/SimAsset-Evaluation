@@ -33,20 +33,24 @@ def parts_metrics(scene, t, rows, settled_at, status):
     out = dict(duration_s=float(t[-1]), settle_time_s=settled_at)
     if not ok:
         return out, []
-    sample = ok[:: max(1, len(ok) // 800)] + [ok[-1]]
-    low = [lowest_z(scene.colliders, unpack(r, scene.bodies)) for r in sample]
-    first, last = scene.start, unpack(ok[-1], scene.bodies)
+    poses = [unpack(r, scene.bodies) for r in ok]
+    low = [lowest_z(scene.colliders, p) for p in poses[:: max(1, len(ok) // 800)] + [poses[-1]]]
+    first, last = scene.start, poses[-1]
     r0, r1 = first[scene.root][1], last[scene.root][1]
     out["root_tilt_deg"] = float(np.degrees(np.arccos(np.clip((r1 @ scene.upright.T)[2, 2], -1, 1))))
     out["max_floor_penetration_mm"] = float(max(0.0, -min(low)) * 1000)
     out["final_floor_penetration_mm"] = float(max(0.0, -low[-1]) * 1000)
+    # 첫 step 에 부품이 튄 거리. 0 에 가까워야 정상이고, 크면 부품끼리 겹친 채 시작했거나 관절 시작 위치가 어긋난 것
+    jump = {b.rsplit("/", 1)[-1]: float(np.linalg.norm(poses[0][b][0] - first[b][0]) * 1000) for b in scene.bodies}
+    out["start_jump_part"] = max(jump, key=jump.get)
+    out["start_jump_mm"] = jump[out["start_jump_part"]]
     js = []
     for j in scene.joints:
-        s = [j.state(unpack(r, scene.bodies)) for r in ok]
+        s = [j.state(p) for p in poses]
         pos = np.array([x["position"] for x in s])
         if j.type == "revolute":
             pos = np.degrees(np.unwrap(np.radians(pos)))
-        js.append(dict(name=j.name, type=j.type, unit=j.unit if j.movable else None, low=j.low, high=j.high,
+        js.append(dict(name=j.name, type=j.type, unit=j.unit if j.type != "fixed" else None, low=j.low, high=j.high,
                        start=float(j.state(first)["position"]), final=float(pos[-1]), min=float(pos.min()),
                        start_gap_mm=float(j.state(first)["gap_mm"]), max=float(pos.max()), over_limit=over(pos, j), max_gap_mm=float(max(x["gap_mm"] for x in s)),
                        final_gap_mm=float(s[-1]["gap_mm"]), max_twist_deg=float(max(x["twist_deg"] for x in s))))

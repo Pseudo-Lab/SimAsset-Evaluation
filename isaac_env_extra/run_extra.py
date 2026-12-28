@@ -173,7 +173,8 @@ def save_run(engine, out, args, cond, usd, base, scene, ts, xs, status, result, 
     doc = dict(**base, status=status, engine=engine.name, engine_version=engine.version, video_frames=n,
                metrics=result, joints=js)
     if shape is None:
-        doc.update(root_part=scene.root, released_world_joints=scene.released)
+        doc.update(root_part=scene.root, released_world_joints=scene.released,
+                   joint_state_added=scene.joint_state_added)
     (out / "result.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
     return doc
 

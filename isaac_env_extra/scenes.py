@@ -128,7 +128,7 @@ class PartsScene:
                 if had_root:
                     UsdPhysics.ArticulationRootAPI.Apply(st.GetPrimAtPath(self.root))
                 self.released.append(j.name)
-        self.joints = [j for j in js if j.world_side is None and j.type in ("revolute", "prismatic", "fixed")]
+        self.joints = [j for j in js if j.world_side is None and j.type in ("revolute", "prismatic", "fixed", "ball")]
 
         self.upright = usd_poses(st, [self.root])[self.root][1]
         r = np.asarray(rot) @ up
@@ -136,12 +136,32 @@ class PartsScene:
         z = parts.lowest_z(self.colliders, usd_poses(st, self.bodies))
         op.Set(_matrix(r, (dxy[0], dxy[1], height - z)))
         self.start = usd_poses(st, self.bodies)
+        self._start_joints()
         self.target = None
         if target is None:
             floor(st, cond)
         else:
             self._push(*target)
         st.Save()
+
+    def _start_joints(self):
+        """파일에서 이미 열려 있는 관절의 위치를 엔진에 알려 줍니다.
+
+        PhysX articulation 은 부품이 놓인 자리가 아니라 관절 상태 값(없으면 0)에서 시작합니다. 50 mm 열린 채 저장된
+        서랍이 첫 step 에 0 mm 로 순간 이동하는 것을 막습니다. 파일에 상태 값이 있으면 그대로 둡니다.
+        """
+        self.joint_state_added = []
+        for j in self.joints:
+            if j.type not in ("revolute", "prismatic"):
+                continue
+            pos = j.state(self.start)["position"]
+            axis = "angular" if j.type == "revolute" else "linear"
+            attr, prim = f"state:{axis}:physics:position", self.stage.GetPrimAtPath(j.path)
+            if abs(pos) < 1e-3 or prim.GetAttribute(attr).HasAuthoredValue():
+                continue
+            prim.AddAppliedSchema(f"PhysicsJointStateAPI:{axis}")
+            prim.CreateAttribute(attr, Sdf.ValueTypeNames.Float).Set(float(pos if axis == "angular" else pos / 1000))
+            self.joint_state_added.append(j.name)
 
     def _push(self, name, side, contact=False):
         """밑판을 세상에 고정하고, 관절 하나를 한쪽 끝으로 밉니다. 중력은 끕니다.
@@ -174,6 +194,10 @@ class PartsScene:
                 UsdPhysics.Joint(prim).CreateCollisionEnabledAttr(True)
             d = UsdPhysics.DriveAPI.Apply(prim, kind)
             k = np.pi / 180 if kind == "angular" else 1.0          # 회전은 USD 가 도 단위를 씀
+            for a in prim.GetAttributes():               # 관절 마찰이 미는 힘보다 크면 끝까지 못 감. 여기서는 범위와 걸림만 봄
+                if a.GetName() == "physxJoint:jointFriction" or (
+                        a.GetName().startswith("physxJointAxis:") and "riction" in a.GetName()):
+                    a.Set(0.0)
             d.CreateTypeAttr("acceleration")
             d.CreateStiffnessAttr(float(w[0] * k))
             d.CreateDampingAttr(float(w[1] * k))

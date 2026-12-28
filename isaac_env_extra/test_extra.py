@@ -51,6 +51,8 @@ class Files(unittest.TestCase):
         self.assertIn("고정", self.notes("drawer"))
         self.assertIn("충돌 형상이 없습니다", self.notes("bucket"))
         self.assertIn("한계가 없습니다", self.notes("bucket_unlimited"))
+        self.assertIn("armature", self.notes("chain"))
+        self.assertNotIn("armature", self.notes("drawer"))
 
     def test_y_up_and_units(self):
         from scenes import PartsScene
@@ -101,6 +103,27 @@ class Physics(unittest.TestCase):
             self.assertLess(d["joints"][0]["over_limit"], 0.01)
             self.assertLess(d["joints"][0]["max_gap_mm"], 1)
         self.assertEqual(self.docs["drawer/drop/base"]["released_world_joints"], ["world_fixed"])
+
+    def test_open_drawer_starts_open(self):
+        d = self.docs["drawer_open/settle/base"]
+        self.assertAlmostEqual(d["joints"][0]["start"], -50, delta=0.1)
+        self.assertLess(d["metrics"]["start_jump_mm"], 0.5)       # 첫 step 에 0 mm 로 튀면 50
+        self.assertEqual(d["joint_state_added"], ["rail"])
+        self.assertEqual(self.docs["drawer/settle/base"]["joint_state_added"], [])
+
+    def test_joint_friction_does_not_hide_range(self):
+        self.assertLess(self.docs["bucket_stiff/joint/hinge_high"]["metrics"]["miss"], 1)
+
+    def test_sunk_lid_is_reported(self):
+        m = self.docs["jar_sunk/settle/base"]["metrics"]
+        self.assertGreater(m["start_jump_mm"], 0.3)
+        self.assertLess(self.docs["jar/settle/base"]["metrics"]["start_jump_mm"], 0.1)
+
+    def test_chain_bends(self):
+        d = self.docs["chain/drop/tilt30"]
+        self.assertEqual({j["type"] for j in d["joints"]}, {"ball"})
+        self.assertGreater(max(j["max"] for j in d["joints"]), 5)
+        self.assertLess(max(j["max_gap_mm"] for j in d["joints"]), 1)
 
     def test_loose_lid_moves(self):
         m = self.docs["jar/drop/tilt30"]["metrics"]["loose_part_shift_mm"]

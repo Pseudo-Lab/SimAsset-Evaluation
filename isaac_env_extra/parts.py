@@ -72,7 +72,10 @@ class Joint:
         self.path = str(prim.GetPath())
         self.name = prim.GetName()
         self.type = {"PhysicsRevoluteJoint": "revolute", "PhysicsPrismaticJoint": "prismatic",
-                     "PhysicsFixedJoint": "fixed"}.get(str(prim.GetTypeName()), str(prim.GetTypeName()))
+                     "PhysicsFixedJoint": "fixed", "PhysicsSphericalJoint": "ball"}.get(str(prim.GetTypeName()),
+                                                                                        str(prim.GetTypeName()))
+        if self.type == "PhysicsJoint" and all(self._locked(prim, a) for a in ("transX", "transY", "transZ")):
+            self.type = "ball"                           # 위치만 묶고 회전은 자유. 호스·케이블을 토막으로 이을 때 씀
         self.body, self.local_p, self.local_r = [], [], []
         cache = UsdGeom.XformCache()
         for rel, pos, rot in ((j.GetBody0Rel(), j.GetLocalPos0Attr(), j.GetLocalRot0Attr()),
@@ -103,13 +106,19 @@ class Joint:
             if lo is not None and hi is not None and lo <= hi and abs(lo) < big and abs(hi) < big:
                 self.low, self.high = lo * k, hi * k
 
+    @staticmethod
+    def _locked(prim, axis):
+        lim = UsdPhysics.LimitAPI.Get(prim, axis)
+        lo, hi = lim.GetLowAttr().Get(), lim.GetHighAttr().Get()
+        return lo is not None and hi is not None and lo > hi    # USD 규칙: 낮은 값이 높은 값보다 크면 잠긴 축
+
     @property
     def movable(self):
         return self.type in ("revolute", "prismatic")
 
     @property
     def unit(self):
-        return "deg" if self.type == "revolute" else "mm"
+        return "mm" if self.type == "prismatic" else "deg"
 
     @property
     def world_side(self):
@@ -133,6 +142,8 @@ class Joint:
             pos = np.degrees(np.arctan2(rel[c, b] - rel[b, c], rel[b, b] + rel[c, c]))
             tilt = np.degrees(np.arccos(np.clip(rel[a, a], -1, 1)))
             return dict(position=pos, gap_mm=np.linalg.norm(d) * 1000, twist_deg=tilt)
+        if self.type == "ball":                          # 위치 = 처음 방향에서 꺾인 각도
+            return dict(position=ang, gap_mm=np.linalg.norm(d) * 1000, twist_deg=0.0)
         return dict(position=0.0, gap_mm=np.linalg.norm(d) * 1000, twist_deg=ang)
 
 
@@ -250,7 +261,7 @@ def inspect(usd_path) -> dict:
                          "(시작하자마자 부품이 튀어 붙음)")
         if j.movable and j.low is not None and not j.low - 0.5 <= s["position"] <= j.high + 0.5:
             notes.append(f"{j.name}: 시작 위치 {s['position']:.1f} 가 한계 {j.low:.1f}~{j.high:.1f} {j.unit} 밖입니다")
-        if j.type not in ("revolute", "prismatic", "fixed"):
+        if j.type not in ("revolute", "prismatic", "fixed", "ball"):
             notes.append(f"{j.name}: {j.type} 은 위치 측정을 지원하지 않습니다")
         elif j.movable and j.low is None:
             notes.append(f"{j.name}: 움직임 한계가 없습니다")
@@ -258,6 +269,10 @@ def inspect(usd_path) -> dict:
             notes.append(f"{j.name}: 물체가 세상에 고정돼 있습니다 (낙하 검사 때는 풀고 돌림)")
         if j.world_side is None and j.body[0] == j.body[1]:
             notes.append(f"{j.name}: 관절 양쪽이 같은 부품입니다")
+    ball = [stage.GetPrimAtPath(j.path) for j in js if j.type == "ball"]
+    if ball and any(p.HasAPI(UsdPhysics.ArticulationRootAPI) for p in prims) and not any(
+            "physxJointAxis" in a.GetName() and a.GetName().endswith("armature") and a.Get() for p in ball for a in p.GetAttributes()):
+        notes.append(f"토막을 이은 관절 {len(ball)}개에 armature(관절 관성) 값이 없습니다. PhysX 에서 계산이 발산할 수 있습니다")
     linked = {b for j in js for b in j.body if b}
     if len(bs) > 1:
         notes += [f"{b.rsplit('/', 1)[-1]}: 관절 없이 따로 노는 부품입니다" for b in paths if b not in linked]
