@@ -31,3 +31,70 @@ test('shared queue resolves unique Korean names without guessing short ambiguous
   assert.equal(sharedQuery('그릇'),'그릇');
   assert.equal(sharedQuery('bottle'),'bottle');
 });
+
+test('single replay links wait for a frame and never clamp an invalid scene to the clip',async()=>{
+  const {replayClock}=await import('../src/simasset_review/static/meeting/scene-link.mjs');
+  const video={readyState:1,duration:2,currentTime:1,paused:false,pause(){this.paused=true;}};
+  const clock=replayClock(video);
+  assert.equal(clock.ready(),false);
+  assert.equal(clock.seek(.5),false);
+  video.readyState=2;
+  assert.equal(clock.ready(),true);
+  assert.equal(clock.seek(.5),true);
+  assert.equal(clock.time(),.5);
+  assert.equal(video.paused,true);
+  assert.equal(clock.seek(3),false);
+  assert.equal(clock.time(),.5);
+  assert.equal(clock.seek(0),true);
+  assert.equal(clock.time(),0);
+  video.error={};
+  assert.equal(clock.ready(),false);
+  assert.equal(clock.failed(),true);
+});
+
+test('shared links seek the selected clip only and keep live follow opt-in',async t=>{
+  const {installMeetingTools}=await import('../src/simasset_review/static/meeting/tools.mjs');
+  const elements=new Map();
+  function element(id) {
+    if(!elements.has(id))elements.set(id,{addEventListener(){},textContent:''});
+    return elements.get(id);
+  }
+  const globals={document:{body:{dataset:{}},documentElement:{lang:'en'},getElementById:element,addEventListener(){}},
+    window:{addEventListener(){}}};
+  for(const [key,value] of Object.entries(globals)){
+    const old=globalThis[key];
+    globalThis[key]=value;
+    t.after(()=>{if(old===undefined)delete globalThis[key];else globalThis[key]=old;});
+  }
+  const calls=[],runs=[{run_id:'default'},{run_id:'linked'}];
+  const selected={variant_id:'v',round_id:'round'};
+  const state={selected,run:runs[0],shared:{runs},meeting:false};
+  const bridge={present(){assert.fail('must not share automatically');}};
+  const tools=installMeetingTools({
+    bridge,
+    state:()=>state, setMeeting:value=>state.meeting=value,
+    select:async run=>{
+      state.run=run;
+      state.clock={ready:()=>true,seek:(...args)=>{calls.push(args);return true;}};
+    },
+  });
+  tools.refresh();
+  assert.equal(element('live').hidden,true);
+  assert.equal(element('copyScene').hidden,true);
+  await tools.start({...selected,run_id:'linked',seconds:.375,meeting:true,room:'room'});
+  assert.equal(state.run,runs[1]);
+  assert.deepEqual(calls,[[.375,true]]);
+  assert.equal(element('follow').hidden,false);
+  assert.equal(element('live').hidden,true);
+  assert.equal(element('copyScene').hidden,false);
+  assert.equal(element('toolStatus').textContent,'');
+  delete bridge.present;
+  tools.refresh();
+  assert.equal(element('copyScene').hidden,false);
+  assert.equal(element('follow').hidden,true);
+  assert.equal(element('liveHelp').hidden,true);
+  state.clock=null;
+  tools.refresh();
+  assert.equal(element('follow').hidden,true);
+  assert.equal(element('copyScene').hidden,true);
+});

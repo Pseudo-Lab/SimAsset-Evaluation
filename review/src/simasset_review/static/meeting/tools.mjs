@@ -4,7 +4,19 @@ import {$} from './ui.mjs';
 
 export function installMeetingTools({bridge,choose,select,setMeeting,state}) {
   const menu=$('meetingTools'), status=$('toolStatus'), live=$('live'), follow=$('follow');
-  let source=null, running=false, tick=null, busy=false, following=false;
+  let source=null, running=false, tick=null, busy=false, following=false, invite=false;
+  function refresh(){
+    const {clock,comparison}=state();
+    const available=clock?.ready() && !comparison;
+    const canShare=available && typeof bridge.present==='function';
+    $('copyScene').hidden=!available;
+    $('liveHelp').hidden=!canShare;
+    live.hidden=!canShare||invite;
+    follow.hidden=!canShare||!invite;
+  }
+  refresh();
+  menu.addEventListener('toggle',refresh);
+  for (const event of ['loadeddata','seeked','error']) $('stage').addEventListener(event,refresh,true);
   const sizes=['standard','large','larger'];
   function resize(value) {
     document.body.dataset.readSize=sizes.includes(value)?value:'standard';
@@ -16,10 +28,10 @@ export function installMeetingTools({bridge,choose,select,setMeeting,state}) {
     try { localStorage.setItem('simasset-reading',e.target.value); } catch {}
   };
   function position(){
-    const {selected,run,pair,comparison}=state();
-    if (!pair?.ready() || comparison) throw Error();
+    const {selected,run,clock,comparison}=state();
+    if (!clock?.ready() || comparison) throw Error();
     return {variant_id:selected.variant_id,round_id:selected.round_id,run_id:run.run_id,
-      seconds:Number(pair.time().toFixed(3))};
+      seconds:Number(clock.time().toFixed(3))};
   }
   async function move(point) {
     let current=state();
@@ -35,11 +47,11 @@ export function installMeetingTools({bridge,choose,select,setMeeting,state}) {
     if(current.run!==target) await select(target);
     if(!state().meeting) setMeeting(true);
     if(state().comparison) $('same').click();
-    const player=state().pair;
-    if(!player) throw Error();
-    for(let i=0;i<100&&!player.ready()&&state().pair===player;i++)
+    const player=state().clock;
+    if(!player || state().run!==target) throw Error();
+    for(let i=0;i<100&&!player.ready()&&!player.failed?.()&&state().clock===player;i++)
       await new Promise(resolve=>setTimeout(resolve,100));
-    if(state().pair!==player||!player.ready()||!player.seek(point.seconds,true)) throw Error();
+    if(state().clock!==player||!player.ready()||!player.seek(point.seconds,true)) throw Error();
   }
   function warn(message){status.textContent=message;menu.open=true;}
   function stop(){
@@ -69,7 +81,7 @@ export function installMeetingTools({bridge,choose,select,setMeeting,state}) {
     try {await navigator.clipboard.writeText(url);status.textContent=words('링크를 복사했습니다.','Link copied.');}
     catch {status.textContent=url;}
   }
-  $('copyScene').onclick=()=>copy().catch(()=>warn(words('동기 재생에서 영상을 먼저 여세요.','Open a single timeline first.')));
+  $('copyScene').onclick=()=>copy().catch(()=>warn(words('영상을 먼저 열고 재생 준비가 끝날 때까지 기다려 주세요.','Wait until the video is ready.')));
   $('nextPending').onclick=()=>{
     const {rows,selected}=state();
     const i=rows.findIndex(r=>r.variant_id===selected.variant_id);
@@ -95,13 +107,13 @@ export function installMeetingTools({bridge,choose,select,setMeeting,state}) {
   $('liveStop').onclick=stop;
   document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.open=false;});
   window.addEventListener('pagehide',stop,{once:true});
-  return {async start(scene){
+  return {refresh, async start(scene){
     if(!scene)return;
     if(scene.meeting&&state().run&&!state().meeting)setMeeting(true);
     if(!scene.run_id)return;
     try{
       await move(scene);
-      if(scene.room){source=scene.room;follow.hidden=false;live.hidden=true;menu.open=true;}
+      if(scene.room){source=scene.room;invite=true;refresh();menu.open=true;}
     }catch{warn(words('공유한 실행 또는 시점을 열 수 없습니다.','Shared scene unavailable.'));}
   }};
 }

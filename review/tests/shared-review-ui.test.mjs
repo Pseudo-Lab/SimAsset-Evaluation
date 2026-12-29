@@ -570,3 +570,22 @@ test('polling removes an untimed opinion link whose public reference disappeared
   await check;
   assert.equal(workspace.isConnected,false);
 });
+
+test('catalog refresh never replaces a shared scene with the first asset',async()=>{
+  const opened=[],runs=[{run_id:'first',variant_id:'variant',source_namespace:'sample',videos:1}];
+  const control={setAttribute(){}};
+  const context={
+    view:'shared',refreshTicket:0,activeAsset:null,active:null,allRuns:[],protectedVariants:new Set(),
+    $:()=>control,request:async path=>path.includes('/runs')?runs:[],optionFilter(){},renderStats(){},renderList(){},
+    showRun:id=>opened.push(id),showAsset:id=>opened.push(id),renderImports(){},
+    notice:message=>assert.fail(message),
+  };
+  const refresh=loadFunction('refresh',context);
+  await refresh();
+  assert.deepEqual(opened,[]);
+  assert.equal(context.allRuns[0],runs[0]);
+  context.view='assets';
+  context.active='first';
+  await refresh();
+  assert.deepEqual(opened,['first']);
+});

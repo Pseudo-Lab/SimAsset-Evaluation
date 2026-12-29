@@ -20,6 +20,8 @@ export const english = {
   '영상 요청 안 함':'Video not requested', '영상 생성 미완료':'Video generation incomplete',
   '프레임 생성 완료 · 등록된 영상 없음':'Frames ready · No video registered', '등록된 영상 없음':'No video registered',
   '검사 결과와 파일은 상세 자료에서 확인하세요.':'See the run details for measurements and files.',
+  '원본 기록은 MinIO에 보관됩니다.':'Original records are stored in MinIO.',
+  'MinIO 원본 경로와 SHA-256':'MinIO source paths and SHA-256 hashes',
   '부품별 자세는 상세 자료의 poses.npz에 있습니다.':'Part poses are stored in poses.npz under run details.',
   '물리 단계별 연체 시계열이 기록되지 않았습니다.':'No per-step soft body trace was recorded.',
   '측정과 재생 방법':'Measurement and replay details',

@@ -282,6 +282,9 @@ async function refresh(){
         runs.reduce((a,b)=>a.imported_at>b.imported_at?a:b).source_namespace;
     }
     renderStats();renderList();
+    // A scene link already selected its published round. Keep the catalog for
+    // returning to the run view, without opening the first unrelated asset.
+    if(view==='shared')return;
     if(activeAsset)await showAsset(activeAsset);
     else if(active)await showRun(active);
     else if(view==='mine')await openFirstMyReview();
@@ -1953,7 +1956,8 @@ function inspectionWorkspace(runs,hidden,personal,side,requested,scene){
           }
           viewer.append(notes);
         }
-        if(kind==='parts')viewer.append(ui('p','부품별 자세는 상세 자료의 poses.npz에 있습니다.','hint'));
+        if(kind && d.config?.extra_manifest)viewer.append(ui('p','원본 기록은 MinIO에 보관됩니다.','hint'));
+        else if(kind==='parts')viewer.append(ui('p','부품별 자세는 상세 자료의 poses.npz에 있습니다.','hint'));
         else if(kind && !auxiliary)viewer.append(ui('p','물리 단계별 연체 시계열이 기록되지 않았습니다.','hint'));
         else viewer.append(chartPanel(series,auxiliary,point?.channel==='video'?null:point));
       }
@@ -2110,6 +2114,11 @@ function metadata(d){
     for(const [label,value] of fields)if(value)list.append(ui('dt',label),node('dd',value));
   }
   section.append(list);
+  if(d.config.extra_manifest){
+    const manifest=node('details');
+    manifest.append(ui('summary','MinIO 원본 경로와 SHA-256'),node('pre',JSON.stringify(d.config.extra_manifest,null,2)));
+    section.append(manifest);
+  }
   if(d.warnings.length){const warnings=node('details');warnings.append(ui('summary',m('자료 확인 사항 · {count}',{count:d.warnings.length})));d.warnings.forEach(t=>warnings.append(ui('p',t,'hint')));section.append(warnings);}
   const raw=node('details');raw.append(ui('summary','전체 실행 설정 · JSON'),node('pre',JSON.stringify(d.raw_meta,null,2)));section.append(raw);
   const files=node('div',undefined,'artifact-list');d.artifacts.forEach(a=>{const link=node('a');link.append(node('span',a.filename),node('small',`${format(a.size_bytes/1024,3)} KiB ↗`));link.href='/api/artifacts/'+a.artifact_id;link.target='_blank';link.rel='noopener';files.append(link);});section.append(files);return section;
@@ -2688,5 +2697,5 @@ try{await session.open();}catch(error){notice(error.message,true);}
 renderReviewer(!session.writer);
 let queuePreference;
 try{queuePreference=takeMyReviewPreference(sessionStorage,queueViewKey,session.writer);}catch{/* Optional preference. */}
-await Promise.all([refreshMyReviews(queuePreference),refreshSharedAvailability()]);
+await Promise.all([refreshMyReviews(pendingScene?undefined:queuePreference),refreshSharedAvailability()]);
 refresh();

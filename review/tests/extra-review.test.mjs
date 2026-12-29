@@ -125,3 +125,25 @@ test('the run view loads only registered soft traces and keeps evidence clocks s
   assert.equal((await bundle(d.run_id)).auxiliary,series);
   assert.deepEqual(paths.filter(p=>p.includes('channel=')),['/api/runs/cloth/series?channel=soft']);
 });
+
+test('MinIO originals stay in a collapsed text record separate from server downloads',async()=>{
+  const source=await readFile(new URL('../src/simasset_review/static/app.js',import.meta.url),'utf8');
+  const node=(tag,text)=>({tag,text,children:[],append(...items){this.children.push(...items);}});
+  const metadata=runInNewContext('('+source.slice(source.indexOf('function metadata(d)'),source.indexOf('function detailTabs(d)'))+')',{
+    node,ui:node,executionMetadata:()=>[],originLabel:{},m:value=>value,date:value=>value,
+    extraKind:r=>r.extra_kind,kindLabels:{surface:'표면 연체'},
+  });
+  const manifest={schema_version:1,source:'results/isaac_extra-1',files:[
+    {path:'results/isaac_extra-1/nodes.npz',sha256:'f'.repeat(64),bytes:123},
+  ]};
+  const d={...soft,config:{extra_manifest:manifest},raw_meta:{},warnings:[],artifacts:[]};
+  const details=metadata(d).children;
+  const record=details.find(item=>item.children[0]?.text==='MinIO 원본 경로와 SHA-256');
+  assert.equal(record.tag,'details');
+  assert.ok(!record.open);
+  assert.equal(record.children[1].tag,'pre');
+  assert.deepEqual(JSON.parse(record.children[1].text),manifest);
+  assert.equal(details.at(-1).children.length,0);
+  assert.equal(metadata({...d,config:{}}).children.length,details.length-1);
+  assert.equal(t('원본 기록은 MinIO에 보관됩니다.',{},'en'),'Original records are stored in MinIO.');
+});

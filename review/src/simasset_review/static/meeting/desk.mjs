@@ -23,6 +23,7 @@ import { conditionCaption } from '../execution-labels.mjs';
 import { testLabel, format } from '../view-model.mjs';
 import { extraKind, isExtra, extraMetrics, replayLabels, videoMessage } from '../extra-review.mjs';
 import { citedClipTime } from '../comparison.mjs';
+import { replayClock } from './scene-link.mjs';
 import { seekSharedScene } from '../shared-scenes.mjs';
 import { topicEvidence, mountIssueRecord, groupOpinions, highlightMemo, mountOpinionGroups, relatedSentences, uniqueTopicRun } from './opinions.mjs';
 
@@ -38,6 +39,7 @@ let bridge,
   verified,
   plot,
   pair,
+  replay,
   comparison;
 let meeting = false,
   collapsed = matchMedia('(max-width:1050px)').matches;
@@ -147,7 +149,7 @@ function resetRun() {
     plot.disposed = true;
     plot.observer?.disconnect();
   }
-  comparison = pair = verified = plot = null;
+  comparison = pair = replay = verified = plot = null;
   $('comparison').hidden = true;
   $('single').hidden = false;
   for (const id of ['stage', 'chart', 'cues', 'resultText']) $(id).replaceChildren();
@@ -303,6 +305,7 @@ function focusTopic(group, mode, enabled) {
   }
 }
 function updatePlaybackMode() {
+  tools?.refresh();
   const menu = $('compareMenu');
   const active = crossTask ? 'cross' : comparison ? 'dual' : 'same';
   for (const id of ['same','dual','cross']) $(id).setAttribute('aria-pressed', String(id === active));
@@ -460,7 +463,8 @@ function renderReplay(detail, seconds) {
   caption.textContent = t(replayLabels[detail.replay_kind]);
   video.setAttribute('aria-label', caption.textContent);
   video.controls = video.playsInline = true;
-  video.preload = 'metadata';
+  video.preload = 'auto';
+  replay = replayClock(video);
   const message = document.createElement('p');
   message.className = 'minor';
   video.onloadedmetadata = () => {
@@ -588,6 +592,7 @@ async function select(next, teamPoint, resumeCross) {
     else
       $('chart').textContent = seriesError
         ? words('시계열을 불러오지 못했습니다.', 'Could not load the time series.')
+        : extra && detail.config?.extra_manifest ? t('원본 기록은 MinIO에 보관됩니다.')
         : extra === 'parts' ? t('부품별 자세는 상세 자료의 poses.npz에 있습니다.')
         : t(extra ? '물리 단계별 연체 시계열이 기록되지 않았습니다.' : '시계열이 기록되지 않았습니다.');
     const metrics = extra
@@ -1081,7 +1086,8 @@ window.startDesk = (options) => {
           dual: !!comparison,
           cross: snapshotRuns?.(),
           topic: opinionGroups.get(shared),
-          point: !crossTask && !comparison && pair?.ready() ? {seconds: pair.time(), artifact_id: verified.v} : null,
+          point: !crossTask && !comparison && (pair ?? replay)?.ready()
+            ? {seconds: (pair ?? replay).time(), artifact_id: verified.v} : null,
           times: comparison?.getTimes() ?? [],
           ids: pins.map((o) => o.reviewer_id).filter(Boolean),
         };
@@ -1096,7 +1102,7 @@ window.startDesk = (options) => {
   window.addEventListener('focus', recheck);
   tools = installMeetingTools({
     bridge, choose, select, setMeeting,
-    state: () => ({rows,selected,shared,run,pair,comparison:comparison||crossTask,meeting,verified}),
+    state: () => ({rows,selected,shared,run,clock:pair ?? replay,comparison:comparison||crossTask,meeting}),
   });
   choose(options.row).then(() => tools.start(options.scene));
   queue().catch(() => {
