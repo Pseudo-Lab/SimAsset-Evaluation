@@ -35,6 +35,7 @@ def close_app(*, wait_for_replicator=True, exit_code=0):
 
 
 class Scene:
+    asset_anchor = "/World/Asset"
     contact_prims = ("/World/Floor",)                    # 접촉을 읽을 상대. 빗면은 add_ramp 가 추가
     has_ramp = False
 
@@ -207,6 +208,43 @@ class Scene:
 
     def lowest_z(self, origin, q) -> float:
         return float(min(origin[2] + rotate(q, c)[2] for c in self.corners_body))
+
+    # ------------------------------------------------------------ 회전 검사
+    def prepare_spin(self, tcfg):
+        """[미검증] 회전 검사 설정. add_rigid 앞에 부릅니다. 에셋 파일은 바꾸지 않고 장면에만 덧씁니다."""
+        from pxr import Sdf, Usd, UsdPhysics
+        self.g = float(tcfg["gravity"][2])
+        # 에셋 파일에 딸려 온 물리 장면은 끕니다. 그 장면의 중력이 남아 무중력에서도 떨어집니다 (TRINIX d00048 에서 확인)
+        nested = [p for p in Usd.PrimRange(self.stage.GetPrimAtPath(self.asset_anchor)) if p.IsA(UsdPhysics.Scene)]
+        for p in nested:
+            p.SetActive(False)
+        body = self.stage.GetPrimAtPath(self.body_path)
+        body.AddAppliedSchema("PhysxRigidBodyAPI")
+        want = {"angularDamping": (Sdf.ValueTypeNames.Float, float(tcfg["angular_damping"])),
+                "linearDamping": (Sdf.ValueTypeNames.Float, 0.0),
+                "sleepThreshold": (Sdf.ValueTypeNames.Float, 0.0),
+                "enableGyroscopicForces": (Sdf.ValueTypeNames.Bool, bool(tcfg["gyroscopic_forces"]))}
+        got = {}
+        for name, (kind, value) in want.items():
+            attr = body.CreateAttribute(f"physxRigidBody:{name}", kind)
+            attr.Set(value)
+            got[name] = attr.Get()
+            if got[name] != value:
+                raise RuntimeError(f"강체 설정 쓰기 실패: {name}={got[name]}")
+        self.spin_settings = {**got, "disabled_physics_scenes": [str(p.GetPath()) for p in nested]}
+        return self.spin_settings
+
+    def geometric_inertia(self):
+        from common.spin_math import combine, usd_solids
+        return combine(usd_solids(self.stage, self.stage.GetPrimAtPath(self.body_path), self.colliders))
+
+    def authored_inertia(self):
+        from common.spin_math import authored_inertia
+        return authored_inertia(self.stage.GetPrimAtPath(self.body_path))
+
+    def set_spin(self, omega_world):
+        """[미검증] 질량 중심은 멈춘 채 각속도(rad/s, world)만 넣습니다. 단위와 기준점은 tests_isaac/spin.py 가 확인합니다."""
+        self.obj.set_velocities(np.array([[0.0, 0.0, 0.0, *omega_world]], dtype=np.float32))
 
     # ------------------------------------------------------------ 물리
     def add_rigid(self):

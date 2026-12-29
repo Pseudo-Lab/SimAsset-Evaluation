@@ -62,6 +62,7 @@ EXTRA_COLS = {
     "settle": ["speed_mm_s", "ang_speed_deg_s", "tilt_deg", "on_floor"],
     "drop": ["speed_mm_s", "tilt_deg", "on_floor", "height_mm"],
     "incline": ["s_along_mm", "h_normal_mm", "tilt_deg", "v_contact_mm_s", "on_ramp", "on_floor"],
+    "spin": ["axis_dev_deg", "omega_deg_s", "energy_rel_pct", "angmom_rel_pct"],
 }
 
 # common_hash 에 넣는 conditions.yaml 부분
@@ -224,7 +225,8 @@ class Writer:
         c = self.cond
         meta = {"run_id": base["run_id"], "test": base["test"], "condition": base["condition"],
                 "seed": base["seed"], **self.env_meta(),
-                "physics_dt": c["common"]["physics_dt"], "gravity": c["common"]["gravity"],
+                "physics_dt": c["common"]["physics_dt"],
+                "gravity": c["tests"].get(base["test"], {}).get("gravity", c["common"]["gravity"]),
                 "surface_material": c["surface_material"],
                 "test_settings": c["tests"].get(base["test"], {}),
                 "timeseries_units": TS_UNITS,

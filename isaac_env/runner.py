@@ -1,6 +1,6 @@
 """Isaac Sim 공통 실행 코드 (runner.py)
 
-에셋 하나를 받아, 고른 검사(settle, drop)의 모든 condition × seed 를 Isaac Sim 한 번 켠 상태에서 돌립니다.
+에셋 하나를 받아, 고른 검사(settle, drop, incline, spin)의 모든 condition × seed 를 Isaac Sim 한 번 켠 상태에서 돌립니다.
 결과 형식은 MuJoCo 와 같습니다 (result_writer.py, 공통규약 v4 7장).
 
 출발점: 김건동님 낙하 kit(matrix.py, 2026-12-16 Brev L4 실행 확인)를 여러 에셋·검사용으로 일반화
@@ -36,16 +36,20 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from common.geometry import origin_from_com, qmul, qnorm, rotate, ts_row  # noqa: E402
-from common.mujoco_ref import read_start  # noqa: E402
+from common.mujoco_ref import read_spin, read_start  # noqa: E402
 from common.settle_detect import SettleDetector  # noqa: E402
+from common.spin_math import (CHECK_STEPS, CONDITIONS, check_start, compare_declared,  # noqa: E402
+                              role_and_expectation, spin_start)
 from result_writer import EXTRA_COLS, TS_COLS, Writer  # noqa: E402
 from tests_isaac._common import pct_diag  # noqa: E402
 from tests_isaac.drop import Drop  # noqa: E402
 from tests_isaac.incline import (FLAT_SPOT, START_DEFAULTS, Incline, ramp_pose, slope_axes,  # noqa: E402
                                  start_on_ramp)
 from tests_isaac.settle import Settle  # noqa: E402
+from tests_isaac.spin import Spin  # noqa: E402
 
-SPECS = {"settle": Settle, "drop": Drop, "incline": Incline}
+SPECS = {"settle": Settle, "drop": Drop, "incline": Incline, "spin": Spin}
+ALONE = {"incline": "빗면은", "spin": "회전은"}   # 장면이나 중력이 달라 다른 검사와 함께 돌리지 않음
 
 
 # ---------------------------------------------------------------- 입력
@@ -172,6 +176,8 @@ def plan_jobs(args, cond, asset):
         for condition, ccfg in tcfg["conditions"].items():
             if selected is not None and condition != selected:
                 continue
+            if selected is None and (ccfg or {}).get("default", True) is False:
+                continue                                 # 설정 확인용 조건은 --condition 으로 고를 때만
             for seed in seeds:
                 job = dict(test=test, condition=condition, ccfg=ccfg or {}, seed=seed, isaac_only=isaac_only)
                 if not isaac_only:
@@ -345,10 +351,126 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
     return status, out
 
 
+def spin_job_start(scene, job, tcfg, common):
+    """회전 검사의 시작 값. 반환: (body 원점, 자세, spec.begin 에 넘길 값, meta 에 남길 값)."""
+    k = CONDITIONS.index(job["condition"])
+    declared = scene.authored_inertia()
+    q = np.array([1.0, 0.0, 0.0, 0.0])
+    if job["isaac_only"]:
+        geo = scene.geometric_inertia()
+        axis = geo["axes"][:, k]
+        role, expected = role_and_expectation(geo["moments"], k, tcfg["degenerate_pct"])
+        omega, dxy, pert = spin_start(axis, job["seed"], tcfg, common["perturb"])
+        origin = np.array([*dxy, tcfg["start_height_m"]])
+        com = origin + scene.com_local
+        r_max = float(np.linalg.norm(scene.collider_points_body() - scene.com_local, axis=1).max())
+        raised = max(0.0, r_max + tcfg["min_floor_clearance_m"] - com[2])
+        origin[2] += raised
+        pert.update(start_height_raised_m=raised, r_max_from_com_m=r_max)
+        meta = dict(start_pose_source="isaac_synthetic", perturb=pert, axis_source="usd_colliders")
+    else:
+        ref = job["ref"]
+        mj = read_spin(ref.folder)
+        g = mj["geometric_inertia"]
+        mass = ref.mass_kg or scene.mass
+        geo = dict(com=np.array(g["com_m"], float), axes=np.array(g["axes_body_columns"], float),
+                   moments=np.array(g["moments_scaled_to_declared_mass"], float), volume=mass)
+        axis, omega = np.array(mj["spin_axis_body"], float), np.array(mj["omega0_rad_s"], float)
+        role, expected = mj["axis_role"], mj["expected_stable"]
+        q = ref.quat
+        origin = origin_from_com(ref.com_m, q, scene.com_local)
+        meta = dict(start_pose_source="mujoco", mujoco_run_folder=str(ref.folder), mujoco_run_id=ref.run_id,
+                    mujoco_status=ref.status, mujoco_mass_kg=ref.mass_kg, mujoco_bbox_diag_mm=ref.bbox_diag_mm,
+                    axis_source="mujoco")
+    decl_vs_geom, ratio = compare_declared(geo, declared, k, scene.mass)
+    start = dict(axis=axis, omega0=omega, role=role, expected=expected, decl_vs_geom=decl_vs_geom, inertia_ratio=ratio,
+                 com_offset_mm=float(np.linalg.norm(scene.com_local - geo["com"])) * 1000, authored=declared is not None,
+                 inertia=declared if declared is not None else scene.inertia)
+    meta.update(spin_axis_body=axis.tolist(), omega0_rad_s=omega.tolist(), axis_role=role, expected_stable=expected,
+                axis_rule="geometric principal axes of collision geoms, uniform density",
+                inertia_authored=declared is not None,
+                declared_inertia_body=None if declared is None else declared.tolist(),
+                geometric_inertia=dict(moments_scaled_to_isaac_mass=(geo["moments"] * scene.mass / geo["volume"]).tolist(),
+                                       axes_body_columns=geo["axes"].tolist(), com_m=geo["com"].tolist()))
+    return origin, q, start, meta
+
+
+def run_spin_job(scene, spec, job, writer, asset, asset_sha, cond):
+    """회전 검사 한 번. 중력, 접촉, 안착이 없어 run_job 과 따로 둡니다. 영상은 --replay-from 으로 만듭니다."""
+    test, condition, seed = job["test"], job["condition"], job["seed"]
+    tcfg, common = cond["tests"][test], cond["common"]
+    out = writer.run_dir(test, asset["asset_id"], condition, seed)
+    base = writer.base(asset["asset_id"], asset_sha, test, condition, seed)
+    t_wall = time.monotonic()
+    scene.reset()
+    origin, q, start, meta = spin_job_start(scene, job, tcfg, common)
+    diag = scene.bbox_diag_m()
+    ref_diag = None if job["isaac_only"] else job["ref"].bbox_diag_mm
+    meta.update(asset_usd=asset["usd_path"], body_prim=scene.body_path, asset_materials=scene.materials,
+                colliders=len(scene.colliders), isaac_only=job["isaac_only"], condition_settings=job["ccfg"],
+                rigid_body_settings=scene.spin_settings, isaac_mass_kg=scene.mass,
+                isaac_com_local_m=scene.com_local.tolist(), isaac_bbox_diag_mm=diag * 1000,
+                bbox_diag_source="mujoco" if ref_diag else "isaac",
+                start_origin_m=origin.tolist(), start_quat_wxyz=qnorm(q).tolist(),
+                velocity_source="finite difference of COM position and orientation; first row is the commanded spin")
+    diag_mm = ref_diag or diag * 1000
+    omega_world = rotate(q, start["omega0"])
+    scene.place(origin, q)
+    scene.set_spin(omega_world)
+    s = first = scene.sample()
+    s["w"] = omega_world.copy()
+    spec.begin(scene, s, start)
+    com_start = s["com"].copy()
+    rows, extra, poses = [], [], []
+    status, energy_max = "ok", 0.0
+    steps = round(spec.max_time_s() / common["physics_dt"])
+    for i in range(steps):
+        rows.append(ts_row(s["t"], s["com"], s["quat"], s["v"], s["w"], s["ncon"], s["max_pen_mm"]))
+        extra.append(spec.extra_row(s))
+        poses.append([s["t"], *s["origin"].copy(), *s["quat"].copy()])
+        if np.isfinite(extra[-1][2]):
+            energy_max = max(energy_max, extra[-1][2])
+        if energy_max > common["diverge_energy_pct"]:
+            status = "diverged"
+            break
+        if i == steps - 1:
+            break
+        scene.step()
+        s = scene.sample()
+        if not (np.all(np.isfinite(s["com"])) and np.all(np.isfinite(s["quat"]))):
+            status = "diverged"
+            break
+        if i + 1 == CHECK_STEPS:
+            meta["start_check"] = check_start(first, s, omega_world)
+            print("SPIN_START", json.dumps(dict(condition=condition, seed=seed, inertia_authored=start["authored"],
+                                                **meta["start_check"])), flush=True)
+        if s["on_floor"]:
+            raise RuntimeError("회전 중 바닥에 닿았습니다")
+
+    metrics = [("mass_kg", scene.mass, "kg"), ("bbox_diag_mm", diag_mm, "mm"),
+               ("energy_increase_pct", energy_max if start["inertia"] is not None else float("nan"), "%"),
+               *spec.start_metrics()]
+    if status != "diverged":
+        metrics += spec.analyse(rows, extra)
+    meta.update(n_steps=len(rows), video_frames=0, wall_s=time.monotonic() - t_wall,
+                com_drift_mm=float(np.linalg.norm(np.array(poses[-1][1:4]) + rotate(poses[-1][4:], scene.com_local)
+                                                  - com_start) * 1000))
+    writer.write_summary(out / "summary.csv", base, status, metrics)
+    writer.write_timeseries(out / "timeseries.csv", TS_COLS, rows)
+    writer.write_timeseries(out / f"timeseries_{test}.csv", ["t", *EXTRA_COLS[test]],
+                            [[r[0], *e] for r, e in zip(rows, extra)])
+    pose_file = out / "body_poses.npz"
+    np.savez(pose_file, poses=np.asarray(poses, dtype=np.float64))
+    meta["body_poses"] = dict(file=pose_file.name, sha256=sha256_file(pose_file),
+                              columns=["t_s", "origin_x_m", "origin_y_m", "origin_z_m", "qw", "qx", "qy", "qz"])
+    writer.write_meta(out / "meta.json", base, extra=meta)
+    return status, out
+
+
 # ---------------------------------------------------------------- 진입점
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Isaac Sim 공통 실행 (settle, drop, incline)")
+    ap = argparse.ArgumentParser(description="Isaac Sim 공통 실행 (settle, drop, incline, spin)")
     ap.add_argument("--asset", required=True, help="assets.csv 의 asset_id")
     ap.add_argument("--tests", default="settle,drop")
     ap.add_argument("--variant", default=None, help="conditions.yaml variants (기본 native)")
@@ -369,11 +491,12 @@ def main(argv=None):
     for t in args.tests:
         if t not in SPECS:
             raise SystemExit(f"지원하지 않는 검사: {t} (가능: {list(SPECS)})")
-    if "incline" in args.tests:
+    alone = [t for t in args.tests if t in ALONE]
+    if alone:
         if len(args.tests) > 1:
-            raise SystemExit("빗면은 장면이 달라 따로 돌립니다: --tests incline")
+            raise SystemExit(f"{ALONE[alone[0]]} 장면이 달라 따로 돌립니다: --tests {alone[0]}")
         if not (args.no_video or args.replay_from):
-            raise SystemExit("빗면은 --no-video 로 계산한 뒤 --replay-from 으로 영상을 만듭니다")
+            raise SystemExit(f"{ALONE[alone[0]]} --no-video 로 계산한 뒤 --replay-from 으로 영상을 만듭니다")
 
     writer = Writer(args.conditions, variant=args.variant, repeat=args.repeat, date=args.date, root=args.out_root)
     cond = writer.cond
@@ -427,13 +550,18 @@ def main(argv=None):
             scene.add_floor()
         scene.load_asset(usd, asset.get("body_prim") or None)
         scene.apply_variant(cond["variants"][writer.variant])
+        if "spin" in args.tests:
+            print("SPIN_SETTINGS", json.dumps(scene.prepare_spin(cond["tests"]["spin"])), flush=True)
         scene.add_rigid()
         print("MATERIALS", json.dumps(scene.materials, ensure_ascii=False), flush=True)
         print("SURFACE", scene.surface_combine, flush=True)
         for j in jobs:
             spec = SPECS[j["test"]](cond["tests"][j["test"]], cond["common"])
             try:
-                st, out = run_job(scene, spec, j, writer, asset, asset_sha, cond, not args.no_video)
+                if j["test"] == "spin":
+                    st, out = run_spin_job(scene, spec, j, writer, asset, asset_sha, cond)
+                else:
+                    st, out = run_job(scene, spec, j, writer, asset, asset_sha, cond, not args.no_video)
             except Exception:
                 traceback.print_exc()
                 st = "error"

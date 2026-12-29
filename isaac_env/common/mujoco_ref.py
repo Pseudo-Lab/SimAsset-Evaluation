@@ -67,6 +67,15 @@ def read_start(mujoco_root, test, asset_id, material, condition, seed) -> Mujoco
     return MujocoStart(d, com_m, quat, num("mass_kg"), num("bbox_diag_mm"), status, run_id, summ)
 
 
+def read_spin(folder) -> dict:
+    """MuJoCo 회전 검사가 쓴 축과 각속도. 옛 기록이라 값이 없으면 멈춥니다."""
+    meta = read_meta(folder)
+    missing = [k for k in ("spin_axis_body", "omega0_rad_s", "axis_role", "expected_stable", "geometric_inertia") if k not in meta]
+    if missing:
+        raise ValueError(f"MuJoCo 회전 기록에 {', '.join(missing)} 값이 없습니다: {folder}")
+    return meta
+
+
 def read_meta(folder) -> dict:
     p = Path(folder) / "meta.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}

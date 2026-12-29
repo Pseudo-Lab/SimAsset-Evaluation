@@ -2,7 +2,7 @@
 
     python3 isaac_env/tools/incline_check.py simasset_env <결과를 둘 빈 폴더>
 
-MuJoCo 원본 검사로 샘플 4종 × 시드 10개(yaw90)를 먼저 돌리고, 그 기록에서 시작 자세를 읽어 Isaac 판 코드로 다시 돌립니다.
+MuJoCo 원본 검사로 샘플 4종 × 시드 10개를 두 방향(base, yaw90)으로 먼저 돌리고, 그 기록에서 시작 자세를 읽어 Isaac 판 코드로 다시 돌립니다.
 물리는 같으므로 두 결과가 거의 같아야 합니다. PhysX 자체는 확인하지 못합니다.
 """
 import csv
@@ -31,8 +31,9 @@ def main(sim_env, out_root):
     cfg = load_config("incline")
     names = ("block_mu03", "block_mu05", "block_badcom", "sphere")
     xmls = {k: sim_env / "assets" / "samples" / f"{k}.xml" for k in names}
-    refs = {k: {s: mj.run_one(x, cfg, s, "yaw90", 90.0, out_root=out_root / "mujoco", plot=False) for s in range(10)}
-            for k, x in xmls.items()}
+    yaws = {"base": 0.0, "yaw90": 90.0}
+    refs = {(k, c): {s: mj.run_one(x, cfg, s, c, yaw, out_root=out_root / "mujoco", plot=False) for s in range(10)}
+            for k, x in xmls.items() for c, yaw in yaws.items()}
     drop_common()                                        # 두 폴더의 common 패키지 이름이 겹쳐서 갈아 끼움
     sys.path[0] = str(HERE)
     from runner import plan_jobs, run_job
@@ -108,10 +109,10 @@ def main(sim_env, out_root):
 
     writer = Writer(HERE / "conditions.yaml", root=out_root / "isaac_style", date="20261228")
     cond = writer.cond
-    args = type("A", (), dict(seeds="0-9", tests=["incline"], mujoco_root=out_root / "mujoco", condition=None))()
     bad = 0
-    for name in names:
-        xml, ref = xmls[name], refs[name]
+    for name, condition in refs:
+        args = type("A", (), dict(seeds="0-9", tests=["incline"], mujoco_root=out_root / "mujoco", condition=condition))()
+        xml, ref = xmls[name], refs[name, condition]
         asset = dict(asset_id=name, usd_path=str(xml), mujoco_asset_id=ref[0].asset_id, mujoco_material="file")
         jobs, missing = plan_jobs(args, cond, asset)
         assert not missing and len(jobs) == 10, missing
@@ -128,15 +129,15 @@ def main(sim_env, out_root):
                 if k in got and k in r.metrics and not math.isnan(float(r.metrics[k])):
                     worst[k] = max(worst.get(k, 0), abs(float(got[k]) - float(r.metrics[k])))
         # Isaac 단독 에셋 경로: MuJoCo 기록 없이 안착부터 다시 함. 난수가 달라 값은 비교하지 않고 모드와 출발 거리만 봄
-        solo = dict(test="incline", condition="yaw90", ccfg={"yaw_deg": 90.0}, seed=0, isaac_only=True)
+        solo = dict(test="incline", condition=condition, ccfg={"yaw_deg": yaws[condition]}, seed=0, isaac_only=True)
         st, out = run_job(scene, Incline(cond["tests"]["incline"], cond["common"]), solo, writer,
                           {**asset, "asset_id": name + "_solo"}, "0" * 64, cond, False)
         got = {x["metric"]: x["value"] for x in csv.DictReader((out / "summary.csv").open(encoding="utf-8"))}
         same = got["motion_mode"] == modes[0] and abs(float(got["travel_m"]) - ref[0].metrics["travel_m"]) < 0.02
         bad += not same
         print(f"  Isaac 단독 경로: {st} {got['motion_mode']} travel {float(got['travel_m']):.4f} (MuJoCo {ref[0].metrics['travel_m']:.4f})")
-        print(f"{name:13s} {sorted(set(modes))} 최대 차이", {k: round(v, 4) for k, v in worst.items()})
-    print("status·motion_mode·left_ramp 불일치:", bad, "/ 44 (MuJoCo 짝 40 + 단독 경로 4)")
+        print(f"{name:13s} {condition:5s} {sorted(set(modes))} 최대 차이", {k: round(v, 4) for k, v in worst.items()})
+    print("status·motion_mode·left_ramp 불일치:", bad, "/ 88 (MuJoCo 짝 80 + 단독 경로 8)")
     return bad
 
 
