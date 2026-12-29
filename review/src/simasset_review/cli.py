@@ -9,6 +9,7 @@ from .db import Settings, initialize, import_bundle
 from .batch import audit, discover
 from .bundle import InvalidBundle
 from .prepare_replay import prepare
+from .prepare_extra import prepare_extra
 from .reviewers import configure, read_roster
 from .rubrics import tag_judgments
 from .round_report import read_report_input
@@ -42,6 +43,10 @@ def main():
     check=sub.add_parser('audit',help='DB 입력 전에 예상 실행·파일·ID·단위를 대조합니다.')
     check.add_argument('path',type=Path)
     check.add_argument('--expected',type=Path,help='예상 실행 목록 JSON (schema_version=1)')
+    extra=sub.add_parser('prepare-extra',help='Isaac Sim 추가 검사 결과에서 중간 PNG를 제외한 적재용 복사본을 만듭니다.')
+    extra.add_argument('path',type=Path)
+    extra.add_argument('destination',type=Path)
+    extra.add_argument('--expected',type=Path,help='출력 폴더 기준 예상 실행 목록 JSON')
     replay=sub.add_parser('prepare-replay',help='체크섬이 있는 물리 기록과 자세 재생을 새 적재용 폴더로 복사합니다.')
     replay.add_argument('backup',type=Path,help='SHA256SUMS가 있는 복원 백업의 루트')
     replay.add_argument('destination',type=Path,help='백업 외부의 새 출력 폴더')
@@ -52,10 +57,14 @@ def main():
     server=sub.add_parser('serve')
     server.add_argument('--port',type=int,default=8765)
     args=parser.parse_args()
-    if args.command in ('audit','prepare-replay'):
+    if args.command in ('audit','prepare-replay','prepare-extra'):
         try:
-            report=(prepare(args.backup,args.destination,args.pair) if args.command=='prepare-replay'
-                    else audit(args.path,args.expected))
+            if args.command=='prepare-replay':
+                report=prepare(args.backup,args.destination,args.pair)
+            elif args.command=='prepare-extra':
+                report=prepare_extra(args.path,args.destination,args.expected)
+            else:
+                report=audit(args.path,args.expected)
         except (InvalidBundle,OSError,CalledProcessError) as e:
             print(json.dumps({'ready_for_import':False,'code':getattr(e,'code','file_io'),
                               'message':str(e)},ensure_ascii=False,indent=2))
