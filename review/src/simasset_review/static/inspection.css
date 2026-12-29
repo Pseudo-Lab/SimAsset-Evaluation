@@ -90,3 +90,39 @@ main:has(.workspace) .workspace {background:var(--surface);border-radius:0;borde
 }
 @media(max-width:1120px){#reviewer-controls small {max-width:220px;}}
 @media(max-width:1023px){#detail .verdict-column {border:0;padding:0;}}
+
+/* Keep the run list between the filters and pagination, even on short screens. */
+#run-controls .run-filters {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;}
+#run-controls .run-filters label {grid-column:auto;min-width:0;}
+#run-controls .extra-filters {margin:4px 0;}
+#run-controls .extra-filters .filters {gap:5px;margin-bottom:6px;}
+#run-controls .run-help {margin:4px 0;}
+#run-paging {flex:none;padding-top:5px;border-top:1px solid var(--border);}
+#run-paging #run-pager {margin:0;gap:4px;}
+#run-paging #run-page {flex:1;min-width:0;margin:0;padding-block:5px;}
+#run-current:not([hidden]) {flex-basis:100%;}
+#run-list .run[data-run-id] {padding:6px 9px;margin:0;}
+#run-list .run[data-run-id] small,#run-list .run[data-run-id] .run-bottom {margin-top:2px;}
+.run .run-engine {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+#detail .columns.unassigned {grid-template-columns:minmax(0,1fr);}
+.identity-meta .records-link {color:var(--accent);font:inherit;background:none;border:none;padding:0;text-decoration:underline;text-underline-offset:3px;}
+.run-bottom .run-engine {min-width:0;flex:1;margin:0;text-align:left;}
+.run-bottom .review-mark,.run-bottom .badge {flex:none;}
+.run-sidebar:not(:has(#run-controls:not([hidden]))) #run-range {display:none;}
+.run-sidebar:has(#run-controls:not([hidden])) .sidebar-footer {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;}
+#run-range:not(:empty) {margin:0;}
+@media(min-width:1024px){
+  .run-sidebar:has(#run-controls:not([hidden])) .view-task strong {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
+  .run-sidebar:has(#run-controls:not([hidden])) :is(.section-heading,.queue-filter,.search-field) {margin-bottom:6px;}
+  .run-sidebar:has(#run-controls:not([hidden])) .sidebar-footer {margin-top:4px;padding-top:2px;border:0;}
+}
+#run-controls .run-filters:has(#asset option:checked:not([value=""])) {grid-template-columns:minmax(0,3fr) minmax(0,2fr);}
+.asset-scenes:empty {display:none;}
+.asset-scene {display:flex;align-items:center;gap:8px;padding-block:6px;border-bottom:1px solid var(--border);}
+.asset-scene button:first-child {text-align:left;line-height:1.5;color:var(--accent);}
+.asset-scene button:last-child {flex:none;min-width:32px;min-height:32px;font-size:20px;}
+
+.inspection-actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-left:auto;}
+.inspection-choice .inspection-actions button {margin-left:0;}
+#view-switch:not(:has([data-view="mine"]:not([hidden]),[data-view="shared"]:not([hidden]))) {display:none;}
+.asset-verdict > .text-button,.history > .text-button {display:block;text-align:left;margin-block:4px;line-height:1.45;}

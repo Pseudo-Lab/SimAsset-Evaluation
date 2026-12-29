@@ -163,7 +163,7 @@ export function inspectionGroups(runs){
     const rows=runs.filter(r=>r.test_type===test);
     const clips=rows.filter(r=>r.videos>0 && r.execution_status==='completed');
     const selected=firstClip(clips)||rows.find(r=>r.execution_status==='completed')||rows[0];
-    return {test,selected,options:clips.length?clips:rows};
+    return {test,selected,options:rows};
   });
 }
 export function inspectionValue({key,value}){

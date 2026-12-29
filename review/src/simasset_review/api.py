@@ -131,7 +131,15 @@ class Judgment(Verdict):
     def reason_or_memo(self): return self.require_reason(self.rationale)
 
 
+class AssetScene(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    run_id: UUID
+    artifact_id: UUID
+    seconds: float = Field(ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False, strict=True)
+
+
 class AssetJudgment(Verdict):
+    scenes: list[AssetScene] = Field(default_factory=list, max_length=20)
     memo: str = Field(default='',max_length=5000)
     latest_judgment_id: UUID | None = None
 

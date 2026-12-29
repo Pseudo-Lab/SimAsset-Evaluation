@@ -5,6 +5,8 @@ import {assetRows,filterRuns} from '../src/simasset_review/static/view-model.mjs
 
 const raw='palatial_d00048-bottle-container-591d14';
 test('short names use the shared dictionary and keep variant identifiers',()=>{
+  assert.equal(shortName('D00048'),'병 모양 용기 · D00048');
+  assert.equal(shortName('D99999'),'D99999');
   assert.equal(shortName(raw),'병 모양 용기 · D00048');
   assert.equal(shortName(raw+'_sim_json'),'병 모양 용기 · D00048_sim_json');
   assert.equal(shortName('custom_object'),'custom_object');
@@ -49,4 +51,19 @@ test('inspection tabs retain each engine and tests without footage',()=>{
 test('readable metric labels keep zero, null and tiny measurements distinct',()=>{
   assert.deepEqual([0,null,6.98e-8,0.001,-1].map(value=>inspectionValue({value})),['0','—','0.001 미만','0.001','-1']);
   assert.equal(inspectionValue({key:'settle_class',value:'still'}),'정지 상태');
+});
+
+test('shared names cover coded assets while preserving the variant suffix',()=>{
+  assert.equal(shortName('palatial_000076-tool-6e1b51_sim'),'도구 · 000076_sim');
+  assert.equal(shortName('D00793'),'숟가락 세트 · D00793');
+  assert.equal(shortName('D00048_sim_json'),'병 모양 용기 · D00048_sim_json');
+  assert.equal(shortName('other_d00048-file'),'other_d00048-file');
+});
+
+test('inspection keeps a seed without video alongside a recorded seed',()=>{
+  const clip={run_id:'a',test_type:'drop',seed:0,videos:1,execution_status:'completed'};
+  const other={...clip,run_id:'b',seed:1,videos:0};
+  const [group]=inspectionGroups([other,clip]);
+  assert.deepEqual(group.options,[other,clip]);
+  assert.equal(group.selected,clip);
 });

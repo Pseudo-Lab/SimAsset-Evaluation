@@ -1,4 +1,4 @@
-import {names as defaults,kr} from './meeting/ui.mjs';
+import {names as defaults,kr,registeredName} from './meeting/ui.mjs';
 import {attribute,m,setText} from './i18n.mjs';
 
 const aliasKey='simasset-asset-aliases-v1';
@@ -9,12 +9,25 @@ function aliases(){
   } catch { return new Map(); }
 }
 const names=aliases();
+export function onAliasChange(changed){
+  window.addEventListener('storage',event=>{
+    if(event.key!==aliasKey&&event.key!==null)return;
+    const next=aliases();
+    names.clear();next.forEach((value,key)=>names.set(key,value));
+    changed();
+  });
+}
 export function shortName(raw){
   const match=/^palatial_([nd]?\d+)-(.+)-[a-f0-9]{6}(_sim(?:_json)?)?$/i.exec(raw);
   const ko=typeof document==='undefined'||document.documentElement.lang!=='en';
-  if(!match)return ko && Object.hasOwn(defaults,raw)?defaults[raw]+(raw.endsWith('_sim')?' · sim':''):raw;
+  const registered=ko?registeredName(raw):null;
+  if(!match){
+    if(!registered)return raw;
+    if(/^[nd]?\d+(?:_sim(?:_json)?)?$/i.test(raw))return registered+' · '+raw;
+    return registered+(raw.endsWith('_sim')?' · sim':raw.endsWith('_sim_json')?' · sim_json':'');
+  }
   const [,id,slug,suffix]=match;
-  const label=(ko&&kr[id.toLowerCase()])||slug.replaceAll('-',' ');
+  const label=registered||slug.replaceAll('-',' ');
   return label+' · '+id.toUpperCase()+(suffix||'');
 }
 // The queue API searches source identifiers. Resolve unambiguous display names only.
@@ -76,7 +89,9 @@ export function pane({root,side,handle,toggle,key,right=false,min,maximum,opened
     if(toggle){
       toggle.setAttribute('aria-expanded',String(!hidden));
       const label=hidden?closed:opened;
-      setText(toggle,typeof label==='function'?label:m(label));
+      const text = typeof label==='function' ? label() : m(label);
+      if (toggle.querySelector('svg')) toggle.title = toggle.ariaLabel = text;
+      else setText(toggle,text);
     }
     const size=width&&wide.matches?clamp(width):0;
     root.classList.toggle('pane-sized',!!size);
