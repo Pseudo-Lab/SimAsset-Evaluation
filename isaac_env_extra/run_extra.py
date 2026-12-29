@@ -26,8 +26,6 @@ HERE = Path(__file__).resolve().parent
 for p in (HERE, HERE.parent / "isaac_env"):
     sys.path.insert(0, str(p))
 
-import measure  # noqa: E402
-import parts  # noqa: E402
 from common.settle_detect import SettleDetector  # noqa: E402
 
 JOINT_TIME_S = 3.0                   # [제안] 관절 하나를 한쪽 끝까지 미는 시간
@@ -55,6 +53,7 @@ def seeds_of(text):
 
 def start_pose(seed, common, tilt_deg):
     """기존 runner.py 의 Isaac 단독 에셋과 같은 규칙 (기울기 ±2°, 위치 ±1 mm)."""
+    import parts
     rng = np.random.default_rng(seed)
     p = common["perturb"]
     phi, ang = rng.uniform(0, 2 * np.pi), rng.uniform(-1, 1) * np.radians(p["tilt_deg"])
@@ -76,6 +75,7 @@ def material_of(row):
 
 def run_loop(stream, dt, common, stop_after, speed_of):
     """안착과 발산을 보면서 상태를 모읍니다. 반환: 시간, 상태, 안착 시각, status."""
+    import measure
     det = SettleDetector.from_cfg(common)
     ts, xs, settled, status, prev = [], [], None, "ok", None
     for t, x in stream:
@@ -97,6 +97,7 @@ def run_loop(stream, dt, common, stop_after, speed_of):
 
 
 def run_parts(engine, usd, cond, test, ccfg, seed, target, scene_file):
+    import measure
     from scenes import PartsScene
     dt = cond["common"]["physics_dt"]
     if test == "joint":
@@ -123,6 +124,7 @@ def run_parts(engine, usd, cond, test, ccfg, seed, target, scene_file):
 
 
 def run_soft(engine, usd, cond, test, ccfg, seed, row, scene_file):
+    import measure
     from scenes import SOFT, SoftScene
     dt = cond["common"]["physics_dt"]
     rot, d = start_pose(seed, cond["common"], ccfg.get("tilt_deg", 0.0))
@@ -150,32 +152,63 @@ def frames_of(ts, xs, fps):
 
 
 def save_run(engine, out, args, cond, usd, base, scene, ts, xs, status, result, js, shape=None):
+    import measure
     import scenes
     fps = cond["video"]["fps"]
-    keep = [x for x in xs if np.isfinite(x).all()]
-    frames = frames_of(ts[:len(keep)], keep, fps)
-    replay = out / "replay.usdc"
-    if shape is None:
-        np.savez_compressed(out / "poses.npz", t=np.array(ts), poses=np.array(xs), bodies=np.array(scene.bodies))
-        scenes.bake_parts(replay, usd, scene, frames, fps)
-        spread = np.concatenate([f[:, :3] for f in frames])
-        size = max((np.linalg.norm(p, axis=1).max() + r for cs in scene.colliders.values() for p, r in cs), default=0.1)
-    else:
-        tris = measure.surface(shape["elements"], shape["rest"]) if shape["elements"].shape[1] == 4 else shape["elements"]
-        np.savez_compressed(out / "nodes.npz", fps=fps, nodes=np.array(frames, np.float32), rest=shape["rest"],
-                            elements=shape["elements"])
-        scenes.bake_soft(replay, frames, tris, fps)
-        spread, size = np.concatenate(frames[:: max(1, len(frames) // 60)]), 0.0
-    n = 0
-    if engine.name == "isaac_sim" and not args.no_video and base["seed"] in cond["video"]["seeds"]:
-        center = (spread.min(0) + spread.max(0)) / 2
-        n = engine.render(replay, out / "frames_visual", center, float(np.linalg.norm(np.ptp(spread, axis=0)) / 2 + size))
-    doc = dict(**base, status=status, engine=engine.name, engine_version=engine.version, video_frames=n,
+    requested = engine.name == "isaac_sim" and not args.no_video and base["seed"] in cond["video"]["seeds"]
+    doc = dict(**base, status=status, engine=engine.name, engine_version=engine.version,
+               video_frames=0, video_fps=fps, video_status="pending" if requested else "not_requested",
                metrics=result, joints=js)
-    if shape is None:
+    if shape is not None:
+        steps, summary = measure.soft_diagnostics(ts, xs, cond["common"])
+        with (out / "soft_steps.csv").open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=list(steps[0]))
+            writer.writeheader()
+            writer.writerows(steps)
+        doc["soft_diagnostics"] = dict(file="soft_steps.csv", **summary)
+    else:
         doc.update(root_part=scene.root, released_world_joints=scene.released,
                    joint_state_added=scene.joint_state_added)
-    (out / "result.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        np.savez_compressed(out / "poses.npz", t=np.array(ts), poses=np.array(xs), bodies=np.array(scene.bodies))
+
+    def persist():
+        tmp = out / "result.json.tmp"
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(out / "result.json")
+
+    persist()
+    stage = "bake"
+    try:
+        # run_loop stops at the first non-finite state. Never replay that sample.
+        end = next((i for i, x in enumerate(xs) if not np.isfinite(x).all()), len(xs))
+        if not end:
+            raise ValueError("재생 가능한 유한 상태가 없습니다")
+        frames = frames_of(ts[:end], xs[:end], fps)
+        replay = out / "replay.usdc"
+        if shape is None:
+            scenes.bake_parts(replay, usd, scene, frames, fps)
+        else:
+            np.savez_compressed(out / "nodes.npz", fps=fps, nodes=np.array(frames, np.float32),
+                                rest=shape["rest"], elements=shape["elements"])
+            tris = measure.surface(shape["elements"], shape["rest"]) if shape["elements"].shape[1] == 4 else shape["elements"]
+            scenes.bake_soft(replay, frames, tris, fps)
+        if requested:
+            stage = "render"
+            if shape is None:
+                spread = np.concatenate([f[:, :3] for f in frames])
+                size = max((np.linalg.norm(p, axis=1).max() + r for cs in scene.colliders.values() for p, r in cs), default=0.1)
+            else:
+                spread, size = np.concatenate(frames[:: max(1, len(frames) // 60)]), 0.0
+            center = (spread.min(0) + spread.max(0)) / 2
+            n = engine.render(replay, out / "frames_visual", center, float(np.linalg.norm(np.ptp(spread, axis=0)) / 2 + size))
+            if n != len(frames):
+                raise ValueError(f"프레임 수 불일치: {n}/{len(frames)}")
+            doc.update(video_frames=n, video_status="frames_ready")
+    except Exception as exc:
+        traceback.print_exc()
+        (out / "video_error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        doc.update(video_status=stage + "_failed", video_error=str(exc))
+    persist()
     return doc
 
 
@@ -205,6 +238,44 @@ def flat(doc):
     return m
 
 
+def prepare_jobs(args, rows, tests, cond):
+    import parts
+    todo = []
+    for r in rows:
+        usd = args.assets_root / r["usd_path"]
+        if not usd.is_file():
+            raise SystemExit(f"USD 파일이 없습니다: {usd}")
+        expected = (r.get("usd_sha256") or "").strip()
+        if expected and sha256(usd) != expected:
+            raise SystemExit(f"USD 해시가 실행 목록과 다릅니다: {usd}")
+        info = parts.inspect(usd)
+        r["kind"] = (r.get("kind") or "").strip() or info["kind"]
+        print(f"ASSET {r['asset_id']} 종류={r['kind']} 파일상={info['kind']} 부품={len(info['bodies'])} 관절={len(info['joints'])}")
+        for n in info["notes"]:
+            print("  확인:", n)
+        if r["kind"] not in ("parts", "surface", "volume"):
+            if not args.inspect:
+                print("  건너뜀:", {"rigid": "강체 하나짜리는 기존 isaac_env 로 돌립니다"}.get(
+                    r["kind"], "연체로 돌리려면 kind 에 surface(천) 또는 volume(스펀지)과 물성값을 적어 주세요"))
+            continue
+        if r["kind"] != "parts":
+            if args.engine == "cpu" and not args.inspect:
+                print("  건너뜀: 연체는 GPU 에서만 계산됩니다 (--engine isaac)")
+                continue
+            if not args.inspect:
+                material_of(r)
+        todo.append((r, usd, info))
+    if args.inspect:
+        return [], 0
+    jobs = [(r, usd, info, *j) for r, usd, info in todo for j in plan(r, info, cond, tests, seeds_of(args.seeds))]
+    print("PLAN", len(jobs), flush=True)
+    for r, _, _, test, c, _, seed, _ in jobs:
+        d = args.out / test / r["asset_id"] / f"{c}_seed{seed}"
+        if d.exists():
+            raise SystemExit(f"이미 있는 결과는 덮어쓰지 않습니다. 새 --out 경로를 지정하세요: {d}")
+    return jobs, len(todo)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="관절체·연체 에셋 검사")
     ap.add_argument("--assets-csv", required=True)
@@ -229,43 +300,21 @@ def main(argv=None):
     if not rows:
         raise SystemExit("돌릴 에셋이 없습니다. asset_id 를 확인해 주세요")
 
-    todo = []
-    for r in rows:
-        usd = args.assets_root / r["usd_path"]
-        if not usd.is_file():
-            raise SystemExit(f"USD 파일이 없습니다: {usd}")
-        info = parts.inspect(usd)
-        r["kind"] = (r.get("kind") or "").strip() or info["kind"]
-        print(f"ASSET {r['asset_id']} 종류={r['kind']} 파일상={info['kind']} 부품={len(info['bodies'])} 관절={len(info['joints'])}")
-        for n in info["notes"]:
-            print("  확인:", n)
-        if r["kind"] not in ("parts", "surface", "volume"):
-            if not args.inspect:
-                print("  건너뜀:", {"rigid": "강체 하나짜리는 기존 isaac_env 로 돌립니다"}.get(
-                    r["kind"], "연체로 돌리려면 kind 에 surface(천) 또는 volume(스펀지)과 물성값을 적어 주세요"))
-            continue
-        if r["kind"] != "parts":
-            if args.engine == "cpu" and not args.inspect:
-                print("  건너뜀: 연체는 GPU 에서만 계산됩니다 (--engine isaac)")
-                continue
-            if not args.inspect:
-                material_of(r)
-        todo.append((r, usd, info))
-    if args.inspect:
-        return 0
-    jobs = [(r, usd, info, *j) for r, usd, info in todo for j in plan(r, info, cond, tests, seeds_of(args.seeds))]
-    print("PLAN", len(jobs), flush=True)
-    for r, _, _, test, c, _, seed, _ in jobs:
-        d = args.out / test / r["asset_id"] / f"{c}_seed{seed}"
-        if d.exists():
-            raise SystemExit(f"이미 있는 결과는 덮어쓰지 않습니다. 새 --out 경로를 지정하세요: {d}")
-    if not jobs:
-        return 0
-
+    # Isaac 컨테이너에서는 SimulationApp이 pxr 로딩 경로를 설정합니다.
+    # parts와 이를 참조하는 measure, scenes 모두 앱 시작 이후에 불러옵니다.
     from engines import CpuPhysx, IsaacSim
-    engine = CpuPhysx() if args.engine == "cpu" else IsaacSim(cond["video"]["width"], cond["video"]["height"])
     count, table, code = {}, [], 1
+    media_errors = 0
+    engine = None
     try:
+        if args.engine == "isaac":
+            engine = IsaacSim(cond["video"]["width"], cond["video"]["height"])
+        jobs, asset_count = prepare_jobs(args, rows, tests, cond)
+        if not jobs:
+            code = 0
+            return code
+        if engine is None:
+            engine = CpuPhysx()
         for r, usd, info, test, c, ccfg, seed, target in jobs:
             out = args.out / test / r["asset_id"] / f"{c}_seed{seed}"
             out.mkdir(parents=True)
@@ -284,17 +333,20 @@ def main(argv=None):
                 (out / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
                 doc = dict(**base, status="error", engine=engine.name, metrics=dict(error=str(e)), joints=[])
             count[doc["status"]] = count.get(doc["status"], 0) + 1
-            table.append({k: doc[k] for k in ("asset_id", "kind", "test", "condition", "seed", "status", "engine")} | flat(doc))
+            media_errors += int("video_error" in doc)
+            table.append({k: doc[k] for k in ("asset_id", "kind", "test", "condition", "seed", "status", "engine")} | flat(doc) | {"video_status": doc.get("video_status", "unavailable")})
             print("RUN", r["asset_id"], test, c, seed, doc["status"], f"{time.monotonic() - t0:.1f}s", flush=True)
         cols = list(dict.fromkeys(k for row in table for k in row))
-        with open(args.out / f"summary_{r['asset_id'] if len(todo) == 1 else 'all'}.csv", "w", newline="", encoding="utf-8-sig") as f:
+        with open(args.out / f"summary_{r['asset_id'] if asset_count == 1 else 'all'}.csv", "w", newline="", encoding="utf-8-sig") as f:
             w = csv.DictWriter(f, cols)
             w.writeheader()
             w.writerows(table)
-        code = int("error" in count)
+        code = int("error" in count or media_errors > 0)
+        print("MEDIA_ERRORS", media_errors, flush=True)
         print("RESULTS", json.dumps(count), flush=True)
     finally:
-        engine.close(code)
+        if engine is not None:
+            engine.close(code)
     return code
 
 

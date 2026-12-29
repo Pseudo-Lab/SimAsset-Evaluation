@@ -62,10 +62,15 @@ class IsaacSim:
     WARMUP = 2                       # SimulationManager.initialize_physics() 가 시작하면서 2 step 진행합니다
 
     def __init__(self, width=640, height=480):
-        from isaacsim import SimulationApp
-        self.app = SimulationApp({"headless": True, "width": width, "height": height, "multi_gpu": False})
-        import isaacsim.core.experimental.utils.stage as stage_utils
-        from isaacsim.core.simulation_manager import SimulationManager
+        from common import isaac_scene
+        # 카메라 준비와 빈 프레임 재시도도 이 앱에서만 진행합니다.
+        self.app = isaac_scene.start_app(width, height)
+        try:
+            import isaacsim.core.experimental.utils.stage as stage_utils
+            from isaacsim.core.simulation_manager import SimulationManager
+        except Exception:
+            self.close(1)
+            raise
         self.stage_utils, self.sim = stage_utils, SimulationManager
         self.version = "6.2.0"
         self.size = (width, height)
@@ -127,30 +132,46 @@ class IsaacSim:
 
     def render(self, replay, out_dir, center, radius):
         """재생 파일을 프레임마다 찍습니다. 물리는 켜지 않습니다. 기존 isaac_env 의 카메라 코드를 그대로 씁니다."""
+        import omni.timeline
         from common.isaac_scene import Scene
         from PIL import Image
         self.sim.invalidate_physics()
+        omni.timeline.get_timeline_interface().pause()
         ok, stage = self.stage_utils.open_stage(str(replay))
         if not ok:
             raise RuntimeError(f"재생 파일을 열지 못했습니다: {replay}")
         for _ in range(3):
             self.app.update()
-        moving = [a for p in stage.Traverse() for a in p.GetAttributes() if a.GetNumTimeSamples() > 1]
+        moving = [a for p in stage.Traverse() for a in p.GetAttributes() if a.GetNumTimeSamples() > 0]
+        if not moving:
+            raise RuntimeError("재생할 자세나 절점 기록이 없습니다")
         out_dir.mkdir(parents=True)
         cam = Scene.__new__(Scene)                       # 카메라 함수만 빌려 씀 (World 는 만들지 않음)
         cam._camera = None
         n = int(stage.GetEndTimeCode()) + 1
         values = [[a.Get(f) for a in moving] for f in range(n)]
         stage.SetEditTarget(stage.GetSessionLayer())     # 위 층에 값을 직접 써서 시간 재생에 기대지 않음
+
+        def place(f):
+            for a, v in zip(moving, values[f]):
+                if not a.Set(v):
+                    raise RuntimeError(f"재생값 적용 실패: {f}번 {a.GetPath()}")
+
+        def verify(f):
+            for a, v in zip(moving, values[f]):
+                if a.Get(f) != v:
+                    raise RuntimeError(f"재생값 불일치: {f}번 {a.GetPath()}")
+
         try:
-            for a, v in zip(moving, values[0]):
-                a.Set(v)
+            place(0)
             position = np.asarray(center) + max(4.0 * radius, 0.6) * np.array([0.35, -0.90, 0.26])
-            cam._setup_camera(position, center, *self.size)
+            cam._setup_camera(position, center, *self.size, replay=True)
             for f in range(n):
-                for a, v in zip(moving, values[f]):
-                    a.Set(v)
-                Image.fromarray(cam._read_frame()).save(out_dir / f"{f:05d}.png")
+                place(f)
+                verify(f)
+                image = cam._read_frame(wait_s=180 if f == 0 else 5)
+                verify(f)
+                Image.fromarray(image).save(out_dir / f"{f:05d}.png")
         finally:
             cam.stop_camera()
         return n

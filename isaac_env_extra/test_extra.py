@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import contextlib
+import csv
+import subprocess
 import importlib.util
 import io
 import json
@@ -38,6 +40,26 @@ def run(name, *extra, engine="cpu"):
 
 
 class Files(unittest.TestCase):
+    def test_bootstrap_before_usd(self):
+        # 별도 인터프리터에서 검사해야 다른 시험이 먼저 import한 pxr에 가려지지 않습니다.
+        script = """
+import sys
+import run_extra, engines
+calls = []
+class Engine:
+    def __init__(self, *args):
+        assert "pxr" not in sys.modules
+        calls.append("start")
+    def close(self, code):
+        assert "pxr" in sys.modules
+        calls.append(code)
+engines.IsaacSim = Engine
+run_extra.main(["--engine", "isaac", "--inspect", "--assets-root", sys.argv[1], "--assets-csv", sys.argv[2]])
+assert calls == ["start", 0], calls
+"""
+        subprocess.run([sys.executable, "-B", "-c", script, str(SAMPLES), str(SAMPLES / "assets_extra.csv")],
+                       cwd=HERE, check=True, stdout=subprocess.DEVNULL)
+
     def notes(self, name):
         return " / ".join(parts.inspect(SAMPLES / f"{name}.usda")["notes"])
 
@@ -190,18 +212,41 @@ class Soft(unittest.TestCase):
         samples.sponge(p, open_top=True)
         self.assertGreater(SoftScene(Path(TMP.name) / "o.usda", p, cond, np.eye(3), (0, 0), 1.0).open_edges, 0)
 
+    def test_diagnostics_keeps_short_spike_between_video_frames(self):
+        cfg = dict(physics_dt=0.002, settle=dict(lin_vel_mm_s=5, hold_s=0.5))
+        xs = [np.array([[x, 0, 0.02]]) for x in (0, 0, 0, 0.00002, 0, 0, 0, 0)]
+        ts = [i * cfg["physics_dt"] for i in range(len(xs))]
+        rows, stats = measure.soft_diagnostics(ts, xs, cfg)
+        self.assertIsNone(rows[0]["node_speed_rms_mm_s"])
+        self.assertAlmostEqual(rows[3]["node_speed_rms_mm_s"], 10)
+        self.assertEqual(rows[4]["below_limit_s"], 0)
+        self.assertAlmostEqual(stats["longest_below_limit_s"], 0.004)
+        self.assertEqual(stats["min_node_z_mm"], 20)
+        xs[-1][0, 2] = np.nan
+        rows, stats = measure.soft_diagnostics(ts, xs, cfg)
+        self.assertIsNone(stats["final_min_node_z_mm"])
+        self.assertEqual(stats["final_below_limit_s"], 0)
+
     def test_isaac_call_flow(self):
         """가짜 Isaac 으로 부르는 순서와 저장까지 확인. 물리는 단순 자유 낙하라서 연체 계산을 검증하지 않습니다."""
         calls = []
         fake_isaac(calls)
         try:
-            code, docs, out, text = run("soft", "--assets", "cloth,sponge", "--tests", "drop", engine="isaac")
+            code, docs, out, text = run("soft", "--assets", "cloth,sponge", "--tests", "drop", "--no-video", engine="isaac")
         finally:
             for k in [k for k in sys.modules if k.split(".")[0] in ("isaacsim",)]:
                 del sys.modules[k]
         self.assertEqual(code, 0, text)
         self.assertEqual({d["status"] for d in docs.values()}, {"ok"})
         self.assertEqual(calls[:7], ["open", "device cuda", "dt 0.002", "body surface", "material surface", "thickness", "bind"])
+        for asset in ("cloth", "sponge"):
+            info = docs[f"{asset}/drop/base"]["soft_diagnostics"]
+            with (out / "drop" / asset / "base_seed0" / info["file"]).open() as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), info["samples"])
+            self.assertEqual(rows[0]["node_speed_rms_mm_s"], "")
+            self.assertAlmostEqual(float(rows[1]["time_s"]) - float(rows[0]["time_s"]), 0.002)
+            self.assertGreaterEqual(info["longest_below_limit_s"], 0.5 - 1e-9)
         m = docs["sponge/drop/base"]["metrics"]
         self.assertAlmostEqual(m["max_stretch_pct"], 0, places=3)
         self.assertLess(m["max_floor_penetration_mm"], 0.01)
@@ -281,8 +326,6 @@ def fake_isaac(calls):
                 if i > 1:
                     setattr(sys.modules[".".join(full[:i - 1])], full[i - 1], sys.modules[k])
         sys.modules[name].__dict__.update(items)
-    import engines
-    engines.IsaacSim.render = lambda self, *a: 0
 
 
 if __name__ == "__main__":

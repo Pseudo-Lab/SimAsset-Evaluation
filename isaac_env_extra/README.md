@@ -2,7 +2,7 @@
 
 작성: 2026-12-28 (KST), 홍주영 + Claude / 상태: 초안
 
-기존 `isaac_env`는 강체 하나짜리 에셋만 돌립니다. 이 폴더는 나머지를 맡습니다. `isaac_env`의 파일은 고치지 않았고, 조건(`conditions.yaml`)과 카메라 코드만 읽어 씁니다.
+기존 `isaac_env`는 강체 하나짜리 에셋만 돌립니다. 이 폴더는 관절체와 연체를 맡습니다. 두 실행기는 조건(`conditions.yaml`), 카메라와 영상 인코더를 공유합니다.
 
 | 종류 | 예 | 돌리는 곳 |
 | --- | --- | --- |
@@ -15,8 +15,8 @@
 | 항목 | 상태 |
 | --- | --- |
 | 관절체 물리 | 확인. CPU용 PhysX(ovphysx 0.8.1)로 시험 에셋 10종과 TRINIX 에셋 12개를 돌림 |
-| 관절체를 Isaac Sim에서 | **안 해봄** |
-| 연체 물리 | **안 해봄.** PhysX가 연체는 GPU에서만 계산함 |
+| 관절체를 Isaac Sim에서 | L4에서 생성 샘플 서랍과 체인 7건을 실행했습니다. |
+| 연체 물리 | L4에서 생성 샘플 천과 스펀지 6건을 실행했습니다. 스펀지 3건은 미정지입니다. 물리 단계별 속도 기록은 이후 추가해 로컬에서만 점검했습니다. |
 | 연체 측정 코드 | 확인. MuJoCo의 연체 계산 결과를 넣어 봄. 10배 단단하게 하면 눌림이 37%에서 3%로 줄어듦 |
 | 실제 TRINIX 파일 | 관절체·여러 부품 7개는 CPU로 돌림. 천·스펀지는 파일 점검만 함 |
 | Palatial·NVIDIA의 여러 부품 에셋 8개 | CPU로 돌림 |
@@ -87,6 +87,16 @@ ACCEPT_EULA=Y bash isaac_env_extra/run.sh --assets-root ~/extra_samples --assets
 | `replay.usdc` | 움직임 재생 파일. USD를 여는 프로그램에서 볼 수 있음 (Blender에서는 안 열어 봄, 질감은 빠질 수 있음) |
 | `clip_visual.mp4` | 영상. Isaac에서 시드 0만 |
 
+### 영상이 없을 때
+
+물리 계산을 마치면 `result.json`에 측정값과 검사 상태(`status`)를 먼저 저장합니다. 영상 상태(`video_status`)는 별도로 확인합니다.
+
+- `not_requested`는 촬영을 요청하지 않은 경우입니다. `pending`이 남으면 로그에서 중단 여부를 확인합니다.
+- `bake_failed`나 `render_failed`이면 해당 실행의 `video_error.txt`와 로그를 확인합니다. 나머지 검사를 계속하고 마지막에 오류를 반환합니다.
+- `frames_ready`는 PNG 촬영 완료를 뜻합니다. 인코딩에 실패했다면 FPS와 파일 번호, 개수를 확인하고 저장소 루트에서 `bash isaac_env/encode_videos.sh <결과_폴더>`로 재시도합니다. 기존 MP4는 보존합니다. 기본값은 60 fps입니다.
+
+연체는 `soft_steps.csv`에 물리 단계별 속도와 기준 미만 유지 시간를 남깁니다. 영상 프레임 사이에 발생한 움직임도 확인할 수 있습니다.
+
 전체 표는 `<out>/summary_*.csv`입니다.
 
 | 측정값 | 뜻 |
@@ -116,5 +126,5 @@ ACCEPT_EULA=Y bash isaac_env_extra/run.sh --assets-root ~/extra_samples --assets
 ## 자체 시험
 
 ```bash
-cd isaac_env_extra && python3 -m unittest test_extra
+python3 -m unittest discover -s isaac_env_extra
 ```
