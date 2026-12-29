@@ -126,13 +126,16 @@ def extra_plan(folder, rel, namespace):
         raise ValueError(f'실행 한 건의 전송 크기가 256 MiB를 초과했습니다 ({size} bytes).')
     raw = (folder/'result.json').read_bytes()
     doc = json.loads(raw.decode('utf-8-sig'))
-    if not isinstance(doc, dict) or doc.get('engine') != 'isaac_sim':
-        raise ValueError('result.json 객체가 필요합니다.')
+    if not isinstance(doc, dict) or doc.get('engine') not in ('isaac_sim', 'ovphysx-cpu'):
+        raise ValueError('추가 검사 result.json과 실행 엔진을 확인해주세요.')
+    kind = doc.get('kind')
+    if doc['engine'] == 'ovphysx-cpu' and (kind != 'parts' or doc.get('video_status') not in ('not_requested', 'bake_failed')):
+        raise ValueError('CPU 예비 실행은 촬영하지 않은 복수 강체만 지원합니다.')
     expected = f"{doc.get('test')}/{doc.get('asset_id')}/{doc.get('condition')}_seed{doc.get('seed')}"
-    if (doc.get('test') not in ('joint', 'settle', 'drop') or type(doc.get('seed')) is not int
+    tests = ('joint', 'settle', 'drop', 'incline', 'spin') if kind == 'parts' else ('settle', 'drop')
+    if (doc.get('test') not in tests or type(doc.get('seed')) is not int
             or '/'.join(parts[-3:]) != unicodedata.normalize('NFC', expected)):
         raise ValueError('검사·에셋·조건·시드와 MinIO 경로가 다릅니다.')
-    kind = doc.get('kind')
     if kind == 'parts':
         if 'poses.npz' not in names or names & {'nodes.npz', 'soft_steps.csv'}:
             raise ValueError('부품 자세 파일 구성이 다릅니다.')

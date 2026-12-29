@@ -171,3 +171,13 @@ def test_legacy_import_keeps_payload_without_contacting_storage(bundle, monkeypa
 
     monkeypatch.setattr(storage.urllib.request, 'urlopen', post)
     assert request(storage, bundle, 'results/legacy/incline/sample/test', 'legacy')['status'] == 'imported'
+
+
+@pytest.mark.parametrize('test,engine', [('incline', 'isaac_sim'), ('spin', 'ovphysx-cpu')])
+def test_motion_storage_plan(tmp_path, storage, test, engine):
+    from test_extra_motion import motion
+
+    folder = motion(tmp_path/'results'/NAMESPACE, test, engine)
+    rel = folder.relative_to(tmp_path).as_posix()
+    plan, _, _ = storage.extra_plan(folder, rel, NAMESPACE)
+    assert {f['path'] for f in plan['files']} == {rel+'/result.json', rel+'/poses.npz'}

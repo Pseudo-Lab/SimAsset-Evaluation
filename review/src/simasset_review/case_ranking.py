@@ -278,6 +278,8 @@ def _run_event(run, event, op, threshold):
     if event == "completed":
         return True
     test = run["test_type"]
+    if run.get("extra_kind") == "parts" and test in ("spin", "incline"):
+        return False  # Body-only spin and root-based ramp metrics have no whole-asset event rule.
     metrics = run.get("metrics") or {}
     if event in NUMERIC:
         required_test, metric, unit, _ = NUMERIC[event]

@@ -14,7 +14,17 @@ from .artifacts import video_timing
 from .bundle import Bundle, UNITS, csv_rows, fail, finite, integer, read_json
 
 SOFT_FIELDS = ['time_s', 'node_speed_rms_mm_s', 'lowest_node_z_mm', 'below_limit_s']
-TEXT = {'joint', 'side', 'unit', 'start_jump_part'}
+TEXT = {'joint', 'side', 'unit', 'start_jump_part', 'spin_body', 'axis_role'}
+EXTRA_UNITS = {**UNITS, 'rad/s': ('rad/s', 1)}
+RAMP = dict(travel_m='m', body_len_slope_mm='mm', travel_clamped='bool', root_slide_mm='mm',
+            root_max_tilt_on_ramp_deg='deg', root_reached_floor='bool', floor_time_s='s',
+            max_ramp_penetration_mm='mm')
+SPIN = dict(duration_s='s', spin_body='', axis_role='', expected_stable='bool', inertia_authored='bool',
+            omega_rev_s='rev/s', omega_measured_rad_s='rad/s', axis_tilt_deg='deg',
+            decl_vs_geom_axis_deg='deg', inertia_ratio='', com_offset_mm='mm',
+            axis_dev_max_deg='deg', axis_dev_final_deg='deg', t_dev_10deg_s='s')
+NULLABLE = {'settle_time_s', 'over_limit', 'miss_pct', 'floor_time_s', 't_dev_10deg_s',
+            'decl_vs_geom_axis_deg', 'inertia_ratio'}
 
 
 def require(condition, message, code='invalid_metadata'):
@@ -34,9 +44,13 @@ def rules_for(test, kind, unit):
     if test == 'joint':
         return dict(joint='', side='', contact='bool', unit='', limited='bool', goal=unit, start=unit,
                     final=unit, miss=unit, miss_pct='%', over_limit=unit, max_gap_mm='mm', max_twist_deg='deg')
+    if test == 'spin':
+        return SPIN
     common = dict(duration_s='s', settle_time_s='s', max_floor_penetration_mm='mm',
                   final_floor_penetration_mm='mm')
     if kind == 'parts':
+        if test == 'incline':
+            common.update(RAMP)
         return dict(common, root_tilt_deg='deg', start_jump_part='', start_jump_mm='mm')
     size = 'area' if kind == 'surface' else 'volume'
     return {**common, 'nodes': 'count', 'elements': 'count', 'max_stretch_p99_pct': '%',
@@ -48,7 +62,9 @@ def rules_for(test, kind, unit):
 
 def metric_rows(meta, rules):
     raw = meta['metrics'].copy()
-    if meta['kind'] == 'parts' and meta['test'] != 'joint':
+    if meta['test'] == 'spin':
+        raw.pop('hidden_parts', None)  # Validated and kept as a list in config and raw_meta.
+    elif meta['kind'] == 'parts' and meta['test'] != 'joint':
         # Per-part maps have no single scalar value. Keep them in raw_meta.
         shifts = raw.pop('loose_part_shift_mm', {})
         require(isinstance(shifts, dict), '부품별 상대 이동량이 필요합니다.')
@@ -57,14 +73,23 @@ def metric_rows(meta, rules):
     require(raw.keys() <= rules.keys(), '검사 종류와 지표가 맞지 않습니다.', 'metric_or_unit')
     for name, unit in rules.items():
         if (name not in raw and meta['status'] == 'diverged' and meta['test'] != 'joint'
-                and name not in ('duration_s', 'nodes', 'elements')):
+                and name not in ('duration_s', 'nodes', 'elements', 'travel_m', 'body_len_slope_mm', 'travel_clamped')
+                and (meta['test'] != 'spin' or name in ('omega_measured_rad_s', 'axis_dev_max_deg',
+                                                       'axis_dev_final_deg', 't_dev_10deg_s'))):
             continue
         require(name in raw, f'{name}: 지표가 없습니다.', 'missing_metric')
         source = raw[name]
-        si, factor = UNITS[unit]
+        si, factor = EXTRA_UNITS[unit]
         value = text = reason = None
-        if source is None:
-            require(name in ('settle_time_s', 'over_limit', 'miss_pct'), f'{name}: 미측정 값입니다.')
+        if name == 'expected_stable':
+            # spin_math serializes the expectation as a string, including degenerate axes.
+            require(source in ('1', 'undefined'), '안정 예상은 1 또는 undefined입니다.', 'invalid_boolean')
+            if source == 'undefined':
+                reason = 'source_missing_or_undefined'
+            else:
+                value = int(source)
+        elif source is None:
+            require(name in NULLABLE, f'{name}: 미측정 값입니다.')
             reason = 'source_missing_or_undefined'
         elif name in TEXT:
             require(isinstance(source, str) and source.strip(), f'{name}: 문자열이 필요합니다.')
@@ -74,10 +99,11 @@ def metric_rows(meta, rules):
             value = int(source)
         else:
             value = number(source, name) * factor
+            require(math.isfinite(value), f'{name}: 단위 변환 범위를 확인해주세요.', 'invalid_number')
             if unit == 'count':
                 require(type(source) is int and source >= 0, f'{name}: 음수가 아닌 정수가 필요합니다.')
         yield dict(name=name, unit=si, value=value, text=text, valid=reason is None, reason=reason,
-                   raw_value='' if source is None else str(int(source)) if unit == 'bool' else str(source),
+                   raw_value='' if source is None else str(int(source)) if type(source) is bool else str(source),
                    raw_unit=unit)
 
 
@@ -114,7 +140,8 @@ def validate_parts(path, meta, config):
     t, poses, bodies = data['t'], data['poses'], data['bodies']
     require(t.ndim == 1 and t.dtype.kind == 'f' and np.isfinite(t).all() and t[0] >= 0
             and (np.diff(t) > 0).all(), '자세 시각은 0 이상이며 증가해야 합니다.', 'time_order')
-    require(bodies.ndim == 1 and bodies.dtype.kind == 'U' and len(bodies) >= 2
+    require(bodies.ndim == 1 and bodies.dtype.kind == 'U'
+            and (len(bodies) == 1 if meta['test'] == 'spin' else len(bodies) >= 2)
             and isinstance(meta.get('root_part'), str) and len(set(bodies)) == len(bodies)
             and all(name.strip() and '\x00' not in name for name in bodies) and meta.get('root_part') in bodies,
             '부품 목록 또는 기준 부품 경로가 다릅니다.', 'invalid_npz')
@@ -147,6 +174,43 @@ def validate_part_metadata(meta, config):
         for key, value in joint.items():
             if key not in ('name', 'type', 'unit') and value is not None:
                 number(value, key)
+
+
+def validate_motion(meta, config, warnings):
+    m = meta['metrics']
+    condition = meta['condition']
+    if meta['test'] == 'incline':
+        require(condition in ('base', 'yaw90'), '빗면 방향을 확인해주세요.', 'metadata_mismatch')
+        require((m.get('root_reached_floor') is True) == (m.get('floor_time_s') is not None),
+                '기준 부품의 바닥 도달 여부와 시각이 다릅니다.', 'metadata_mismatch')
+        require(m['travel_m'] > 0 and m['body_len_slope_mm'] >= 0, '빗면 시작 거리와 길이를 확인해주세요.')
+        config['measurement_scope'] = 'root_on_ramp'
+        warnings.append('여러 부품을 함께 놓고 기준 부품의 빗면 이동과 바닥 도달을 측정했습니다.')
+    else:
+        body = m['spin_body']
+        hidden = m.get('hidden_parts')
+        require(meta['status'] != 'unsettled' and not meta['joints'] and not config['released_world_joints']
+                and not config['joint_state_added'] and config['root_part'].rsplit('/', 1)[-1] == body
+                and isinstance(hidden, list) and hidden
+                and all(isinstance(b, str) and b.strip() and b != body and '/' not in b for b in hidden),
+                '회전 본체와 제외 부품·관절 기록을 확인해주세요.', 'metadata_mismatch')
+        role = m['axis_role']
+        axis = condition.removeprefix('geom_axis_')
+        require(condition in ('geom_axis_min', 'geom_axis_max')
+                and role in (axis, 'isotropic', axis+'=mid')
+                and (m['expected_stable'] == 'undefined') == ('=' in role),
+                '회전축 조건과 안정 예상이 다릅니다.', 'metadata_mismatch')
+        require(m['inertia_authored'] or (m['inertia_ratio'] is None and m['decl_vs_geom_axis_deg'] is None),
+                '관성 미기재 시 선언 관성 비교값을 쓸 수 없습니다.', 'metadata_mismatch')
+        require(m['omega_rev_s'] > 0 and ('omega_measured_rad_s' not in m or m['omega_measured_rad_s'] > 0),
+                '회전 속도를 확인해주세요.')
+        config.update(measurement_scope='body_only', spin_body=body, hidden_parts=hidden)
+        warnings.append('본체만 회전했습니다. 제외 부품과 에셋 전체의 관성은 확인하지 않았습니다.')
+        if not m['inertia_authored']:
+            warnings.append('원본에 관성이 없어 엔진이 충돌 형상에서 계산했습니다.')
+    for key in ('floor_time_s', 't_dev_10deg_s'):
+        if m.get(key) is not None:
+            require(0 <= m[key] <= m['duration_s'], f'{key}: 관측 시각이 실행 범위 밖입니다.', 'timeseries_alignment')
 
 
 def frame_count(duration, fps):
@@ -273,12 +337,14 @@ def parse_extra(path, sha256, manifest, extra_source=None):
     require(b'\\u0000' not in encoded, 'result.json: NUL 문자가 포함되어 있습니다.', 'invalid_json')
     for key in ('git_commit', 'error', 'video_error'):
         require(meta.get(key) is None or isinstance(meta[key], str), f'{key}: 문자열이 필요합니다.')
-    require(meta.get('engine') == 'isaac_sim', 'Isaac Sim 추가 검사 출력만 지원합니다.', 'unsupported_engine')
+    engine = meta.get('engine')
+    require(engine == 'isaac_sim' or (engine == 'ovphysx-cpu' and meta.get('kind') == 'parts'),
+            '추가 검사는 Isaac Sim 또는 복수 강체 CPU PhysX 출력만 지원합니다.', 'unsupported_engine')
     version = meta.get('engine_version')
     require(isinstance(version, str) and version.strip(), '엔진 버전이 없습니다.', 'missing_environment')
     test, kind, status = meta.get('test'), meta.get('kind'), meta.get('status')
     require(kind in ('parts', 'surface', 'volume') and (test in ('settle', 'drop') or
-            (test == 'joint' and kind == 'parts')), '검사와 에셋 유형을 확인해주세요.', 'unsupported_profile')
+            (test in ('joint', 'incline', 'spin') and kind == 'parts')), '검사와 에셋 유형을 확인해주세요.', 'unsupported_profile')
     require(status in ('ok', 'unsettled', 'diverged'), '지원하지 않는 물리 상태입니다.', 'identity_or_status')
     for key in ('asset_id', 'condition'):
         s = meta.get(key)
@@ -309,6 +375,9 @@ def parse_extra(path, sha256, manifest, extra_source=None):
     if test == 'joint':
         config.update({key: m[key] for key in ('joint', 'side', 'contact', 'unit', 'goal', 'start', 'limited')})
     warnings = ['공통규약 해시·반복 번호·엔진 이미지 지문 미확인. 배치는 namespace로 구분합니다.']
+    if engine == 'ovphysx-cpu':
+        require(meta['video_status'] in ('not_requested', 'bake_failed'), 'CPU 실행은 촬영하지 않습니다.', 'invalid_video')
+        warnings.append('CPU PhysX 예비 실행입니다. Isaac Sim 실행과 별도로 검토해주세요.')
     if extra_source:
         from .extra_transfer import check_references
         config['extra_manifest'], files = check_references(path, manifest, extra_source, meta)
@@ -320,6 +389,8 @@ def parse_extra(path, sha256, manifest, extra_source=None):
         require(not files.intersection({'nodes.npz', 'soft_steps.csv'}) and 'soft_diagnostics' not in meta,
                 '강체와 연체 파일이 섞였습니다.', 'mixed_run')
         validate_part_metadata(meta, config)
+        if test in ('incline', 'spin'):
+            validate_motion(meta, config, warnings)
         frames = meta['video_frames'] if extra_source else validate_parts(path, meta, config)
     else:
         require('poses.npz' not in files and not meta['joints'], '연체와 강체 기록이 섞였습니다.', 'mixed_run')
@@ -327,6 +398,8 @@ def parse_extra(path, sha256, manifest, extra_source=None):
         frames = validate_soft(path, meta, config, warnings)
     validate_video(path, meta, files, frames, warnings, referenced=bool(extra_source))
     source = unicodedata.normalize('NFC', f"{test}/{meta['asset_id']}/{meta['condition']}_seed{seed}")
+    scope = config.get('measurement_scope', unit)
+    simulator = 'ovphysx-cpu' if engine == 'ovphysx-cpu' else 'Isaac Sim'
     return Bundle(path, sha256, manifest, source, meta['asset_id'], ah.lower(), seed, test, status,
-                  meta, config, metrics, warnings, meta['condition'], f'isaac-extra-v1-{kind}-{unit}',
-                  rules, {}, 'Isaac Sim', version, None)
+                  meta, config, metrics, warnings, meta['condition'], f'isaac-extra-v1-{kind}-{scope}',
+                  rules, {}, simulator, version, None)

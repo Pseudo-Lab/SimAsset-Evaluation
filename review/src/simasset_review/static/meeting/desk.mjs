@@ -21,7 +21,7 @@ import { player } from './player.mjs';
 import { createComparison } from './comparison.mjs';
 import { conditionCaption } from '../execution-labels.mjs';
 import { testLabel, format } from '../view-model.mjs';
-import { extraKind, isExtra, extraMetrics, replayLabels, videoMessage } from '../extra-review.mjs';
+import { extraKind, isExtra, extraMetrics, replayLabels, spinNotes, videoMessage } from '../extra-review.mjs';
 import { citedClipTime } from '../comparison.mjs';
 import { replayClock } from './scene-link.mjs';
 import { seekSharedScene } from '../shared-scenes.mjs';
@@ -608,6 +608,7 @@ async function select(next, teamPoint, resumeCross) {
     ]
       .filter(Boolean)
       .join(' · ');
+    for (const [key, params] of spinNotes(detail)) $('chart').append(' ', t(key, params));
     $('resultText').textContent = result;
     $('resultText').className = status === 0 || detail.source_status === 'diverged' ? 'failed' : '';
     const facts = document.createElement('div');

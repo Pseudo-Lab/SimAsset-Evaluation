@@ -11,6 +11,15 @@ export function isExtra(run) {
 
 export const kindLabels={parts:'복수 강체',surface:'표면 연체',volume:'체적 연체'};
 export const replayLabels={parts:'부품 자세 재생',soft:'연체 변형 재생'};
+export function spinNotes(run) {
+  if(extraKind(run)!=='parts' || run.test_type!=='spin')return [];
+  const {spin_body,hidden_parts,inertia_authored,expected_stable}=run.raw_meta.metrics;
+  const notes=[['본체 {body}만 회전했습니다. 제외한 부품은 {parts}입니다.',{body:spin_body,parts:hidden_parts.join(', ')}]];
+  if(!inertia_authored)notes.push(['원본에 관성이 없어 엔진이 충돌 형상에서 계산했습니다.']);
+  if(expected_stable==='undefined')notes.push(['관성값이 비슷해 축의 안정성을 판정하지 않습니다.']);
+  return notes;
+}
+
 export function videoMessage(run) {
   const status=run.video_status ?? run.raw_meta?.video_status;
   return ({
@@ -27,6 +36,14 @@ export function extraFields(run) {
   const kind=extraKind(run);
   const unit=run.raw_meta?.metrics?.unit ?? run.metrics?.unit;
   const jointUnit=['mm','deg'].includes(unit)?unit:null;
+  if(kind==='parts' && run.test_type==='spin')return [
+    ['axis_dev_max_deg','본체 최대 축 이탈','deg'],['axis_dev_final_deg','본체 마지막 1초 평균 이탈','deg'],
+    ['com_offset_mm','본체 질량중심 편차','mm'],
+  ];
+  if(kind==='parts' && run.test_type==='incline')return [
+    ['root_slide_mm','기준 부품 이동 거리','mm'],['root_max_tilt_on_ramp_deg','기준 부품 최대 기울기','deg'],
+    ['floor_time_s','기준 부품 바닥 도달 시간','s'],
+  ];
   return run.test_type==='joint' ? [
     ['goal',unit==='deg'?'목표 각도':'목표 위치',jointUnit],
     ['final',unit==='deg'?'최종 각도':'최종 위치',jointUnit],['miss','목표 오차',jointUnit],

@@ -13,7 +13,7 @@ export const conditionLabel = value => ({rg6_160:'RG6',rhp12_106:'RHP12',
   geom_axis_min:'최소 관성축 회전',geom_axis_mid:'중간 관성축 회전',geom_axis_max:'최대 관성축 회전'}[value] || value || '조건 미기록');
 export const versionKey = run => run.asset_version || '__missing__';
 export const versionText = (value,n=8) => !value || value==='__missing__' ? '해시 미기록' : value.slice(0,n);
-export const engineNames={isaac_sim:'Isaac Sim',mujoco:'MuJoCo'};
+export const engineNames={isaac_sim:'Isaac Sim',mujoco:'MuJoCo','ovphysx-cpu':'PhysX (CPU)'};
 export const knownEngine=run=>Object.hasOwn(engineNames,run.engine)?run.engine:null;
 export function executionSettings(run) {
   return [knownEngine(run) ?? run.engine,run.engine_version,run.engine_variant,run.repeat,run.physics_dt,run.batch]

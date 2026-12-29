@@ -200,7 +200,7 @@ CREATE OR REPLACE VIEW v_run_metrics AS
  -- visible, but use the batch plus stamp when aggregating measurements.
  -- Extra profiles encode kind and joint unit. Their writers have no v4 stamp.
  CASE WHEN starts_with(p.protocol_version, 'isaac-extra-') THEN
-   concat_ws(' · ', r.source_namespace, r.origin, r.engine_version, p.protocol_version,
+   concat_ws(' · ', r.source_namespace, r.origin, r.simulator, r.engine_version, p.protocol_version,
              p.test_type, c.config->>'condition')
  WHEN r.simulator='Isaac Sim' THEN
    concat_ws(' · ', r.raw_meta->>'batch', lower(c.config->>'common_hash'),

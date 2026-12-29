@@ -1,6 +1,6 @@
 import {parseScene} from './meeting/scene-link.mjs';
 let pendingScene=parseScene(location.hash);
-import {extraKind,isExtra,kindLabels,replayLabels,softFields,videoMessage} from './extra-review.mjs';
+import {extraKind,isExtra,kindLabels,replayLabels,softFields,spinNotes,videoMessage} from './extra-review.mjs';
 import {videoView} from './video-view.mjs';
 import {coverRuns,visualClip,frameQueue,decodeFrame} from './thumbnail-frames.mjs';
 import {pane,divider,displayName,sharedQuery,editName,onAliasChange} from './review-layout.mjs';
@@ -49,11 +49,11 @@ const reasonChecks={
 const testChecks={settle:'stability',drop:'penetration',incline:'motion',spin:'motion',pick:'pick',probe:'cavity'};
 const reasonCheck=reason=>reasonChecks[reason]||reasonChecks[testChecks[String(reason).split(':')[0]]]||'';
 // Run judgments keep their own labels, so they skip the rubric names.
-function reasonLabel(reason,rubric=true){
+function reasonLabel(reason,rubric=true,run){
   if(rubric&&reasonName(reason))return t(reasonName(reason));
   if(reasonLabels[reason])return t(reasonLabels[reason]);
   const at=String(reason).indexOf(':');
-  return at<0?reason:`${t(testLabel(reason.slice(0,at)))} · ${conditionText({test_type:reason.slice(0,at),condition:reason.slice(at+1)})()}`;
+  return at<0?reason:`${t(testLabel(reason.slice(0,at)))} · ${conditionText(run??{test_type:reason.slice(0,at),condition:reason.slice(at+1)})()}`;
 }
 let sharedAvailable=false,sharedPage=null,sharedOffset=0,sharedTicket=0,sharedSelection=null;
 let sharedEvidence=null;
@@ -1928,7 +1928,7 @@ function inspectionWorkspace(runs,hidden,personal,side,requested,scene){
       const picker=sceneTarget(side,personal,d);
       if(hidden||protectedVariants.has(d.variant_id)){d.judgments_hidden=true;d.judgments=[];}
       const state=cellState(d),kind=extraKind(d);
-      if(kind)actions.append(badge(kindLabels[kind]));
+      if(kind)actions.append(badge(kind==='parts' && d.test_type==='spin'?'본체만 회전':kindLabels[kind]));
       actions.append(badge(state==='ok'?executionLabel.completed:stateLabel[state],state));
       if(!isExtra(d))actions.append(button('실행 비교',()=>openRunComparison({d,series,auxiliary})));
       actions.append(button('상세 자료',()=>openDetails(d)));
@@ -1945,6 +1945,7 @@ function inspectionWorkspace(runs,hidden,personal,side,requested,scene){
           notes.append(ui('summary','측정과 재생 방법'),
             ui('p',kind==='parts'?'부품별 위치와 회전으로 재생합니다.':'절점 위치로 변형을 재생합니다.'),
             ui('p','영상과 물리 시각의 대응을 확인할 수 없어 동기 비교를 제공하지 않습니다.'));
+          for(const [key,params] of spinNotes(d))viewer.append(ui('p',m(key,params),'hint'));
           if(d.test_type==='joint'){
             const {joint,contact,unit}=d.raw_meta.metrics;
             notes.append(ui('p',join(joint,' · ',m(unit==='deg'?'회전 관절':'직선 관절'),' · ',
@@ -2109,6 +2110,7 @@ function metadata(d){
   if(extraKind(d)){
     const raw=d.raw_meta;
     const fields=[['검사 유형',m(kindLabels[extraKind(d)])],['원본 조건',raw.condition],['기준 부품',raw.root_part],
+      ['회전에서 제외한 부품',d.config.hidden_parts?.join(', ')],
       ['월드 고정 해제',raw.released_world_joints?.join(', ')],['관절 상태 추가',raw.joint_state_added?.join(', ')],
       ['영상 생성 상태',d.video_status],['영상 오류',raw.video_error]];
     for(const [label,value] of fields)if(value)list.append(ui('dt',label),node('dd',value));
@@ -2138,7 +2140,7 @@ function detailTabs(d){
 }
 // Overall outcome first; reasons and the memo only matter for fail and hold.
 // options: asset-level reason keys (test conditions that ran); without it, the run-level reasons.
-function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick,options,groups}){
+function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick,options,groups,runs=[]}){
   const personal=Boolean(groups);
   const radios=node('fieldset',undefined,'verdicts');radios.append(ui('legend','사람 판정'));
   Object.entries(outcomes).forEach(([value,text])=>{const label=node('label'),radio=node('input');radio.type='radio';radio.name='outcome';radio.value=value;radio.required=personal;radio.checked=value===(outcome||(personal?null:'inconclusive'));label.append(radio,ui('span',text));radios.append(label);});
@@ -2153,7 +2155,7 @@ function verdictFields(form,{outcome,reasons=[],memo='',memoName,includePick,opt
     }
     row.append(ui('span',category,'reason-category'),chips);box.append(row);
   }
-  if(!personal)(options?options.map(value=>[value,()=>reasonLabel(value)]):Object.entries(reasonLabels).filter(([value])=>includePick||value!=='pick'||reasons.includes(value))).forEach(([value,text])=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='reasons';check.value=value;check.checked=reasons.includes(value);label.append(check,ui('span',text));box.append(label);});
+  if(!personal)(options?options.map(value=>[value,()=>reasonLabel(value,true,runs.find(r=>conditionReason(r)===value))]):Object.entries(reasonLabels).filter(([value])=>includePick||value!=='pick'||reasons.includes(value))).forEach(([value,text])=>{const label=node('label'),check=node('input');check.type='checkbox';check.name='reasons';check.value=value;check.checked=reasons.includes(value);label.append(check,ui('span',text));box.append(label);});
   const memoLabel=ui('label','메모','reason-label'),input=node('textarea');input.name=memoName;multilingual(input,5000);input.value=memo;attribute(input,'placeholder',m(personal?'평가 내용을 간단히 적어주세요.':'어떤 장면이나 측정값을 근거로 판단했나요?'));memoLabel.append(input);
   const counter=node('div',undefined,'reason-counter');
   const sync=()=>{
@@ -2525,7 +2527,7 @@ function assetForm(d){
   if(writer.reviewer_id)form.autocomplete='off';
   const {label:reviewerLabel,input:reviewer}=reviewerField(writer,draft);
   const fields=verdictFields(form,{outcome:draft.outcome,reasons:draft.reasons||[],memo:draft.memo||'',memoName:'memo',
-    options:reasonOptions(d.runs||[],draft.reasons||[])});
+    runs:d.runs,options:reasonOptions(d.runs||[],draft.reasons||[])});
   const saveLabel=writer.name?m('{reviewer} · 에셋 판정 저장',{reviewer:writer.name}):m('에셋 판정 저장');
   const submit=ui('button',saveLabel,'primary');submit.type='submit';
   const scenes=[...(draft.scenes||[])],evidence=node('div',undefined,'asset-scenes');

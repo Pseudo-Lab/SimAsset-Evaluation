@@ -533,7 +533,7 @@ function evidenceTitle(evidence) {
   const timed = isTime(point.seconds);
   const suffix = timed ? time(point.seconds) : kind === 'timeseries' || kind === 'image' ? '' : text('openVideo');
   return [optionLabel('test', run?.test_type || point.test_type || ''),
-    run?.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run?.condition || point.condition || ''), kind ? frameType(evidence) : text('missingCitation'),
+    run?.extra_kind || run?.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run?.condition || point.condition || ''), kind ? frameType(evidence) : text('missingCitation'),
     kind || timed ? suffix : ''].filter(Boolean).join(' · ');
 }
 function defaultEvidence(row) {
@@ -669,7 +669,7 @@ function matchContext() {
 }
 function runLabel(run) {
   if (!run) return '';
-  return [optionLabel('test', run.test_type), run.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run.condition), text('seed') + ' ' + run.seed].join('  /  ');
+  return [optionLabel('test', run.test_type), run.extra_kind || run.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run.condition), text('seed') + ' ' + run.seed].join('  /  ');
 }
 function attachEvidence(host, evidence) {
   if (!evidence) {

@@ -38,6 +38,9 @@ def check_rule(rule, runs, metrics):
     """Return (runs that had data, findings). 'missing' matches completed runs without the metric."""
     seen, found = [], []
     for run in runs:
+        # The single-body rules assume full-asset motion and a different incline protocol.
+        if run.get('extra_kind') == 'parts' and run['test_type'] in ('spin', 'incline'):
+            continue
         if run['test_type'] not in rule['tests'] or run['condition'] not in rule.get('conditions', [run['condition']]):
             continue
         value, unit = metrics.get(run['run_id'], {}).get(rule['metric'], (None, None))

@@ -1,9 +1,13 @@
+import {extraKind} from './extra-review.mjs';
 import {join,m,t} from './i18n.mjs';
 import {conditionLabel,engineNames,executionSettings,knownEngine} from './view-model.mjs';
 
 // Only joint tests use the suffix convention. Keep the full name and the stored ID intact.
 export function conditionCaption(run,lang) {
   const value=run.condition ?? run.config?.condition;
+  if(extraKind(run)==='parts' && run.test_type==='spin'){
+    return t('본체만 회전',{},lang)+' · '+t(conditionLabel(value),{},lang);
+  }
   const match=run.test_type==='joint' && /^(.+)_(low|high)(_contact)?$/u.exec(value);
   if(!match)return t(conditionLabel(value),{},lang);
   const [,name,side,contact]=match;

@@ -147,3 +147,23 @@ test('MinIO originals stay in a collapsed text record separate from server downl
   assert.equal(metadata({...d,config:{}}).children.length,details.length-1);
   assert.equal(t('원본 기록은 MinIO에 보관됩니다.',{},'en'),'Original records are stored in MinIO.');
 });
+
+test('spin captions and observations keep the main body distinct from a full asset',async()=>{
+  const {spinNotes}=await import('../src/simasset_review/static/extra-review.mjs');
+  const run={...parts,test_type:'spin',condition:'geom_axis_min',engine:'ovphysx-cpu',
+    raw_meta:{metrics:{spin_body:'Jar',hidden_parts:['Lid','Plate'],inertia_authored:false,expected_stable:'undefined'}},
+    metrics:[metric('axis_dev_max_deg','11','deg'),metric('axis_dev_final_deg','2','deg'),metric('com_offset_mm','0','mm')]};
+  assert.match(conditionCaption(run,'ko'),/본체만 회전/);
+  assert.match(conditionCaption(run,'en'),/Main body only/);
+  assert.deepEqual(keyMetrics(run).map(m=>m.value),[11,2,0]);
+  const notes=spinNotes(run).map(([key,params])=>t(key,params,'en'));
+  assert.match(notes[0],/Only Jar was spun.*Lid, Plate/);
+  assert.match(notes[1],/derived inertia/);
+  assert.match(notes[2],/undefined/);
+  const single={test_type:'spin',condition:'geom_axis_min'};
+  assert.doesNotMatch(conditionCaption(single,'ko'),/본체만/);
+  assert.deepEqual(spinNotes(single),[]);
+  const ramp={...parts,test_type:'incline',metrics:[metric('root_slide_mm','10','mm'),
+    metric('root_max_tilt_on_ramp_deg','45','deg'),metric('floor_time_s','','s')]};
+  assert.deepEqual(keyMetrics(ramp).map(m=>m.value),[10,45,null]);
+});
