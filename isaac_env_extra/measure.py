@@ -152,3 +152,35 @@ def soft_metrics(rest, elements, t, nodes, settled_at):
     if volume:
         out["max_inverted_elements"] = max(bad)
     return out
+
+
+def soft_diagnostics(ts, nodes, common):
+    """영상으로 줄이기 전 모든 물리 단계. 바닥 상면은 z=0이며 절점 높이는 접촉력과 다릅니다."""
+    cfg = common["settle"]
+    dt = common["physics_dt"]
+    limit = cfg["lin_vel_mm_s"] / 1000
+    rows = []
+    start = prev = None
+    longest = 0.0
+    for t, x in zip(ts, nodes, strict=True):
+        valid = np.isfinite(x).all()
+        low = float(x[:, 2].min()) * 1000 if valid else None
+        rms = None
+        if valid and prev is not None:
+            speeds = np.linalg.norm(x - prev, axis=1) / dt
+            rms = float(np.sqrt((speeds ** 2).mean()))
+        # 안착 판정 이후에도 구간이 끊기면 다시 셉니다. 첫 절점 표본은 속도 미측정입니다.
+        if rms is None or rms >= limit:
+            start = None
+        elif start is None:
+            start = t
+        duration = t - start if start is not None else 0.0
+        longest = max(longest, duration)
+        rows.append(dict(time_s=t, node_speed_rms_mm_s=None if rms is None else rms * 1000,
+                         lowest_node_z_mm=low, below_limit_s=duration))
+        prev = x if valid else None
+    heights = [r["lowest_node_z_mm"] for r in rows if r["lowest_node_z_mm"] is not None]
+    return rows, dict(physics_dt_s=dt, samples=len(rows), limit_mm_s=cfg["lin_vel_mm_s"],
+                      hold_s=cfg["hold_s"], longest_below_limit_s=longest,
+                      final_below_limit_s=rows[-1]["below_limit_s"],
+                      min_node_z_mm=min(heights, default=None), final_min_node_z_mm=rows[-1]["lowest_node_z_mm"])
