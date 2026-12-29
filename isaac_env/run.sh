@@ -12,7 +12,7 @@
 #   3) 전체 (assets.csv 의 모든 에셋)
 #      ACCEPT_EULA=Y bash isaac_env/run.sh --assets-root ~/assets --mujoco-root ~/mujoco_results --assets all
 #
-# 옵션: --tests settle,drop  --variant native  --repeat 1  --date 20261222  --seeds 0-9  --no-video
+# 옵션: --tests settle,drop (incline 과 spin 은 각각 따로)  --variant native  --repeat 1  --date 20261222  --seeds 0-9  --no-video
 #       --out ~/results  --assets-csv isaac_env/assets.csv  --timeout 1800
 #
 # 끝나면: bash isaac_env/encode_videos.sh <묶음 폴더>  → 결과 내려받기 → Brev Stop (켜 두면 계속 과금)

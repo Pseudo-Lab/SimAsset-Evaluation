@@ -1,4 +1,4 @@
-# isaac_env: Isaac Sim 검사 실행 (가만히 두기, 낙하, 빗면)
+# isaac_env: Isaac Sim 검사 실행 (가만히 두기, 낙하, 빗면, 회전)
 
 MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 결과 형식**으로 Isaac Sim 6.2.0에서 검사를 돌립니다.
 결과는 검토 도구(`simasset-review audit`, `import`)가 그대로 받습니다.
@@ -14,7 +14,8 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 | `run.sh` | 일괄 실행. 에셋마다 Isaac 컨테이너를 한 번 켜고 모든 condition × seed를 돌림 |
 | `runner.py` | 공통 실행 코드. 실행 목록 만들기, 시작 자세 넣기, 기록, 저장 |
 | `tests_isaac/settle.py`, `tests_isaac/drop.py` | 검사별 종료 조건과 지표. MuJoCo `tests/settle.py`, `tests/drop.py`의 `analyse()`를 그대로 옮김 |
-| `tests_isaac/incline.py` | 빗면. 장면 좌표, 운동 모드 판정, 지표. **GPU 실행 전** ([빗면](#빗면)) |
+| `tests_isaac/incline.py` | 빗면. 장면 좌표, 운동 모드 판정, 지표 ([빗면](#빗면)) |
+| `tests_isaac/spin.py`, `common/spin_math.py` | 회전. 시작 확인, 축 이탈 지표, 충돌 형상의 주축 계산. **GPU 실행 전** ([회전](#회전)) |
 | `common/isaac_scene.py` | Isaac 전용: 바닥 재질(결합 방식), 에셋 불러오기, 변형 적용, 상태 읽기, 영상 프레임 |
 | `common/geometry.py`, `common/mujoco_ref.py` | 자세 계산, MuJoCo 기록 읽기 (numpy만 씀) |
 | `common/jitter_metric.py`, `common/settle_detect.py` | MuJoCo 쪽 파일 복사본 (그대로) |
@@ -132,16 +133,43 @@ L4 예비검사에서 샘플 4종의 시드 0은 순서대로 미끄러짐(block
 
 ```bash
 args=(--assets-root ./inputs/assets --mujoco-root ./inputs/reference --assets-csv ./inputs/assets_samples.csv
-      --tests incline --seeds 0 --date YYYYMMDD)
+      --tests incline --seeds 0 --date YYYYMMDD)      # 0도만 추가로 돌릴 때는 --condition base
 bash isaac_env/run.sh "${args[@]}" --out results/incline-physics --no-video --dry-run
 ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/incline-physics --no-video
 ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/incline-replay --replay-from results/incline-physics
 ```
 
 - 장면이 달라 `settle`, `drop`과 함께 돌릴 수 없습니다. 실시간 촬영도 막아 두었습니다.
-- 시작 자세는 MuJoCo `yaw90` 기록의 첫 줄입니다. Isaac 단독 에셋은 평평한 바닥에서 먼저 안착시킨 뒤 빗면에 올립니다.
+- 조건은 `base`(0°)와 `yaw90`(90° 돌려 놓기) 두 개입니다. 빗면 각도는 둘 다 45°입니다. `base`는 GPU에서 아직 돌리지 않았습니다.
+- 시작 자세는 MuJoCo의 같은 조건 기록 첫 줄입니다. Isaac 단독 에셋은 평평한 바닥에서 먼저 안착시킨 뒤 빗면에 올립니다.
 - `on_ramp`, `on_floor`는 상대별 접촉 힘으로 나눕니다. 접촉을 읽지 못하면 그 실행은 `error`로 끝납니다.
 - `mu_applied`는 에셋 USD의 동마찰입니다. 정지마찰은 `meta.json`의 `friction_applied`에 남깁니다. 마찰이 다른 MuJoCo 결과와 미끄러짐을 비교하면 엔진 차이와 재질 차이가 섞입니다.
 - 영상은 에셋을 따라가는 카메라로 만듭니다. 충돌 형상 영상은 없습니다.
 
-GPU 없이 하는 점검: `python3 isaac_env/tools/incline_check.py simasset_env <빈 폴더>` (MuJoCo 4.0.1 필요)
+GPU 없이 하는 점검: `python3 isaac_env/tools/incline_check.py simasset_env <빈 폴더>` (MuJoCo 4.0.1 필요). 두 방향 88건의 상태와 운동 모드가 모두 같아야 합니다.
+
+## 회전
+
+무중력에서 에셋을 2회전/s로 돌려 파일에 적힌 관성(무게 분포)이 형상과 맞는지 봅니다. **GPU에서는 아직 돌리지 않았습니다.** 에셋 1개로 먼저 확인해 주세요.
+
+```bash
+args=(--assets-root ./inputs/assets --mujoco-root ./inputs/reference --assets-csv isaac_env/assets.csv
+      --tests spin --seeds 0 --date YYYYMMDD)
+bash isaac_env/run.sh "${args[@]}" --out results/spin-physics --no-video --dry-run
+ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/spin-physics --no-video --assets <에셋 1개>
+ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/spin-replay --replay-from results/spin-physics --assets <에셋 1개>
+```
+
+- 최소축(`geom_axis_min`)과 최대축(`geom_axis_max`)만 돌립니다. 중간축은 정상 에셋도 뒤집혀 판정에 쓰지 않습니다. 정상 블록에서 뒤집히는지로 설정을 확인할 때만 `--condition geom_axis_mid`를 붙입니다.
+- MuJoCo 기록이 있는 에셋은 `spin/` 기록의 `meta.json`에서 회전축과 각속도를 가져옵니다. `--mujoco-root`에 `spin/` 폴더가 있어야 합니다. Isaac 단독 에셋은 USD 충돌 형상으로 같은 규칙의 축을 계산합니다.
+- 5 step 뒤 각속도와 질량 중심을 확인해 `SPIN_START`로 남깁니다. 중력이 남아 있거나 속도 단위가 다르면 그 실행은 `error`로 끝납니다.
+- PhysX 설정 두 가지를 바꿉니다. 회전 감쇠를 0으로 두고(기본값 0.05는 8초 뒤 속도를 약 2/3로 줄임), 자이로 힘을 켭니다(끄면 관성이 틀려도 축이 벗어나지 않음). 에셋 파일에 딸린 물리 장면은 끕니다. 그 장면의 중력이 남기 때문입니다.
+- **USD에 관성이 없는 에셋은 거의 항상 통과합니다.** PhysX가 충돌 형상으로 계산하기 때문입니다. `meta.json`의 `inertia_authored`가 `false`이고 `summary.csv`에 `note`가 남습니다.
+- `expected_stable`이 `undefined`인 축은 형상이 둥글어 정상 에셋도 벗어나므로 비교에서 뺍니다.
+- 접촉이 없는 검사입니다. 두 엔진의 결과가 다르면 USD와 MJCF의 관성 값(`inertia_ratio`)부터 비교하세요.
+
+GPU 없이 하는 점검은 `python3 isaac_env/tools/spin_check.py simasset_env <빈 폴더> [usd 파일 ...]`입니다(리눅스, 필요한 패키지는 파일 첫머리). 2026-12-29에 정상 블록과 관성을 틀리게 적은 블록 2종의 세 축 9건에서 90° 초과 여부가 MuJoCo와 모두 같았습니다.
+
+## 조건 파일이 바뀐 뒤의 재생
+
+2026-12-29에 빗면 `base`와 `spin`을 더해 `conditions.yaml`의 파일 해시가 바뀌었습니다. 결과 지문(`common_hash`)은 그대로입니다. 그 전에 계산한 물리 결과로 영상을 다시 만들려면 당시 커밋의 `isaac_env`를 쓰세요.

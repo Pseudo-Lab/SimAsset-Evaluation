@@ -70,7 +70,7 @@ default_variant: native
 default_repeat: 1
 
 tests:
-  # 필수 3종 [결정] 2026-12-18. spin, jitter 는 보류 [결정] 2026-12-18
+  # 필수 3종 [결정] 2026-12-18. spin 은 2026-12-29 회의에서 추가. jitter 는 보류
   settle:
     place_height_m: 0.001         # [MuJoCo] 최저점이 바닥 1 mm 위
     max_time_s: 8.0               # [MuJoCo] 8 s 고정, 안착해도 끝까지
@@ -98,11 +98,10 @@ tests:
       # 빗면 표면 아래 끝(foot)이 원점, 내리막 +x. box 중심 = -(L/2)·d - (T/2)·n
       #   d = (cos θ, 0, -sin θ), n = (sin θ, 0, cos θ)
       texture: {cell_m: 0.1, rgb1: [0.36, 0.45, 0.60], rgb2: [0.44, 0.53, 0.68]}
-    # [제안] Isaac 은 yaw90 하나만 돌리는 안. 비용과 영상 수가 절반이 됩니다. 강민경님이 보고 판단
-    #   MuJoCo 는 base, yaw90 두 개를 돌렸습니다. 하나만 돌리면 MuJoCo 의 yaw90 결과와만 비교합니다
-    #   base 도 돌리려면 아래 주석 한 줄을 풉니다. 이름은 MuJoCo 와 같게 써야 결과 폴더 짝이 맞습니다
+    # [결정] 2026-12-29: MuJoCo 처럼 base, yaw90 두 개를 돌립니다. 빗면 각도는 45° 그대로이고 물체를 놓는 방향만 다릅니다
+    #   이미 끝난 yaw90 을 다시 돌리지 않으려면 --condition base
     conditions:
-      # base: {yaw_deg: 0.0}
+      base: {yaw_deg: 0.0}
       yaw90: {yaw_deg: 90.0}      # 빗면 법선 둘레 90° (rest pose 기준)
     max_time_s: 8.0
     fit:                          # [MuJoCo] 지표 계산용
@@ -116,6 +115,24 @@ tests:
       slip_ratio_min: 0.5
       roll_max_com_rise_pct: 2.0
       topple_min_tilt_deg: 15.0
+
+  spin:
+    # 무중력에서 충돌 형상의 주축으로 돌려 파일의 관성이 형상과 맞는지 봅니다. 규칙은 MuJoCo tests/spin.py 와 같음
+    gravity: [0.0, 0.0, 0.0]      # [MuJoCo] 규약 2장. common.gravity 대신 씁니다
+    omega_rev_s: 2.0              # [MuJoCo]
+    start_height_m: 1.0           # [MuJoCo]
+    min_floor_clearance_m: 0.1    # [MuJoCo] 큰 에셋이면 시작 높이를 올림
+    axis_dev_flag_deg: 10.0       # [MuJoCo]
+    degenerate_pct: 2.0           # [MuJoCo] 두 주관성 차이가 이 % 미만이면 비교에서 뺌 (undefined)
+    max_time_s: 8.0               # [MuJoCo]
+    # PhysX 전용. 둘 중 하나라도 다르면 MuJoCo 와 비교할 수 없습니다
+    angular_damping: 0.0          # PhysX 기본값 0.05 는 8초 동안 회전을 약 1/3 줄입니다
+    gyroscopic_forces: true       # 끄면 관성이 틀려도 축이 벗어나지 않아 검사가 되지 않습니다
+    conditions:                   # [결정] 2026-12-29: 최소축과 최대축만. 루브릭 v2 도 이 두 축만 봅니다
+      geom_axis_min: {}
+      geom_axis_max: {}
+      # 정상 에셋도 뒤집히는 축이라 판정에 쓰지 않습니다. 정상 블록으로 설정을 확인할 때만 --condition geom_axis_mid
+      geom_axis_mid: {default: false}
 
 video:                            # [결정] 2026-12-18: 필수 3종, seed 0 만. 640×480, 60 fps
   width: 640
