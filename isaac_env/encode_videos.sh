@@ -24,9 +24,13 @@ report = frames.parent / "replay.json"
 if not report.is_file():
     report = frames.parent / "meta.json"
 if not report.is_file():
+    report = frames.parent / "result.json"
+if not report.is_file():
     sys.exit("완료 기록 없음")
 info = json.loads(report.read_text(encoding="utf-8"))
 count = info["video_frames"]
+if report.name == "result.json" and (info.get("video_status") != "frames_ready" or info.get("video_fps") != float(sys.argv[2])):
+    sys.exit("추가 검사 촬영 미완료 또는 FPS 불일치")
 if report.name == "replay.json" and (len(info["frames"]) != count or info["fps"] != float(sys.argv[2])):
     sys.exit("재생 기록의 프레임 수 또는 FPS 불일치")
 if count <= 0 or sorted(p.name for p in frames.glob("*.png")) != [f"{i:05d}.png" for i in range(count)]:
