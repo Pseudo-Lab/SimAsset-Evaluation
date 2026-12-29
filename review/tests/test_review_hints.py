@@ -49,15 +49,63 @@ def test_every_rule_in_the_rubric_file_is_usable():
             assert rule['op'] == 'missing' or (rule['op'] in hints.OPERATORS and 'value' in rule and rule['unit'])
 
 
+def checked(rubric_id, runs, metrics):
+    return next(r for r in hints.check_rubrics(RUBRICS, runs, metrics) if r['rubric_id'] == rubric_id)
+
+
 def test_a_run_that_never_settled_matches_although_another_run_settled():
-    settled, sliding = run('settle'), run('incline')
+    settled, sliding = run('settle'), dict(run('incline'), source_status='unsettled')
     metrics = {settled['run_id']: {'settle_time_s': (0.076, 's'), 'jitter': (0.1, 'mm/s')}}
     assert statuses([settled], metrics)['not_settling'] == 'clear'
-    assert statuses([settled, sliding], metrics)['not_settling'] == 'hit'
+    result = checked('not_settling', [settled, sliding], metrics)
+    assert result['status'] == 'hit' and [v['run_id'] for v in result['findings']] == [sliding['run_id']]
+    assert result['coverage'] == [{'metric': 'settle_time_s', 'planned': 2, 'applicable': 2, 'valid': 2}]
     # A skipped run has no measurement, which is not the same as not settling.
     assert statuses([settled, run('incline', status='skipped')], metrics)['not_settling'] == 'clear'
     assert statuses([], {})['not_settling'] == 'not_run'
     assert statuses([settled], metrics)['odd_pose'] == 'video'
+
+
+@pytest.mark.parametrize('source,measurement', [
+    (None, None), ('ok', None), ('diverged', None), ('ok', (1, 'ms')), ('ok', (float('nan'), 's')),
+    ('ok', (-1, 's')), ('unsettled', (0.2, 's')),
+])
+def test_missing_or_conflicting_settling_evidence_is_not_a_timeout(source, measurement):
+    drop = dict(run('drop'), source_status=source)
+    metrics = {'dropbase': {'settle_time_s': measurement}} if measurement else {}
+    result = checked('not_settling', [drop], metrics)
+    assert result['status'] == 'not_run' and not result['findings']
+    assert result['coverage'] == [{'metric': 'settle_time_s', 'planned': 1, 'applicable': 1, 'valid': 0}]
+
+
+def test_incomplete_settling_does_not_hide_jitter_or_imply_all_clear():
+    runs = [run('settle'), run('drop')]
+    metrics = {'settlebase': {'settle_time_s': (0, 's'), 'jitter': (5, 'mm/s')}}
+    assert statuses(runs, metrics)['not_settling'] == 'not_run'
+    metrics['settlebase']['jitter'] = (5.1, 'mm/s')
+    result = checked('not_settling', runs, metrics)
+    assert result['status'] == 'hit' and [item['metric'] for item in result['findings']] == ['jitter']
+
+
+@pytest.mark.parametrize('second', [{}, {'success': (0, 'count')}, {'success': (2, 'bool')},
+                                    {'success': (float('nan'), 'bool')}])
+def test_incomplete_grasp_is_neither_all_failed_nor_clear(second):
+    runs = [run('pick', 'a'), run('pick', 'b')]
+    result = checked('grasp_failure', runs, {'picka': {'success': (0, 'bool')}, 'pickb': second})
+    assert result['status'] == 'not_run' and not result['findings']
+    assert result['coverage'] == [{'metric': 'success', 'planned': 2, 'applicable': 2, 'valid': 1}]
+
+
+def test_only_inapplicable_grippers_are_excluded_from_all_failed():
+    first = run('pick', 'a')
+    skipped = dict(run('pick', 'b', status='skipped'), source_status='not_applicable')
+    metrics = {'picka': {'success': (0, 'bool')}}
+    result = checked('grasp_failure', [first, skipped], metrics)
+    assert result['status'] == 'hit' and result['findings'][0]['label'] == '집기 실패'
+    assert result['coverage'] == [{'metric': 'success', 'planned': 2, 'applicable': 1, 'valid': 1}]
+    assert statuses([skipped], metrics)['grasp_failure'] == 'not_run'
+    assert statuses([first, run('pick', 'b', status='error')], metrics)['grasp_failure'] == 'not_run'
+    assert statuses([first, dict(run('pick', 'b'), source_status='diverged')], metrics)['grasp_failure'] == 'not_run'
 
 
 @pytest.mark.parametrize('value,unit,expected', [(30, 'mm', 'clear'), (30.1, 'mm', 'hit'), (90, 'm', 'not_run')])
@@ -88,7 +136,7 @@ def test_a_new_rubric_needs_no_code_change():
 
 
 def hit_results():
-    return hints.check_rubrics(RUBRICS, [run('incline', name='private-run-id')], {})
+    return hints.check_rubrics(RUBRICS, [dict(run('incline', name='private-run-id'), source_status='unsettled')], {})
 
 
 def test_ai_can_only_name_a_matched_rubric_and_gets_no_ids(ai):
@@ -175,9 +223,11 @@ def test_checks_open_only_after_the_round_closes(case, database, client, ai):
     result = client.post(url, headers=me)
     assert result.status_code == 200, result.text
     assert result.headers['cache-control'] == 'no-store'
-    # The AI failed, yet the server checks are complete.
+    # This completed fixture has no settle_time_s and no explicit timeout.
     assert {r['rubric_id'] for r in result.json()['rubrics']} == {r['rubric_id'] for r in RUBRICS}
-    assert result.json()['ai']['status'] == ('unavailable' if calls else 'no_match')
+    settling = next(r for r in result.json()['rubrics'] if r['rubric_id'] == 'not_settling')
+    assert settling['status'] == 'not_run' and not settling['findings']
+    assert result.json()['ai']['status'] == 'no_match' and not calls
     assert client.get(path, headers=me).json() == before
     reopen_round(database, manifest['round_id'])
     count = len(calls)

@@ -35,12 +35,34 @@ def enabled():
 
 
 def check_rule(rule, runs, metrics):
-    """Return (runs that had data, findings). 'missing' matches completed runs without the metric."""
+    """Count only the runs in this round. An error cannot reduce an all-runs denominator."""
     seen, found = [], []
+    planned = applicable = 0
+    settling = rule['metric'] == 'settle_time_s' and rule['op'] == 'missing'
+    grasp = rule['metric'] == 'success' and rule.get('all_runs')
     for run in runs:
         if run['test_type'] not in rule['tests'] or run['condition'] not in rule.get('conditions', [run['condition']]):
             continue
+        planned += 1
+        source = run.get('source_status')
+        if source == 'not_applicable' or run['execution_status'] == 'skipped':
+            continue
+        applicable += 1
+        if run['execution_status'] != 'completed':
+            continue
         value, unit = metrics.get(run['run_id'], {}).get(rule['metric'], (None, None))
+        if settling:
+            # v4 records a timeout explicitly. A missing metric alone says nothing about motion.
+            if source == 'unsettled':
+                if value is not None:
+                    continue
+            elif (source not in ('ok', None) or value is None or unit != 's'
+                  or not math.isfinite(value) or value < 0):
+                continue
+        elif grasp:
+            if (source not in ('ok', None) or value is None or not math.isfinite(value)
+                    or (rule.get('unit') == 'bool' and value not in (0, 1))):
+                continue
         finding = {field: run[field] for field in ('run_id', 'test_type', 'condition', 'seed')} | {
             'label': rule['label'], 'metric': rule['metric'], 'op': rule['op'], 'value': value, 'unit': unit, 'limit': rule.get('value')}
         if rule['op'] == 'missing':
@@ -52,33 +74,42 @@ def check_rule(rule, runs, metrics):
             # '<' looks for negative values such as a gripper closing inside the surface; the others compare size.
             if OPERATORS[rule['op']](value if rule['op'] == '<' else abs(value), rule['value']):
                 found.append(finding)
-    if rule.get('all_runs') and len(found) != len(seen):
+    if rule.get('all_runs') and len(found) != applicable:
         found = []
-    return seen, found
+    elif grasp and len(found) == 1 and rule.get('value') == 0:
+        # Only name the measured failure when the other gripper was out of scope.
+        found[0]['label'] = '집기 실패'
+    coverage = None
+    if settling or grasp:
+        coverage = {'metric': rule['metric'], 'planned': planned, 'applicable': applicable, 'valid': len(seen)}
+    return seen, found, coverage
 
 
 def check_rubrics(rubrics, runs, metrics):
     """Status per rubric: hit (worth a look, not a failure), clear, not_run (no usable result) or video (no numeric rule)."""
-    completed = [run for run in runs if run['execution_status'] == 'completed']
     results = []
     for rubric in rubrics:
-        seen, found = [], []
+        seen, found, coverage = [], [], []
         for rule in rubric['checks']:
-            rule_seen, rule_found = check_rule(rule, completed, metrics)
+            rule_seen, rule_found, counts = check_rule(rule, runs, metrics)
             seen += rule_seen
             found += rule_found
+            if counts:
+                coverage.append(counts)
+        incomplete = any(c['valid'] < c['applicable'] for c in coverage)
         if not rubric['checks']:
             status = 'video'
         else:
-            status = 'hit' if found else 'clear' if seen else 'not_run'
+            status = 'hit' if found else 'clear' if seen and not incomplete else 'not_run'
         # For a clear rubric, show the values closest to a limit.
         nearest = {}
         for item in seen:
             size = {'>': lambda item: abs(item['value']), '<': lambda item: -item['value']}.get(item['op'])
             if size and (item['metric'] not in nearest or size(item) > size(nearest[item['metric']])):
                 nearest[item['metric']] = item
+        findings = list(nearest.values()) if status == 'clear' else found
         results.append({field: rubric[field] for field in ('rubric_id', 'name', 'criterion')} |
-                       {'status': status, 'findings': found or list(nearest.values())})
+                       {'status': status, 'findings': findings, 'coverage': coverage})
     return results
 
 
