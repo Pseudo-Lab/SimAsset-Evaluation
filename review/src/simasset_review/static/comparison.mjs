@@ -1,3 +1,4 @@
+import {isExtra,softFields} from './extra-review.mjs';
 import {knownEngine} from './view-model.mjs';
 
 // Charts never synthesize observations or convert missing values to zero.
@@ -5,6 +6,10 @@ export function chartChoices(series, auxiliary) {
   const choices=[];
   if(auxiliary?.points.length){
     const points=auxiliary.points;
+    for(const [key,field] of Object.entries(softFields)){
+      if(key in points[0] && auxiliary.units?.t==='s' && auxiliary.units[key]===field.unit)
+        choices.push({points,key,...field});
+    }
     if('depth_mm' in points[0])choices.push({points,key:'depth_mm',title:'공의 진입 깊이',short:'진입 깊이'});
     if('pad_pen_mm' in points[0])choices.push({points,key:'pad_pen_mm',title:'파지 패드 관통 깊이',short:'패드 관통'});
   }
@@ -48,7 +53,7 @@ const condition=run=>run.config?.condition ?? run.condition;
 const differentEngines=(a,b)=>Boolean(knownEngine(a) && knownEngine(b) && knownEngine(a)!==knownEngine(b));
 
 export function declaredReference(a,b) {
-  if(!differentEngines(a,b) || a.test_type!==b.test_type || !Number.isInteger(a.seed) ||
+  if(isExtra(a) || isExtra(b) || !differentEngines(a,b) || a.test_type!==b.test_type || !Number.isInteger(a.seed) ||
       a.seed!==b.seed || !condition(a) || condition(a)!==condition(b))return false;
   const [isaac,mj]=a.engine==='isaac_sim'?[a,b]:[b,a];
   const reference=isaac.raw_meta?.mujoco_run_id ?? isaac.mujoco_run_id;
@@ -56,9 +61,10 @@ export function declaredReference(a,b) {
 }
 
 export function comparisonOptions(runs, current) {
+  if(isExtra(current))return [];
   const hash=protocolHash(current);
   const sameSetup=run=>run.asset===current.asset && run.seed===current.seed && condition(run)===condition(current);
-  return runs.filter(r=>r.run_id!==current.run_id && r.test_type===current.test_type
+  return runs.filter(r=>!isExtra(r) && r.run_id!==current.run_id && r.test_type===current.test_type
       && (protocolHash(r)===hash || differentEngines(r,current)))
     .sort((a,b)=>Number(declaredReference(b,current))-Number(declaredReference(a,current))
       || Number(b.asset===current.asset)-Number(a.asset===current.asset)
@@ -70,7 +76,7 @@ export function comparisonContext(a,b) {
   const engine=differentEngines(a,b)?'different':knownEngine(a) && knownEngine(b)?'same':'unknown';
   const protocol=!protocolHash(a) || !protocolHash(b)?'unknown':protocolHash(a)===protocolHash(b)?'same':'different';
   const step=a.physics_dt>0 && b.physics_dt>0 && Number(a.physics_dt)!==Number(b.physics_dt)?'different':null;
-  return {engine,protocol,step,linked:engine==='same' && step!=='different' && protocol!=='different'};
+  return {engine,protocol,step,linked:!isExtra(a) && !isExtra(b) && engine==='same' && step!=='different' && protocol!=='different'};
 }
 
 // The reference is a recorded link, not a claim that MJCF and USD are identical.
@@ -120,6 +126,11 @@ export function comparisonFrame(time,duration,fps,replay) {
   if(replay && !sample)return null;
   const index=sample?.frame ?? Math.min(count-1,Math.round(time*fps));
   return {time:index/fps,poseTime:sample?.t,seek:frameTime(index,duration,fps)};
+}
+// Simulation seconds belong to the trace, even if a video exists for the same run.
+export function citedClipTime(point,artifactId) {
+  if(!artifactId || point?.artifact_id!==artifactId || (point.channel && point.channel!=='video'))return null;
+  return Number.isFinite(point.seconds) && point.seconds>=0?point.seconds:null;
 }
 export function clipTime(time,duration) {
   return Number.isFinite(time)&&Number.isFinite(duration)&&duration>0?Math.max(0,Math.min(time,duration)):null;

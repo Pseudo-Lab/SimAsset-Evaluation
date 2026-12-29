@@ -1,3 +1,6 @@
+import { replayLabels } from '../extra-review.mjs';
+import { t } from '../i18n.mjs';
+
 const language = () => globalThis.document?.documentElement.lang === 'en';
 export const words = (ko, en) => language() ? en : ko;
 
@@ -9,9 +12,10 @@ function describe(name, run, file, seconds, origin, runLabel) {
   const heading = [name, runLabel(run), words('시드 ', 'Seed ') + run.seed];
   const source = [...heading, run.run_id, file.filename, origin + ' ' + time].join(' · ');
   const files = {
-    'clip_visual.mp4': words('외형', 'Visual'),
+    'clip_visual.mp4': run.replay_kind ? t(replayLabels[run.replay_kind]) : words('외형', 'Visual'),
     'clip_collision.mp4': words('충돌 형상', 'Collision'),
     'clip_side.mp4': words('측면', 'Side'),
+    'soft_steps.csv': words('연체 시계열', 'Soft body trace'),
     'timeseries.csv': words('시계열', 'Time series'),
     'timeseries_pick.csv': words('파지 시계열', 'Gripper trace'),
     'timeseries_probe.csv': words('탐침 시계열', 'Probe trace'),

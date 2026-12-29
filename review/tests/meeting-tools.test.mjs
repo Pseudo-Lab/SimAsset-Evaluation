@@ -22,6 +22,11 @@ test('topics use test-specific channels, no invented mass trace',()=>{
 test('shared queue resolves unique Korean names without guessing short ambiguous searches', async()=>{
   const {sharedQuery}=await import('../src/simasset_review/static/review-layout.mjs');
   assert.equal(sharedQuery('병 모양 용기'),'d00048');
+  assert.equal(sharedQuery('병 모양 용기 (TRINIX)'),'trinix_d00048');
+  assert.equal(sharedQuery('쿠키 용기'),'d00192');
+  assert.equal(sharedQuery('쿠키 용기 (TRINIX 수정 전)'),'trinix_d00192_before');
+  assert.equal(sharedQuery('천 (TRINIX)'),'trinix_cloth');
+  assert.equal(sharedQuery('스펀지 (예제)'),'sponge');
   assert.equal(sharedQuery('아키타 검정 그릇'),'libero_akita_black_bowl_sim');
   assert.equal(sharedQuery('그릇'),'그릇');
   assert.equal(sharedQuery('bottle'),'bottle');

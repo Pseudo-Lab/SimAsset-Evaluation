@@ -19,7 +19,11 @@ import { chartData, displayMetrics, mergePickHeights } from './metrics.mjs';
 import { mountPlot } from './plot.mjs';
 import { player } from './player.mjs';
 import { createComparison } from './comparison.mjs';
-import { testLabel, conditionLabel } from '../view-model.mjs';
+import { conditionCaption } from '../execution-labels.mjs';
+import { testLabel, format } from '../view-model.mjs';
+import { extraKind, isExtra, extraMetrics, replayLabels, videoMessage } from '../extra-review.mjs';
+import { citedClipTime } from '../comparison.mjs';
+import { seekSharedScene } from '../shared-scenes.mjs';
 import { topicEvidence, mountIssueRecord, groupOpinions, highlightMemo, mountOpinionGroups, relatedSentences, uniqueTopicRun } from './opinions.mjs';
 
 const name = row => customName(row.asset)||standardName(row);
@@ -138,6 +142,7 @@ function resetRun() {
   comparison?.destroy();
   if (verified?.sideURL) URL.revokeObjectURL(verified.sideURL);
   pair?.destroy();
+  if (run?.replay_kind) $('stage').querySelector('video')?.pause();
   if (plot) {
     plot.disposed = true;
     plot.observer?.disconnect();
@@ -329,7 +334,7 @@ async function fetchAlternative(next,signal){
   const [detail,data,raw]=await Promise.all([json(path,signal),json(path+'/cohort',signal),
     next.artifacts.some(a=>a.channel===channel)?json(path+'/series?channel='+channel,signal).catch(()=>null):null]);
   const fresh=await bridge.read(selected,signal);
-  if(signal.aborted||data.run_id!==next.run_id)throw Error();
+  if(signal.aborted||data.run_id!==next.run_id||isExtra(detail))throw Error();
   if(!samePublication(shared,fresh.shared)){unavailable();throw Error()}
   const checked=checkedRun(shared,fresh.shared,selected.variant_id,next,detail);
   return {...checked,id:next.run_id,run:next,data,skipped:detail.execution_status==='skipped',
@@ -419,7 +424,7 @@ function sideLoader(current, view) {
   host.after(error);
 }
 function runLabel(r) {
-  return t(testLabel(r.test_type)) + ' · ' + t(conditionLabel(r.condition));
+  return t(testLabel(r.test_type)) + ' · ' + conditionCaption(r);
 }
 async function json(path, signal) {
   const response = await fetch(path, { signal, cache: 'no-store' });
@@ -439,6 +444,34 @@ function openMark(point, slot) {
 function highlight(time) {
   for (const item of $('cues').querySelectorAll('button'))
     item.setAttribute('aria-pressed', time != null && Math.abs(Number(item.dataset.seconds) - time) < 0.00051);
+}
+// Extra runs have a single replay. Its clock must never drive the physics trace.
+function renderReplay(detail, seconds) {
+  const stage = $('stage');
+  if (!verified.v) {
+    stage.textContent = t(videoMessage(detail));
+    return;
+  }
+  const group = document.createElement('div');
+  group.className = 'stage single';
+  const frame = document.createElement('figure');
+  const video = document.createElement('video');
+  const caption = document.createElement('figcaption');
+  caption.textContent = t(replayLabels[detail.replay_kind]);
+  video.setAttribute('aria-label', caption.textContent);
+  video.controls = video.playsInline = true;
+  video.preload = 'metadata';
+  const message = document.createElement('p');
+  message.className = 'minor';
+  video.onloadedmetadata = () => {
+    if (seekSharedScene(video, seconds) === 'unavailable')
+      message.textContent = t('기록 시점이 이 영상 범위를 벗어납니다. 영상은 시작 위치에서 열립니다.');
+  };
+  video.onerror = () => { message.textContent = t('영상을 재생하지 못했습니다. 원본 영상을 확인해주세요.'); };
+  video.src = '/api/artifacts/' + encodeURIComponent(verified.v);
+  frame.append(video, caption);
+  group.append(frame);
+  stage.replaceChildren(group, message);
 }
 function renderMedia(teamPoint) {
   const { v, c, marks } = verified;
@@ -475,6 +508,7 @@ function renderMedia(teamPoint) {
 async function select(next, teamPoint, resumeCross) {
   resetRun();
   run = next;
+  $('same').hidden = $('compareMenu').hidden = isExtra(next);
   const task = (runTask = new AbortController());
   $('center').scrollTop = 0;
   $('runs').value = run.run_id;
@@ -486,7 +520,9 @@ async function select(next, teamPoint, resumeCross) {
   try {
     const detail = await json(path, task.signal);
     if (task.signal.aborted) return;
-    const channel = ['pick', 'probe'].includes(next.test_type) ? next.test_type : 'asset';
+    const extra = extraKind(detail);
+    const channel = ['surface', 'volume'].includes(extra) ? 'soft' :
+      ['pick', 'probe'].includes(next.test_type) ? next.test_type : 'asset';
     let rawSeries, series = null,
       seriesError = false;
     if (detail.execution_status === 'completed' && next.artifacts.some((a) => a.channel === channel)) {
@@ -523,7 +559,7 @@ async function select(next, teamPoint, resumeCross) {
     canRecord = !!fresh.canRecord;
     verified = checkedRun(shared, fresh.shared, selected.variant_id, next, detail);
     if(verified)verified.events=runEvents(next.test_type,rawSeries,detail.metrics);
-    json(path + '/cohort', task.signal).then(data => {
+    if (!isExtra(detail)) json(path + '/cohort', task.signal).then(data => {
       if (task.signal.aborted || data.run_id !== next.run_id) return;
       physicsInfo($('physics'),[{label:runLabel(next),data}]);
       if(verified){
@@ -544,17 +580,23 @@ async function select(next, teamPoint, resumeCross) {
         (detail.status_reason ? ' · ' + detail.status_reason : '');
       return;
     }
-    plot = { test: next.test_type, time: teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0 };
+    const seriesPoint = Number.isFinite(teamPoint?.seconds) && next.artifacts.some(a => a.channel === 'soft' && a.artifact_id === teamPoint.artifact_id);
+    plot = { test: next.test_type,
+      time: extra ? (seriesPoint ? teamPoint.seconds : 0) : teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0,
+      seriesMark: seriesPoint ? teamPoint.seconds : null };
     if (series) mountPlot(plot, series);
     else
       $('chart').textContent = seriesError
-        ? '시계열을 불러오지 못했습니다.'
-        : '이 실행에는 기록된 시계열이 없습니다.';
-    const metrics = displayMetrics(next.test_type, detail.metrics);
+        ? words('시계열을 불러오지 못했습니다.', 'Could not load the time series.')
+        : extra === 'parts' ? t('부품별 자세는 상세 자료의 poses.npz에 있습니다.')
+        : t(extra ? '물리 단계별 연체 시계열이 기록되지 않았습니다.' : '시계열이 기록되지 않았습니다.');
+    const metrics = extra
+      ? extraMetrics(detail).map(m => ({...m, title: t(m.label), value: m.value === null ? null : format(m.value,6)}))
+      : displayMetrics(next.test_type, detail.metrics);
     const get = (k) => metrics.find((m) => m.key === k)?.value;
     const status = get('success');
     const phase = get('fail_phase');
-    const result = [
+    const result = extra ? t(({diverged:'발산', unsettled:'미정지'})[detail.source_status] ?? '실행 완료') : [
       status === 1 ? '파지 성공' : status === 0 ? '파지 실패' : '',
       get('fail_code'),
       phase === 'lift' ? '들어 올리기' : phase,
@@ -562,7 +604,7 @@ async function select(next, teamPoint, resumeCross) {
       .filter(Boolean)
       .join(' · ');
     $('resultText').textContent = result;
-    $('resultText').className = status === 0 ? 'failed' : '';
+    $('resultText').className = status === 0 || detail.source_status === 'diverged' ? 'failed' : '';
     const facts = document.createElement('div');
     facts.className = 'metric-strip';
     if (result) {
@@ -579,7 +621,7 @@ async function select(next, teamPoint, resumeCross) {
         'beforeend',
         fact(
           m.title,
-          m.value == null ? '미산출' : word ? word + ' (' + m.value + ')' : m.value + ' ' + m.unit
+          m.value == null ? t('미측정') : word ? word + ' (' + m.value + ')' : m.value + ' ' + m.unit
         )
       );
     }
@@ -587,7 +629,9 @@ async function select(next, teamPoint, resumeCross) {
     verified.teamMarks = teamCitations(shared,decision,runLabel)
       .filter(({point,run:r}) => r.run_id===run.run_id && point.channel==='video' && Number.isFinite(point.seconds))
       .map(({point}) => ({...point,run_id:run.run_id,author:decision.reviewer}));
-    renderMedia(teamPoint);
+    if (extra) {
+      renderReplay(detail, teamPoint ? citedClipTime(teamPoint,verified.v) : verified.marks[0]?.seconds);
+    } else renderMedia(teamPoint);
     renderOpinions();
   } catch {
     if (task.signal.aborted) return;
@@ -651,7 +695,10 @@ function opinion(item, topic) {
     if (compact) measure();
   }
   const {runs:cited,points,reasons:scopedReasons} = topicEvidence(item,topic,shared.runs);
-  const scenes = points.filter((point) => namedMark(shared, item, point));
+  const scenes = points.filter((point) => namedMark(shared, item, point) ||
+    (Number.isFinite(point.seconds) && shared.runs.some(r => r.run_id === point.run_id &&
+      r.artifacts.some(a => a.artifact_id === point.artifact_id && a.channel === 'soft' &&
+        a.references.some(ref => ref.seconds === point.seconds)))));
   if (!item.memo?.trim() && scenes.length) {
     row.querySelector('p').textContent = words('근거 장면 ' + scenes.length + '개', 'Scenes ' + scenes.length);
   }
@@ -665,11 +712,13 @@ function opinion(item, topic) {
 
   for (const r of shared.runs) {
     if (!cited.includes(r) && (topic || !scopedReasons.includes(r.test_type + ':' + r.condition))) continue;
-    const heading = [t(testLabel(r.test_type)), t(conditionLabel(r.condition)), t('시드 {seed}', { seed: r.seed })];
+    const heading = [t(testLabel(r.test_type)), conditionCaption(r), t('시드 {seed}', { seed: r.seed })];
     const marks = scenes.filter((point) => point.run_id === r.run_id);
     if (r === run && marks.length && pair) continue;
     for (const point of marks.length ? marks : [undefined]) {
-      const stamp = point ? ' · ' + point.seconds + words('초',' s') : '';
+      const file = point && r.artifacts.find(a => a.artifact_id === point.artifact_id);
+      const stamp = point ? ' · ' + (file?.channel === 'soft' ? t('연체 시계열') + ' ' : '') +
+        point.seconds + words('초',' s') : '';
       const b = control(heading.join(' · ') + stamp + ' ›', () => select(r,point));
       b.setAttribute('aria-pressed', run === r);
       links.append(b);

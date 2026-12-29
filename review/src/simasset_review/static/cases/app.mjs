@@ -1,4 +1,6 @@
-import { initializeLanguage } from '../i18n.mjs';
+import { extraFields, replayLabels } from '../extra-review.mjs';
+import { conditionCaption } from '../execution-labels.mjs';
+import { initializeLanguage, t } from '../i18n.mjs';
 import {customName,pane,divider} from '../review-layout.mjs';
 import { $, esc, icon, name as koreanName } from '../meeting/ui.mjs';
 import { ReviewerSession } from '../reviewer-session.mjs';
@@ -524,13 +526,14 @@ function teamEvidence(row) {
 }
 const evidenceId = (evidence) => evidence ? JSON.stringify([evidence.owner, timeKey(evidence.point)]) : '';
 const locate = (id) => [...opinionEvidence(detail), ...teamEvidence(detail)].find((item) => evidenceId(item) === id);
-const frameType = (evidence) => evidence?.kind ? text(evidence.kind) : text('evidence');
+const frameType = (evidence) => evidence?.kind === 'visual' && evidence.run?.replay_kind
+  ? t(replayLabels[evidence.run.replay_kind]) : evidence?.kind ? text(evidence.kind) : text('evidence');
 function evidenceTitle(evidence) {
   const { run, kind, point } = evidence;
   const timed = isTime(point.seconds);
   const suffix = timed ? time(point.seconds) : kind === 'timeseries' || kind === 'image' ? '' : text('openVideo');
   return [optionLabel('test', run?.test_type || point.test_type || ''),
-    optionLabel('condition', run?.condition || point.condition || ''), kind ? frameType(evidence) : text('missingCitation'),
+    run?.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run?.condition || point.condition || ''), kind ? frameType(evidence) : text('missingCitation'),
     kind || timed ? suffix : ''].filter(Boolean).join(' · ');
 }
 function defaultEvidence(row) {
@@ -666,7 +669,7 @@ function matchContext() {
 }
 function runLabel(run) {
   if (!run) return '';
-  return [optionLabel('test', run.test_type), optionLabel('condition', run.condition), text('seed') + ' ' + run.seed].join('  /  ');
+  return [optionLabel('test', run.test_type), run.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run.condition), text('seed') + ' ' + run.seed].join('  /  ');
 }
 function attachEvidence(host, evidence) {
   if (!evidence) {
@@ -866,18 +869,20 @@ function shownValue(run, key) {
   if (key === 'success' && run.status === 'completed') return text(Number(value) === 1 ? 'pickSuccess' : 'pickFail');
   if (typeof value !== 'number') return String(value);
   const baseUnit = run.units?.[key];
+  const percent = run.extra_kind && key.endsWith('_pct');
   const [amount, unit] = ({
     m: [value * 1000, 'mm'], 'm/s': [value * 1000, 'mm/s'],
-    rad: [value * 180 / Math.PI, '°'], bool: [value, ''], 1: [value, ''],
+    rad: [value * 180 / Math.PI, '°'], bool: [value, ''], 1: percent ? [value * 100, '%'] : [value, ''],
   })[baseUnit] ?? [value, baseUnit];
   return Number(amount.toPrecision(7)) + (unit ? ' ' + unit : '');
 }
 function metricRows(run, all = false) {
   if (!run?.metrics || !Object.keys(run.metrics).length) return blank('noMeasurements');
-  const featured = performanceMetrics[run.test_type] || [];
+  const extra = run.extra_kind ? Object.fromEntries(extraFields(run).map(([key, title]) => [key, t(title)])) : null;
+  const featured = extra ? Object.keys(extra) : performanceMetrics[run.test_type] || [];
   const base = Object.keys(run.metrics);
   const keys = all ? base : featured.filter((key) => base.includes(key));
-  const row = (key) => '<tr><th scope="row">' + esc(key === 'success' ? text('result') : metricLabel(key)) +
+  const row = (key) => '<tr><th scope="row">' + esc(key === 'success' ? text('result') : extra?.[key] ?? metricLabel(key)) +
     '</th><td>' + esc(shownValue(run, key)) + '</td></tr>';
   return '<table class="metrics"><tbody>' + (keys.length ? keys : base.slice(0, 8)).map(row).join('') + '</tbody></table>';
 }
@@ -888,10 +893,11 @@ function drawMetrics(host) {
     host.innerHTML = blank('noMeasurements');
     return;
   }
+  const physicalStatus = { diverged:'발산', unsettled:'미정지' }[run.source_status];
   const runStatus = { completed: 'completed', not_applicable: 'skipped', skipped: 'skipped', error: 'error' };
   host.innerHTML = '<div class="metric-run"><select class="static-select" id="metric-run" aria-label="' + label('matchRun') + '">' +
     all.map((item) => '<option value="' + esc(item.run_id) + '"' + (item === run ? ' selected' : '') + '>' +
-      esc(runLabel(item)) + '</option>').join('') + '</select><b>' + label(runStatus[run.status] || 'missing') +
+      esc(runLabel(item)) + '</option>').join('') + '</select><b>' + (physicalStatus ? esc(t(physicalStatus)) : label(runStatus[run.status] || 'missing')) +
     '</b><span class="muted">' + esc(run.run_id) + '</span></div>' +
     (run.status === 'completed' ? metricRows(run) :
       '<p class="empty">' + label('noMeasurements') + '</p>') +

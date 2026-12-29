@@ -1,11 +1,12 @@
 // Pure presentation rules shared by the browser and regression tests.
+import {extraKind,extraMetrics} from './extra-review.mjs';
 import {searchText} from './unicode.mjs';
 export const originLabel = {team_shared:'팀 공유 결과',local_reproduction:'로컬 재현 결과',fixture:'기능 시험 데이터'};
 export const outcomes = {pass:'통과',fail:'불통과',inconclusive:'보류'};
 // Fail/hold reasons, in the order the API stores them.
 export const reasonLabels = {penetration:'관통',stability:'안정성',motion:'운동 모드',cavity:'홈·구멍 보존',pick:'파지·이송'};
 export const executionLabel = {completed:'실행 완료',error:'실행 오류',skipped:'대상 아님'};
-export const testLabel = value => ({probe:'홈 검사',incline:'빗면 검사',settle:'가만히 두기',drop:'떨어뜨리기',spin:'스핀 검사',pick:'집어 옮기기'}[value] || value);
+export const testLabel = value => ({joint:'관절 검사',probe:'홈 검사',incline:'빗면 검사',settle:'가만히 두기',drop:'떨어뜨리기',spin:'스핀 검사',pick:'집어 옮기기'}[value] || value);
 export const conditionLabel = value => ({rg6_160:'RG6',rhp12_106:'RHP12',
   decomposed:'볼록 분해',single_hull:'단일 볼록체',ramp45deg:'45° 빗면',
   base:'기본 자세',yaw90:'90° 돌려 놓기',tilt30:'30° 기울여 놓기',
@@ -26,7 +27,7 @@ export function format(value,precision=5) {
 }
 export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',displayName=()=>'',search='',queue='all'}={}) {
   const query=searchText(search.trim());
-  const aliases={probe:'cavity test',incline:'incline test',settle:'settle test',drop:'drop test',spin:'spin test',pick:'pick and place · 파지',
+  const aliases={joint:'joint test',probe:'cavity test',incline:'incline test',settle:'settle test',drop:'drop test',spin:'spin test',pick:'pick and place · 파지',
     decomposed:'convex decomposition',single_hull:'single convex hull',ramp45deg:'45° incline',
     base:'base pose',yaw90:'rotated 90°',tilt30:'tilted 30°',geom_axis_min:'minimum inertia axis',
     geom_axis_mid:'intermediate inertia axis',geom_axis_max:'maximum inertia axis'};
@@ -53,8 +54,8 @@ export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',
   for(const r of runs) {
     if(namespace && r.source_namespace!==namespace) continue;
     let row=rows.get(r.variant_id);
-    if(!row) rows.set(r.variant_id,row={variant_id:r.variant_id,asset:r.asset,asset_version:r.asset_version,runs:0,unsettled:0,skipped:0,errors:0,run:r});
-    row.runs+=1;row.unsettled+=r.source_status==='unsettled';row.skipped+=r.execution_status==='skipped';row.errors+=r.execution_status==='error';
+    if(!row) rows.set(r.variant_id,row={variant_id:r.variant_id,asset:r.asset,asset_version:r.asset_version,runs:0,unsettled:0,diverged:0,skipped:0,errors:0,run:r});
+    row.runs+=1;row.diverged+=r.source_status==='diverged';row.unsettled+=r.source_status==='unsettled';row.skipped+=r.execution_status==='skipped';row.errors+=r.execution_status==='error';
     const rank=x=>(x.seed===0?0:2)+(x.videos?0:1);
     if(rank(r)<rank(row.run)) row.run=r;
   }
@@ -79,6 +80,7 @@ export function seriesSegments(points,key) {
   return segments;
 }
 export function keyMetrics(run) {
+  if(extraKind(run))return extraMetrics(run);
   const keys={
     pick:run.execution_status==='skipped'
       ?[['gripper_max_open_mm','최대 벌림','mm',1000],['grasp_width_mm','물체 파지 폭','mm',1000],['mass_kg','질량','kg',1]]
@@ -95,15 +97,15 @@ export function keyMetrics(run) {
   });
 }
 // Review order of tests inside one asset page.
-const testOrder=['settle','drop','incline','spin','pick','probe'];
+const testOrder=['settle','drop','incline','spin','pick','probe','joint'];
 const byTest=(a,b)=>((testOrder.indexOf(a)+1)||99)-((testOrder.indexOf(b)+1)||99) || String(a).localeCompare(String(b));
 // What one seed cell shows: errors and skips first, then the harness settle state.
-export const cellState = run => run.execution_status==='error'?'error':run.execution_status==='skipped'?'skipped':run.source_status==='unsettled'?'unsettled':'ok';
+export const cellState = run => run.execution_status==='error'?'error':run.execution_status==='skipped'?'skipped':['unsettled','diverged'].includes(run.source_status)?run.source_status:'ok';
 // One row per test, condition and recorded execution settings, with seeds as columns.
 export function conditionGrid(runs) {
   const seeds=[...new Set(runs.map(r=>r.seed))].sort((a,b)=>a-b),rows=new Map();
   for(const r of runs) {
-    const key=JSON.stringify([r.test_type,r.condition||'',...executionSettings(r)]);
+    const key=JSON.stringify([r.test_type,r.condition||'',extraKind(r),...executionSettings(r)]);
     if(!rows.has(key)) rows.set(key,{test:r.test_type,condition:r.condition,run:r,cells:new Map(),repeats:0});
     const row=rows.get(key);
     if(row.cells.has(r.seed)) row.repeats+=1; else row.cells.set(r.seed,r);

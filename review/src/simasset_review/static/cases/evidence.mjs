@@ -14,6 +14,7 @@ export function artifactKind(file) {
     return 'clip';
   }
   if (file.artifact_type === 'screenshot' || /\.(png|jpe?g|webp)$/i.test(file.filename)) return 'image';
+  if (file.filename === 'soft_steps.csv' && file.channel === 'soft') return 'timeseries';
   if (/^timeseries[^/]*\.csv$/i.test(file.filename)) return 'timeseries';
   return null;
 }
@@ -58,6 +59,7 @@ export function sampleAt(rows, time) {
 export function parseTimeseries(csv) {
   const [head, ...lines] = csv.trim().split(/\r?\n/);
   const columns = head.replace(/^\uFEFF/, '').split(',').map((h) => h.trim());
+  if (columns.join(',') === 'time_s,node_speed_rms_mm_s,lowest_node_z_mm,below_limit_s') columns[0] = 't';
   if (columns.length < 2 || columns[0] !== 't' || new Set(columns).size !== columns.length) throw Error('columns');
   const rows = lines.filter((line) => line.trim()).map((line) =>
     line.split(',').map((field) => field.trim() && Number.isFinite(Number(field)) ? Number(field) : null)
@@ -222,6 +224,7 @@ function mountVideo(host, url, { point, file }, { text, time, signal, failure })
 }
 
 function seriesUnit(column) {
+  if (column === 'below_limit_s') return 's';
   if (['x', 'y', 'z', 'max_pen'].includes(column) || column.endsWith('_mm')) return 'mm';
   if (/^v[xyz]$|_mm_s$/.test(column)) return 'mm/s';
   if (/^w[xyz]$/.test(column)) return '°/s';

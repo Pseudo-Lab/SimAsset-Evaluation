@@ -371,7 +371,7 @@ main {
   line-height:1.7;
   white-space:nowrap;
 }
-.badge.error,.badge.fail {
+.badge.error,.badge.fail,.badge.diverged {
   color:var(--red);
   background:var(--error-bg);
 }
@@ -383,7 +383,7 @@ main {
   color:var(--accent);
   background:var(--pass-bg);
 }
-.badge.inconclusive {
+.badge.inconclusive,.badge.unsettled {
   color:var(--amber);
   background:var(--pending-bg);
 }
@@ -1577,7 +1577,7 @@ summary.asset-verdict-top {cursor:pointer;}
   color:var(--muted);
   font-size:10px;
 }
-.seed-engine { max-width:26em; white-space:normal; overflow-wrap:anywhere; }
+.seed-condition,.seed-engine { max-width:26em; white-space:normal; overflow-wrap:anywhere; }
 .seed-cell {
   display:inline-flex;
   align-items:center;
@@ -1595,6 +1595,7 @@ summary.asset-verdict-top {cursor:pointer;}
 }
 .seed-cell.unsettled { background:var(--pending-bg); color:var(--amber); }
 .seed-cell.skipped { background:var(--skipped-bg); color:var(--muted); }
+.seed-cell.diverged { background:var(--error-bg); color:var(--red); border:1px solid currentColor; }
 .seed-cell.error { background:var(--error-bg); color:var(--red); }
 .seed-cell.judged:after {
   content:'';

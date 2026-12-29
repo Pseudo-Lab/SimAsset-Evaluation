@@ -37,7 +37,12 @@ export function sharedQuery(text){
   const term=clean(text);
   const matches=[...names,...Object.entries(defaults),...Object.entries(kr)]
     .filter(([id,name])=>clean(name).includes(term)||clean(name+' · '+(id.endsWith('_sim')?'sim':id))===term);
-  return matches.length===1?matches[0][0]:text;
+  const ids=[...new Set(matches.map(([id])=>id))];
+  if(ids.length===1)return ids[0];
+  // The queue matches substrings of raw IDs. Keep all variants of the same code.
+  const code=ids.find(id=>Object.hasOwn(kr,id));
+  if(code&&ids.every(id=>id===code||id==='trinix_'+code||id==='trinix_'+code+'_before'))return code;
+  return text;
 }
 export function customName(raw){return names.get(raw);}
 export function displayName(raw){return customName(raw)||shortName(raw);}

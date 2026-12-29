@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
+import {conditionText} from '../src/simasset_review/static/execution-labels.mjs';
 import {t} from '../src/simasset_review/static/i18n.mjs';
 import {nextPendingReview} from '../src/simasset_review/static/my-review-queue.mjs';
 import * as reasons from '../src/simasset_review/static/personal-review-reasons.mjs';
@@ -72,7 +73,7 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
     myQueue:{rounds:[{round_id:'demo-round',files:[{variant_id:'asset'},{variant_id:'other'}]}]},nextPendingReview,
     session:{writer},personalDrafts:drafts,dirtyRuns:new Set(),reviewerField:()=>({label:node('label')}),
     testLabel:value=>value,conditionLabel:value=>value,conditionReason:()=>'',reasonLabel:value=>value,
-    seriesChannels:{},appendPersonalHistory(){},publicationPanel:()=>node('section'),notice(){},
+    conditionText,appendPersonalHistory(){},publicationPanel:()=>node('section'),notice(){},
     button:(value,action)=>Object.assign(node('button',value),{action}),option:(label,value)=>node('option',label),
     setText:(element,value)=>{element.text=value;},attribute(){},userText:ui};
   const render=runInNewContext(source+'\npersonalReviewForm',scope);

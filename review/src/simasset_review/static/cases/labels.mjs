@@ -156,7 +156,7 @@ export const filters = {
   } },
   test: {
     label: ['검사', 'Test'], all: ['검사 전체', 'All tests'], options: {
-      pick: ['집어 옮기기','Pick & place'], settle: ['가만히 두기','Settling'], drop: ['낙하','Drop'],
+      joint: ['관절 검사','Joint test'], pick: ['집어 옮기기','Pick & place'], settle: ['가만히 두기','Settling'], drop: ['낙하','Drop'],
       incline: ['빗면','Incline'], probe: ['홈 검사','Cavity probe'], spin: ['회전','Spin'],
     },
   },
@@ -232,6 +232,8 @@ for (const [key, gripper] of [['rg6_event', 'RG6'], ['rhp12_event', 'RHP12']]) {
 }
 
 export const metrics = {
+  node_speed_rms_mm_s: ['절점 속력 RMS', 'RMS node speed'], lowest_node_z_mm: ['가장 낮은 절점 높이', 'Lowest node height'],
+  below_limit_s: ['속력 기준 미만 연속 시간', 'Continuous time below speed limit'],
   fail_code: ['실패 코드','Failure code'], fail_phase: ['실패 단계','Failure phase'],
   lift_slip_mm: ['들기 미끄러짐','Lift slip'], mass_kg: ['질량','Mass'], required_mu: ['필요 마찰계수','Required friction'],
   settle_class: ['정지 분류','Settling class'], jitter: ['떨림','Jitter'], max_jitter_mm: ['최대 떨림','Peak jitter'],

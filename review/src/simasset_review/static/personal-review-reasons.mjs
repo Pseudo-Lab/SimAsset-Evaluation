@@ -40,6 +40,7 @@ export function reasonEvidenceChoices(runs, reason) {
 export function reasonEvidenceChannel(run, artifact) {
   if (artifact.artifact_type === 'video') return 'video';
   if (artifact.artifact_type !== 'trajectory') return null;
+  if (artifact.filename === 'soft_steps.csv' && ['surface','volume'].includes(run.extra_kind)) return 'soft';
   if (artifact.filename === 'timeseries.csv') return 'asset';
   return ['probe', 'pick'].includes(run.test_type) && artifact.filename === `timeseries_${run.test_type}.csv`
     ? run.test_type : null;

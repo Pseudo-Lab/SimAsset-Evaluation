@@ -1,5 +1,15 @@
-import {join,m} from './i18n.mjs';
-import {engineNames,executionSettings,knownEngine} from './view-model.mjs';
+import {join,m,t} from './i18n.mjs';
+import {conditionLabel,engineNames,executionSettings,knownEngine} from './view-model.mjs';
+
+// Only joint tests use the suffix convention. Keep the full name and the stored ID intact.
+export function conditionCaption(run,lang) {
+  const value=run.condition ?? run.config?.condition;
+  const match=run.test_type==='joint' && /^(.+)_(low|high)(_contact)?$/u.exec(value);
+  if(!match)return t(conditionLabel(value),{},lang);
+  const [,name,side,contact]=match;
+  return name+' '+t(side==='high'?'상한':'하한',{},lang)+' · '+t(contact?'충돌 켬':'충돌 기본',{},lang);
+}
+export const conditionText=run=>()=>conditionCaption(run);
 
 export function executionMetadata(run) {
   const [engine,version,variant,repeat,timestep,batch]=executionSettings(run);

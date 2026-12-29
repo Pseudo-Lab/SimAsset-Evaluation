@@ -1,3 +1,5 @@
+import { softFields } from '../extra-review.mjs';
+
 // A chart is accepted only after matching the detail to a run in the frozen manifest.
 const specs = {
   pick: [
@@ -21,11 +23,13 @@ const specs = {
   spin: [['axis_dev_final_deg', '최종 축 편차']],
 };
 const columns = {
+  soft: ['t', ...Object.keys(softFields)],
   pick: ['t', 'grip_z_mm', 'pad_contacts', 'pad_pen_mm'],
   probe: ['t', 'depth_mm', 'ball_z_mm'],
   asset: ['t', 'z', 'max_pen'],
 };
 const expected = {
+  ...Object.fromEntries(Object.entries(softFields).map(([key, field]) => [key, field.unit])),
   t: 's',
   grip_z_mm: 'mm',
   pad_contacts: 'count',
@@ -105,7 +109,7 @@ export function tracePath(rows, index, x, y) {
 
 export function displayMetrics(kind, metrics) {
   const out = [];
-  for (const [key, title] of specs[kind]) {
+  for (const [key, title] of specs[kind] ?? []) {
     const m = metrics.find((v) => v.metric_name === key);
     if (!m && ['fail_code', 'fail_phase'].includes(key)) continue;
     let value = null,

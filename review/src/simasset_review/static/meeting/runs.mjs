@@ -1,12 +1,14 @@
 import { mountRunPlayer } from './run-player.mjs';
 import { comparisonTable } from './run-table.mjs';
 export { repetition } from './run-table.mjs';
+import { isExtra } from '../extra-review.mjs';
 import { conditionLabel } from '../view-model.mjs';
 import { t } from '../i18n.mjs';
 const words = (ko, en) => (document.documentElement.lang === 'en' ? en : ko);
 export const alternatives = (runs, run) =>
   runs.filter(
     (r) =>
+      !isExtra(run) && !isExtra(r) &&
       r.run_id !== run.run_id &&
       r.test_type === run.test_type &&
       r.seed === run.seed &&
