@@ -1,3 +1,4 @@
+import {searchText} from '../unicode.mjs';
 import assetNames from './asset-names.json' with { type: 'json' };
 export const { names, kr } = assetNames;
 export const $ = (id) => document.getElementById(id),
@@ -79,3 +80,10 @@ export const name = (x) =>
       .replace(/-[0-9a-f]{6}$/, '')
       .replaceAll('-', ' ');
 export const fact = (a, b) => '<div class="fact"><span>' + esc(a) + '</span><b>' + esc(b) + '</b></div>';
+
+// Aliases supplement the original identifier and the shared dictionary, in either interface language.
+export function matchesAsset(raw, query, display = '') {
+  const clean = (value) => searchText(value).replace(/\s+/gu, '');
+  const term = clean(query);
+  return !term || [raw, display, registeredName(raw)].some(value => value && clean(value).includes(term));
+}

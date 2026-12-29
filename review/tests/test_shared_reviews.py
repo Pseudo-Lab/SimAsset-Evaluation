@@ -590,3 +590,90 @@ def test_reopen_withdraws_comparisons_opened_by_the_close(database, client, case
             VALUES (gen_random_uuid(),%s,%s,%s,%s,'논의')''', (manifest['round_id'], run['variant_id'], A, ROSTER[A]))
     with pytest.raises(ValueError, match='논의'):
         independent_reviews.reopen_round(database, manifest['round_id'])
+
+
+def test_joint_labels_follow_publication_without_changing_the_frozen_manifest(tmp_path, database, client, selected, namespace):
+    from test_extra_bundle import make_run
+
+    record = import_bundle(database, make_run(tmp_path, unit='mm'), namespace, 'fixture')
+    rid = record['run_id']
+    listed, = client.get('/api/runs', params={'test': 'joint'}).json()
+    variant = '/api/variants/' + listed['variant_id']
+    manifest = dict(schema_version=1, round_id=namespace, source_namespace=namespace,
+                    rubric_version='fixture-rubric', targets=[dict(variant_id=listed['variant_id'],
+                    asset_hash=listed['asset_version'], run_ids=[rid], reviewers=[A, B])])
+    open_round(database, manifest)
+    alice, bob, _ = selected
+    personal = variant + '/personal-review'
+    assignment = client.get(personal, headers=alice).json()['assignment']
+    assert assignment['runs'][0]['joint_target'] == listed['joint_target']
+    assert 'runs' not in detail(client, variant, manifest, bob).json()
+    for key in (alice, bob):
+        submit(client, personal, key, manifest)
+    shared, = detail(client, variant, manifest, bob).json()['runs']
+    assert shared['asset_version'] == listed['asset_version']
+    assert shared['joint_target'] == listed['joint_target']
+    assert shared['joint_target']['start'] == 0 and shared['joint_target']['goal'] == 90
+    assert 'raw_meta' not in shared
+    with database.connect() as conn:
+        pinned = conn.execute('SELECT runs FROM asset_review_targets WHERE round_id=%s', (namespace,)).fetchone()
+        assert 'joint_target' not in pinned['runs'][0]
+
+
+def test_shared_access_uses_the_same_assignment_scope(database, client, selected, case):
+    _, _, _, manifest = case
+    open_round(database, manifest)
+    for key in selected:
+        result = client.get('/api/my-review-queue?include_shared=true', headers=key)
+        assert result.json()['shared_available'] == queue(client, key, limit=0).json()['available']
+        assert result.headers['cache-control'] == 'no-store'
+        assert 'shared_available' not in client.get('/api/my-review-queue', headers=key).json()
+
+
+def test_batch_metadata_rejects_changed_seed(database, client, selected, case):
+    from simasset_review.artifacts import ArtifactIntegrityError
+    from simasset_review.independent_reviews import queue_metadata, check_frozen_run_metadata
+    _, _, _, manifest = case
+    open_round(database, manifest)
+    with database.connect() as conn:
+        item = conn.execute('SELECT * FROM asset_review_targets JOIN asset_review_rounds USING(round_id) WHERE round_id=%s',
+                            (manifest['round_id'],)).fetchone()
+        batch = queue_metadata(conn, [item, item])
+        check_frozen_run_metadata(conn, item['variant_id'], item, batch)
+        changed = {**item, 'runs': [{**item['runs'][0], 'seed': 987654}]}
+        with pytest.raises(ArtifactIntegrityError):
+            check_frozen_run_metadata(conn, item['variant_id'], changed, batch)
+
+
+def test_session_queue_bootstrap_is_opt_in_and_reviewer_scoped(database, client, case, selected):
+    _, _, _, manifest = case
+    open_round(database, manifest)
+    path = '/api/reviewer-session'
+    alice, _, outsider = selected
+    assert 'queues' not in client.get(path, headers=alice).json()
+    path += '?include_queues=true'
+    assert 'queues' not in client.get(path).json()
+    assert 'queues' not in client.get(path, headers={**alice, TOKEN: 'expired'}).json()
+    assert client.get(path, headers=outsider).json()['queues'] == {'rounds': [], 'shared_available': False}
+    result = client.get(path, headers=alice)
+    assert result.headers['cache-control'] == 'no-store'
+    expected = client.get('/api/my-review-queue?include_shared=true', headers=alice).json()
+    assert result.json()['queues'] == expected
+    assert expected['shared_available'] and len(expected['rounds']) == 1
+
+
+def test_queue_does_not_reuse_changed_target_after_file_checks(database, client, case, selected, monkeypatch):
+    _, _, _, manifest = case
+    open_round(database, manifest)
+    original = independent_reviews.verify_frozen_artifacts
+
+    def replace_snapshot(*args, **kwargs):
+        result = original(*args, **kwargs)
+        with database.connect() as conn:
+            conn.execute("""UPDATE asset_review_targets SET runs=jsonb_set(runs, '{0,seed}', '999')
+                            WHERE round_id=%s""", (manifest['round_id'],))
+        return result
+
+    monkeypatch.setattr(independent_reviews, 'verify_frozen_artifacts', replace_snapshot)
+    files = queue(client, selected[0]).json()['files']
+    assert len(files) == 1 and files[0]['status'] == 'evidence_required'

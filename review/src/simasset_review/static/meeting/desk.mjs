@@ -7,19 +7,19 @@ let linkCohort, cohortTopic;
 import {topicGuide} from './topic.mjs';
 import {installMeetingTools} from './tools.mjs';
 import { setLanguage, t } from '../i18n.mjs';
-import {customName,pane,divider} from '../review-layout.mjs';
+import {displayName,onAliasChange,pane,divider} from '../review-layout.mjs';
 import { reasonName, useRubrics } from '../personal-review-reasons.mjs';
 import { observationCounts, linkedReasons } from '../observation-filter.mjs';
 import { checkFiles } from './side.mjs';
 import { createDecisionDrawer, togglePin, noteKey } from './discussion.mjs';
 import { teamCitations, renderDecisionMemo, renderTeamCitations, words } from './decision-evidence.mjs';
-import { $, esc, icon, fact, name as standardName } from './ui.mjs';
-import { checkedRun, namedMark, preferredRun, samePublication } from './evidence.mjs';
+import { $, esc, icon, fact, matchesAsset } from './ui.mjs';
+import { checkedRun, matchesCohort, namedMark, preferredRun, samePublication } from './evidence.mjs';
 import { chartData, displayMetrics, mergePickHeights } from './metrics.mjs';
 import { mountPlot } from './plot.mjs';
 import { player } from './player.mjs';
 import { createComparison } from './comparison.mjs';
-import { conditionCaption } from '../execution-labels.mjs';
+import { publishedCondition } from '../execution-labels.mjs';
 import { testLabel, format } from '../view-model.mjs';
 import { extraKind, isExtra, extraMetrics, replayLabels, spinNotes, videoMessage } from '../extra-review.mjs';
 import { citedClipTime } from '../comparison.mjs';
@@ -27,7 +27,7 @@ import { replayClock } from './scene-link.mjs';
 import { seekSharedScene } from '../shared-scenes.mjs';
 import { topicEvidence, mountIssueRecord, groupOpinions, highlightMemo, mountOpinionGroups, relatedSentences, uniqueTopicRun } from './opinions.mjs';
 
-const name = row => customName(row.asset)||standardName(row);
+const name = row => displayName(row.asset);
 const label = { pass: '통과', fail: '불통과', inconclusive: '보류' };
 let bridge,
   rows = [],
@@ -78,7 +78,7 @@ function rail(hide) {
 function list() {
   const q = $('query').value.trim().toLowerCase();
   const entries = rows
-    .filter((r) => (r.asset + ' ' + name(r)).toLowerCase().includes(q))
+    .filter((r) => matchesAsset(r.asset, q, name(r)))
     .sort((a, b) => order * (ratio(a) - ratio(b)));
   const progress = $('progress');
   const en = document.documentElement.lang === 'en';
@@ -99,7 +99,7 @@ function list() {
   total.title = en ? 'Published assets in this round' : '현재 회차의 공개 에셋 기준';
   progress.replaceChildren(step(-1,en?'Previous asset':'이전 에셋'),
     (position < 0 ? '–' : position + 1) + ' / ' + entries.length,step(1,en?'Next asset':'다음 에셋'));
-  $('count').textContent = entries.length + '종';
+  $('count').textContent = entries.length + words('종',' assets');
   $('list').replaceChildren(
     ...entries.map((row) => {
       const entry = control('', () => choose(row), 'entry');
@@ -110,7 +110,7 @@ function list() {
       return entry;
     })
   );
-  if (!entries.length) $('list').textContent = '일치하는 에셋이 없습니다.';
+  if (!entries.length) $('list').textContent = words('일치하는 에셋이 없습니다.', 'No matching assets.');
 }
 async function queue() {
   const all = new Map();
@@ -312,7 +312,7 @@ function updatePlaybackMode() {
   $('same').textContent = words('동기 재생', 'Sync');
   $('same').title = words('외형과 충돌 영상을 같은 시점에 재생', 'Play visual and collision videos in sync');
   $('dual').querySelector('span').textContent = words('시점 비교', 'Compare moments');
-  $('cross').querySelector('span').textContent = words('실험 비교', 'Compare runs');
+  $('cross').querySelector('span').textContent = words('조건 비교', 'Compare conditions');
   $('dual').disabled = !pair;
   const other = pair && alternatives(shared.runs,run).length > 0;
   $('cross').disabled = !other || !verified?.cohort;
@@ -337,7 +337,7 @@ async function fetchAlternative(next,signal){
   const [detail,data,raw]=await Promise.all([json(path,signal),json(path+'/cohort',signal),
     next.artifacts.some(a=>a.channel===channel)?json(path+'/series?channel='+channel,signal).catch(()=>null):null]);
   const fresh=await bridge.read(selected,signal);
-  if(signal.aborted||data.run_id!==next.run_id||isExtra(detail))throw Error();
+  if(signal.aborted || !matchesCohort(data,next,selected.variant_id,shared.asset_hash) || isExtra(detail))throw Error();
   if(!samePublication(shared,fresh.shared)){unavailable();throw Error()}
   const checked=checkedRun(shared,fresh.shared,selected.variant_id,next,detail);
   return {...checked,id:next.run_id,run:next,data,skipped:detail.execution_status==='skipped',
@@ -427,7 +427,7 @@ function sideLoader(current, view) {
   host.after(error);
 }
 function runLabel(r) {
-  return t(testLabel(r.test_type)) + ' · ' + conditionCaption(r);
+  return t(testLabel(r.test_type)) + ' · ' + publishedCondition(r,shared);
 }
 async function json(path, signal) {
   const response = await fetch(path, { signal, cache: 'no-store' });
@@ -445,7 +445,7 @@ function openMark(point, slot) {
   }
 }
 function highlight(time) {
-  for (const item of $('cues').querySelectorAll('button'))
+  for (const item of $('cues').querySelectorAll('button[data-seconds]'))
     item.setAttribute('aria-pressed', time != null && Math.abs(Number(item.dataset.seconds) - time) < 0.00051);
 }
 // Extra runs have a single replay. Its clock must never drive the physics trace.
@@ -501,13 +501,13 @@ function renderMedia(teamPoint) {
     $('cues').append(item);
   }
   for (const mark of marks) {
-    const kind = mark.files.map((file) => (file.id === v ? '외형' : '충돌')).join(' · ');
+    const kind = mark.files.map((file) => t(file.id === v ? '외형' : '충돌 형상')).join(' · ');
     const authors = [...new Set(mark.files.flatMap(file => file.authors ?? []))].join(', ');
-    const item = control((authors ? authors + ' · ' : '') + kind + ' ' + mark.seconds.toFixed(3) + '초', () => openMark(mark));
+    const item = control((authors ? authors + ' · ' : '') + kind + ' ' + mark.seconds.toFixed(3) + words('초',' s'), () => openMark(mark));
     item.dataset.seconds = mark.seconds;
     $('cues').append(item);
   }
-  highlight(teamPoint ? null : marks[0]?.seconds);
+  highlight(teamPoint ? teamPoint.seconds : marks[0]?.seconds);
 }
 async function select(next, teamPoint, resumeCross) {
   resetRun();
@@ -564,7 +564,8 @@ async function select(next, teamPoint, resumeCross) {
     verified = checkedRun(shared, fresh.shared, selected.variant_id, next, detail);
     if(verified)verified.events=runEvents(next.test_type,rawSeries,detail.metrics);
     if (!isExtra(detail)) json(path + '/cohort', task.signal).then(data => {
-      if (task.signal.aborted || data.run_id !== next.run_id) return;
+      if (task.signal.aborted) return;
+      if (!matchesCohort(data,next,selected.variant_id,shared.asset_hash)) throw Error();
       physicsInfo($('physics'),[{label:runLabel(next),data}]);
       if(verified){
         verified.cohort=data;
@@ -602,11 +603,11 @@ async function select(next, teamPoint, resumeCross) {
     const status = get('success');
     const phase = get('fail_phase');
     const result = extra ? t(({diverged:'발산', unsettled:'미정지'})[detail.source_status] ?? '실행 완료') : [
-      status === 1 ? '파지 성공' : status === 0 ? '파지 실패' : '',
+      status === 1 ? words('파지 성공','Grasp succeeded') : status === 0 ? words('파지 실패','Grasp failed') : '',
       get('fail_code'),
-      phase === 'lift' ? '들어 올리기' : phase,
+      phase === 'lift' ? words('들어 올리기','Lift') : phase,
     ]
-      .filter(Boolean)
+      .filter(value => value != null && value !== '')
       .join(' · ');
     for (const [key, params] of spinNotes(detail)) $('chart').append(' ', t(key, params));
     $('resultText').textContent = result;
@@ -626,8 +627,8 @@ async function select(next, teamPoint, resumeCross) {
       facts.insertAdjacentHTML(
         'beforeend',
         fact(
-          m.title,
-          m.value == null ? t('미측정') : word ? word + ' (' + m.value + ')' : m.value + ' ' + m.unit
+          t(m.title),
+          m.value == null ? t('미측정') : word ? t(word) + ' (' + m.value + ')' : m.value + ' ' + m.unit
         )
       );
     }
@@ -718,7 +719,7 @@ function opinion(item, topic) {
 
   for (const r of shared.runs) {
     if (!cited.includes(r) && (topic || !scopedReasons.includes(r.test_type + ':' + r.condition))) continue;
-    const heading = [t(testLabel(r.test_type)), conditionCaption(r), t('시드 {seed}', { seed: r.seed })];
+    const heading = [t(testLabel(r.test_type)), publishedCondition(r,shared), t('시드 {seed}', { seed: r.seed })];
     const marks = scenes.filter((point) => point.run_id === r.run_id);
     if (r === run && marks.length && pair) continue;
     for (const point of marks.length ? marks : [undefined]) {
@@ -803,7 +804,8 @@ function renderOpinions() {
     '<div class="summary-top"><div class="line"><h2>' + words('에셋 전체 판정','Asset verdict') + '</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
     '<div class="read-switch"><div class="tabs"></div><select aria-label="의견 필터" id="opFilter"></select></div>' +
     '<div id="opinionList"></div>';
-  $('decision').textContent = decision ? '팀 ' + label[decision.outcome] : '팀 미확정';
+  $('decision').textContent = decision
+    ? words('팀 ', 'Team · ') + t(label[decision.outcome]) : words('팀 미확정','Undecided');
   const notes = (shared.opinions ?? []).filter(o => o.memo?.trim()).length;
   if (shared.opinions?.length && ['all','pins'].includes(panel)) {
     const toggle = control('', () => {
@@ -831,10 +833,10 @@ function renderOpinions() {
     ['fail', 'red'],
     ['inconclusive', 'amber'],
   ]) {
-    const n = Number(votes[code] ?? 0);
+    const n = Number.isInteger(votes[code]) && votes[code] >= 0 ? votes[code] : null;
     host
       .querySelector('.vote-line')
-      .insertAdjacentHTML('beforeend', '<span>' + t(label[code]) + ' <b>' + n + '</b></span>');
+      .insertAdjacentHTML('beforeend', '<span>' + t(label[code]) + ' <b>' + (n ?? '—') + '</b></span>');
     if (n)
       host
         .querySelector('.bar')
@@ -965,9 +967,18 @@ function renderOpinions() {
     }
     renderTeamCitations(box, shared, decision, runLabel, select);
     for (const reason of shared.reasons) {
-      const r = shared.runs.find((r) => r.test_type + ':' + r.condition === reason.reason);
-      if (r) box.append(control(runLabel(r) + ' · ' + reason.count + '명', () => select(r), 'reason'));
-      else box.insertAdjacentHTML('beforeend', fact(reasonName(reason.reason) ?? reason.reason, reason.count + '명'));
+      const targets = shared.runs.filter(r => r.test_type + ':' + r.condition === reason.reason);
+      const count = reason.count + words('명',' reviewers');
+      if (targets.length === 1) {
+        const [r] = targets;
+        box.append(control(runLabel(r) + ' · ' + count, () => select(r), 'reason'));
+      } else {
+        // A condition-level reason carries no seed. Let the reviewer choose explicitly.
+        const title = targets.length ? runLabel(targets[0]) : reasonName(reason.reason) ?? reason.reason;
+        box.insertAdjacentHTML('beforeend', fact(title, count));
+        for (const r of targets) box.append(control(
+          t('시드 {seed}', {seed:r.seed}) + ' · ' + r.run_id.slice(0,8), () => select(r), 'reason'));
+      }
     }
     box.insertAdjacentHTML(
       'beforeend',
@@ -1032,9 +1043,13 @@ window.startDesk = (options) => {
   $('collapse').innerHTML = icon('rail');
   $('collapse').onclick = $('shade').onclick = () => rail(true);
   $('query').oninput = list;
+  onAliasChange(() => {
+    list();
+    if (selected) $('heading').querySelector('h1').textContent = name(selected);
+  });
   $('order').onclick = () => {
     order *= -1;
-    $('order').textContent = '불통과 / 제출 ' + (order === 1 ? '↑' : '↓');
+    $('order').textContent = words('불통과 / 제출 ', 'Rejected / submitted ') + (order === 1 ? '↑' : '↓');
     list();
   };
   $('exit').onclick = options.close;
@@ -1050,7 +1065,12 @@ window.startDesk = (options) => {
   mode.title = mode.ariaLabel = words('보기 방식','View mode');
   if (options.lang === 'en') {
     ['Basic','Meeting','Present'].forEach((text,i) => mode.options[i].text = text);
-    ['Review','Cases','Operations'].forEach((text,i) => document.querySelectorAll('header nav a')[i].textContent = text);
+    for (const link of document.querySelectorAll('header nav a:not([data-theme-link])'))
+      link.textContent = t(link.textContent);
+    $('query').placeholder = $('query').ariaLabel = 'Search assets';
+    $('rail').querySelector('h2').textContent = 'Review list';
+    $('rail').querySelector('.order span').textContent = 'Published';
+    $('order').textContent = 'Rejected / submitted ↑';
   }
   mode.onchange = () => {
     const value = mode.value;

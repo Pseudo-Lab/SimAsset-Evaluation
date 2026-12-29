@@ -1,14 +1,21 @@
 import { extraFields, replayLabels } from '../extra-review.mjs';
-import { conditionCaption } from '../execution-labels.mjs';
+import { publishedCondition } from '../execution-labels.mjs';
 import { initializeLanguage, t } from '../i18n.mjs';
-import {customName,pane,divider} from '../review-layout.mjs';
+import {customName,exactAlias,onAliasChange,pane,divider} from '../review-layout.mjs';
 import { $, esc, icon, name as koreanName } from '../meeting/ui.mjs';
 import { ReviewerSession } from '../reviewer-session.mjs';
 import { words, filters, metrics } from './labels.mjs';
-import { evidenceFor, isTime, mountEvidence, timeKey, matchesEvidence } from './evidence.mjs';
+import { comparableEvidence, evidenceFor, isTime, mountEvidence, timeKey, matchesEvidence } from './evidence.mjs';
 
-const API = '/api/case-search';
-const database = document.querySelector('meta[name="case-source"]')?.content === 'database';
+import {api as API, source, takeInitial} from './start.mjs';
+const thumbnails = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    thumbnails.unobserve(target);
+    target.src = target.dataset.src;
+  }
+}, { root: document.getElementById('results') });
+const database = source === 'database';
 const prefs = new URLSearchParams(location.search);
 const demo = prefs.get('asset') || 'D00048';
 initializeLanguage();
@@ -412,9 +419,10 @@ function drawResults() {
     const order = { fail: 0, pass: 1, inconclusive: 2, pending: 3 };
     entries.sort((a, b) => order[a.team_outcome] - order[b.team_outcome]);
   }
+  thumbnails.disconnect();
   results.innerHTML = entries.map((entry) => {
     const thumb = entry.thumbnail_url?.startsWith(API + '/') ?
-      '<img src="' + esc(entry.thumbnail_url) + '" alt="" loading="lazy" decoding="async">' : '';
+      '<img data-src="' + esc(entry.thumbnail_url) + '" alt="" loading="lazy" decoding="async">' : '';
     const context = entry.snippet_source === '@team' ? text('matchTeam') :
       entry.snippet_source ? discoveredReviewers.find((reviewer) => reviewer.id === entry.snippet_source)?.name || text('matchIndividual') :
       entry.run_ids?.length ? text('matchRun') : '';
@@ -447,7 +455,9 @@ function drawResults() {
   }
   results.querySelectorAll('.result').forEach((button) => {
     button.onclick = () => choose(button.dataset.id, { navigate: true });
-    button.querySelector('img')?.addEventListener('error', (event) => event.target.remove(), { once: true });
+    const thumb = button.querySelector('img[data-src]');
+    if (thumb) thumbnails.observe(thumb);
+    thumb?.addEventListener('error', (event) => event.target.remove(), { once: true });
   });
   results.scrollTop = pos || listScroll;
 }
@@ -455,6 +465,7 @@ function drawResults() {
 async function search(allowSemantic, restore = false) {
   if (suspended) return;
   const submittedQuery = query;
+  const alias = exactAlias(query);
   const filtersPayload = { ...Object.fromEntries([...ignored].map((key) => [key, ''])), ...filterValues };
   const first = !searchResult;
   resultTask?.abort();
@@ -463,9 +474,12 @@ async function search(allowSemantic, restore = false) {
   $('results').setAttribute('aria-busy', 'true');
   $('search-view').classList.add('searching');
   try {
-    const response = await request(API, {
+    const initial = first && !submittedQuery && !Object.keys(filtersPayload).length ? await takeInitial() : null;
+    if (task.signal.aborted) return;
+    if (initial && !initial.ok) throw Error(String(initial.status));
+    const response = initial || await request(API, {
       method: 'POST', signal: task.signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: submittedQuery, filters: filtersPayload, semantic: allowSemantic && semanticEnabled }),
+      body: JSON.stringify({ compact: true, query: alias ?? submittedQuery, filters: filtersPayload, semantic: !alias && allowSemantic && semanticEnabled }),
     });
     const found = await response.json();
     if (task.signal.aborted || submittedQuery !== query) return;
@@ -485,11 +499,10 @@ async function search(allowSemantic, restore = false) {
     const suggested = first && !query && !Object.values(filterValues).some(Boolean) && found.results.find((entry) =>
       entry.id === demo || keyAsset(entry.asset).toLowerCase() === demo.toLowerCase()
     );
-    const next = current || suggested || found.results[0];
+    const next = current || (prefs.has('asset') && suggested);
     if (!restore && !current) listScroll = 0;
-    drawResults();
     await choose(next?.id, { restore: Boolean(restore && selectedId === next?.id) });
-    if (suggested && !restore) {
+    if (suggested && next && !restore) {
       const row = $('results').querySelector('[aria-current="true"]');
       if (row && row.offsetTop - $('results').offsetTop >= $('results').clientHeight) {
         row.scrollIntoView({ block: 'nearest' });
@@ -533,7 +546,8 @@ function evidenceTitle(evidence) {
   const timed = isTime(point.seconds);
   const suffix = timed ? time(point.seconds) : kind === 'timeseries' || kind === 'image' ? '' : text('openVideo');
   return [optionLabel('test', run?.test_type || point.test_type || ''),
-    run?.extra_kind || run?.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run?.condition || point.condition || ''), kind ? frameType(evidence) : text('missingCitation'),
+    run ? publishedCondition(run, detail.s) : optionLabel('condition', point.condition || ''),
+    text('seed') + ' ' + (run?.seed ?? point.seed ?? '—'), kind ? frameType(evidence) : text('missingCitation'),
     kind || timed ? suffix : ''].filter(Boolean).join(' · ');
 }
 function defaultEvidence(row) {
@@ -570,16 +584,13 @@ function defaultEvidence(row) {
     groups.find((group) => group.length > 1) || available);
 }
 function defaultPair() {
-  const refs = [...opinionEvidence(detail), ...teamEvidence(detail)].filter((item) => item.kind);
-  const activeRun = activeEvidence?.run?.run_id;
-  for (const runId of activeRun ? [activeRun] : new Set(refs.map((item) => item.point.run_id))) {
-    const same = refs.filter((item) => item.point.run_id === runId);
-    const first = activeEvidence ?? same.find((item) => item.kind === 'collision') ?? same[0];
-    const second = same.find((item) => item.owner !== first?.owner && item.kind === 'visual') ??
-      same.find((item) => item.owner !== first?.owner);
-    if (first && second) return [first, second];
-  }
-  return [];
+  if (!activeEvidence?.kind) return [];
+  const same = [...opinionEvidence(detail), ...teamEvidence(detail)].filter(item =>
+    item.point.run_id === activeEvidence.point.run_id && item.owner !== activeEvidence.owner &&
+    comparableEvidence(activeEvidence, item) && matchesEvidence(item, matching, effective('channel'),
+      effective('evidence') === 'timed', (effective('scope') === 'cited' || matching?.citation_only) && !readingRelated));
+  const second = same.find(item => item.kind === 'visual') ?? same[0];
+  return second ? [activeEvidence, second] : [];
 }
 const publication = (row) => row?.publication_token ?? JSON.stringify([
   row?.s?.round_id, row?.s?.asset_hash, row?.s?.opinions, row?.s?.runs, row?.team,
@@ -605,12 +616,13 @@ async function choose(id, { navigate = false, restore = false } = {}) {
   removeMedia();
   drawResults();
   drawDetail();
-  if (!id) return;
+  if (!id) { $('detail').setAttribute('aria-busy', 'false'); return; }
   const task = detailTask = new AbortController();
   $('detail').setAttribute('aria-busy', 'true');
   try {
     const next = await loadDetail(id, task.signal);
     if (task.signal.aborted) return;
+    if (next?.id !== id) throw Error();
     detail = next;
     matching = (readingRelated ? searchResult?.related : searchResult?.results)?.find((entry) => entry.id === id);
     if (restore && before && publication(before) !== publication(next)) {
@@ -669,7 +681,7 @@ function matchContext() {
 }
 function runLabel(run) {
   if (!run) return '';
-  return [optionLabel('test', run.test_type), run.extra_kind || run.test_type === 'joint' ? conditionCaption(run) : optionLabel('condition', run.condition), text('seed') + ' ' + run.seed].join('  /  ');
+  return [optionLabel('test', run.test_type), publishedCondition(run, detail.s), text('seed') + ' ' + (run.seed ?? '—')].join('  /  ');
 }
 function attachEvidence(host, evidence) {
   if (!evidence) {
@@ -758,12 +770,16 @@ function evidenceButtons(host, entries) {
     pin.setAttribute('aria-label', text(index < 0 ? 'chooseCompare' : 'removeCompare') + ' · ' + button.textContent);
     pin.setAttribute('aria-pressed', String(index >= 0));
     pin.title = pin.getAttribute('aria-label');
-    pin.disabled = !evidence.kind || (pins.length >= 2 && index < 0);
+    const mismatch = pins.length === 1 && index < 0 && !comparableEvidence(pins[0], evidence);
+    pin.disabled = !evidence.kind || mismatch || (pins.length >= 2 && index < 0);
+    if (mismatch) pin.title = text('pairMismatch');
     pin.onclick = () => {
       if (index >= 0) pins.splice(index, 1);
       else pins.push(evidence);
+      const scroll = $('detail-panel').scrollTop;
       drawPanel();
-      const replacement = [...host.closest('.detail, .comparison')?.querySelectorAll('.pin') ?? []].find(
+      $('detail-panel').scrollTop = scroll;
+      const replacement = [...$('detail-panel').querySelectorAll('.pin')].find(
         (candidate) => candidate.dataset.evidence === key
       );
       replacement?.focus({ preventScroll: true });
@@ -785,7 +801,9 @@ function reasonMarkup(reasons) {
   return reasons?.length ? '<div class="reason-list" aria-label="' + label('reasons') + '">' +
     reasons.map((reason) => {
       const [test, condition] = reason.split(':');
-      return '<span>' + esc(optionLabel('test', test) + (condition ? ' · ' + optionLabel('condition', condition) : '')) + '</span>';
+      const run = detail.s.runs.find(r => r.test_type === test && r.condition === condition);
+      const caption = run ? publishedCondition(run, detail.s) : optionLabel('condition', condition);
+      return '<span>' + esc(optionLabel('test', test) + (condition ? ' · ' + caption : '')) + '</span>';
     }).join('') + '</div>' : '';
 }
 function pinControls() {
@@ -865,8 +883,12 @@ function drawTeam(host) {
 }
 function shownValue(run, key) {
   const value = run.metrics?.[key];
-  if (value === null || value === undefined || value === '') return text('metricNone');
-  if (key === 'success' && run.status === 'completed') return text(Number(value) === 1 ? 'pickSuccess' : 'pickFail');
+  if (value == null || (typeof value === 'string' && !value.trim()) ||
+      (typeof value === 'number' && !Number.isFinite(value))) return text('metricNone');
+  if (key === 'success' && run.status === 'completed') {
+    if (![0, 1, '0', '1', true, false].includes(value)) return text('metricNone');
+    return text(Number(value) === 1 ? 'pickSuccess' : 'pickFail');
+  }
   if (typeof value !== 'number') return String(value);
   const baseUnit = run.units?.[key];
   const percent = run.extra_kind && key.endsWith('_pct');
@@ -924,11 +946,13 @@ async function recheckEvidence(callback) {
   try {
     const next = await loadDetail(before.id, controller.signal);
     if (detail !== before || selectedId !== before.id || controller.signal.aborted) return;
+    if (next?.id !== before.id) throw Error();
     if (publication(before) !== publication(next)) {
       removeMedia();
       detail = next;
       matching = activeEvidence = null;
       pins = [];
+      metricRun = null;
       attention = 'publicationChanged';
       if (compareOpen) closeCompare();
       else drawDetail();
@@ -946,7 +970,7 @@ function openCompare(items) {
   if (ids.length !== 2 || ids[0] === ids[1]) return;
   recheckEvidence((current) => {
     const renewed = ids.map(current);
-    if (renewed.some((item) => !item?.kind)) return;
+    if (!comparableEvidence(...renewed)) return;
     pins = renewed;
     listScroll = $('results').scrollTop;
     history.pushState({ caseCompare: true }, '', location.href);
@@ -975,7 +999,7 @@ function closeCompare(focus = true) {
   }
 }
 function drawCompare() {
-  if (!compareOpen || !detail || pins.length !== 2) return;
+  if (!compareOpen || !detail || pins.length !== 2 || !comparableEvidence(...pins)) return;
   removeMedia();
   $('search-view').hidden = true;
   // Keep one heading ID and avoid retaining a paused video in the hidden search pane.
@@ -1144,8 +1168,8 @@ if (session) {
 
 const caseRoot=document.querySelector('.workspace');
 const toggleRail=document.createElement('button');
-toggleRail.className='rail-toggle';
-caseRoot.before(toggleRail);
+toggleRail.className='rail-toggle';toggleRail.type='button';
+$('search-form').prepend(toggleRail);
 const railHandle=divider(caseRoot,'검색 목록 너비 조절');
 function localizeRail(){
   railHandle.title=lang==='ko'?'두 번 누르면 기본 너비':'Double-click to reset width';
@@ -1157,6 +1181,10 @@ pane({root:caseRoot,side:caseRoot.querySelector('.rail'),handle:railHandle,toggl
   key:'case-list',min:260,maximum:w=>w*.55,opened:()=>lang==='ko'?'검색 목록 접기':'Hide results',
   closed:()=>lang==='ko'?'검색 목록 펼치기':'Show results'});
 localizeRail();
+onAliasChange(() => {
+  drawResults();
+  if (detail && $('case-heading')) $('case-heading').textContent = assetName(detail.s.asset);
+});
 window.addEventListener('simasset-language-change', () => {
   lang = document.documentElement.lang;
   drawInterface();

@@ -83,7 +83,7 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
       {artifact_id:'video-a',filename:'clip_visual.mp4',artifact_type:'video'}]}],
   };
   const form=render('asset',assignment);
-  const picks=form.children.find(child=>child.cls==='personal-picks');
+  const picks=form.children.find(child=>child.cls==='review-fields').children.find(child=>child.cls==='personal-picks');
   assert.equal(picks.children.length,2);   // heading and hint only
   const scene={run_id:'run-a',artifact_id:'video-a',seconds:7.5};
   assert.equal(form.addScene('incline_slide',scene),true);
@@ -104,7 +104,7 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
   assert.equal(form.children.at(-1).cls,'personal-review-actions');
   assert.equal(form.children.at(-1).children.at(-1).text,'제출 후 다음 미평가로');
   const reopened=render('asset',assignment);
-  assert.equal(reopened.children.find(child=>child.cls==='personal-picks').children.length,3);
+  assert.equal(reopened.children.find(child=>child.cls==='review-fields').children.find(child=>child.cls==='personal-picks').children.length,3);
   const closed=render('asset',{...assignment,closed_at:'2026-12-01'});
   assert.equal(closed.addScene,undefined);
   assert.equal(closed.children.some(item=>item.cls==='personal-review-actions'),false);

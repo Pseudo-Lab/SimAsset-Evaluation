@@ -1,7 +1,12 @@
 // Operator page: roster, round setup and round status. Every write goes through the
 // same server functions as `simasset-review reviewers` and `review-rounds`.
-import {m,setText,attribute,initializeLanguage,dateText} from './i18n.mjs';
+import {m,t,setText,attribute,initializeLanguage,dateText} from './i18n.mjs';
 import {buildRound,defaultTargets,runChoices,roundState} from './ops-model.mjs';
+
+import {displayName,onAliasChange} from './review-layout.mjs';
+import {matchesAsset} from './meeting/ui.mjs';
+import {testLabel} from './view-model.mjs';
+import {searchText} from './unicode.mjs';
 
 const $=selector=>document.querySelector(selector);
 function node(tag,text,className){const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)setText(e,text);return e;}
@@ -48,7 +53,26 @@ function renderRoster(){
     const a=node('td'),b=node('td',row.reviewer_id,'mono'),c=node('td');a.append(use);c.append(name);tr.append(a,b,c);body.append(tr);
   });
   if(!draft.length){const tr=node('tr'),td=ui('td','아직 등록한 평가자가 없습니다. 아래에서 추가해주세요.','hint');td.colSpan=3;tr.append(td);body.append(tr);}
-  table.append(body);root.append(table);
+  const scroll=node('div',undefined,'ops-roster-list');
+  table.append(body);scroll.append(table);
+  if(draft.length>6){
+    const query=node('input'),bar=node('div',undefined,'ops-row'),count=node('span',undefined,'hint');
+    query.type='search';
+    const label=m('평가자 이름·ID 검색');
+    attribute(query,'placeholder',label);attribute(query,'aria-label',label);
+    const filter=()=>{
+      const term=searchText(query.value.trim());
+      let matches=0;
+      draft.forEach((row,i)=>{
+        const visible=searchText(row.name+' '+row.reviewer_id).includes(term);
+        body.rows[i].hidden=!visible;
+        if(visible)matches++;
+      });
+      setText(count,m('검색 결과 {n}건',{n:matches}));
+    };
+    query.oninput=filter;filter();bar.append(query,count);root.append(bar);
+  }
+  root.append(scroll);
   const add=node('div',undefined,'ops-row'),id=node('input'),name=node('input');
   id.placeholder=m('평가자 ID (영문 소문자·숫자)')();id.maxLength=64;name.placeholder=m('표시 이름')();name.maxLength=100;
   attribute(id,'aria-label',m('새 평가자 ID'));attribute(name,'aria-label',m('새 평가자 표시 이름'));
@@ -56,7 +80,7 @@ function renderRoster(){
     const key=id.value.trim();
     if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(key)){notice(m('평가자 ID는 영문 소문자 또는 숫자로 시작하고 영문 소문자·숫자·-·_만 씁니다.'),true);return;}
     if(draft.some(r=>r.reviewer_id===key)){notice(m('이미 있는 평가자 ID입니다.'),true);return;}
-    draft.push({reviewer_id:key,name:name.value.trim(),use:true});notice('');renderRoster();
+    draft.push({reviewer_id:key,name:name.value.trim(),use:true});notice('');renderRoster();$('#roster tbody tr:last-child input:last-of-type')?.focus();
   }));
   root.append(add);
   const actions=node('div',undefined,'ops-actions');
@@ -108,46 +132,74 @@ function builderForm(){
   // 1. Target files
   const targets=node('fieldset',undefined,'ops-fieldset');targets.append(ui('legend','대상 에셋'));
   const bar=node('div',undefined,'ops-row'),search=node('input'),count=node('span',undefined,'hint');
-  search.type='search';search.placeholder=m('에셋 이름 검색')();search.value=s.search;attribute(search,'aria-label',m('에셋 이름 검색'));
+  search.type='search';search.value=s.search;
+  const prompt=m('에셋 이름·별칭·ID 검색');
+  attribute(search,'placeholder',prompt);attribute(search,'aria-label',prompt);
   const list=node('div',undefined,'ops-list');
+  const defaults=defaultTargets(candidates);
+  let visible=[];
   function drawList(){
-    list.replaceChildren();const q=s.search.toLowerCase();
-    candidates.filter(c=>!q||c.asset.toLowerCase().includes(q)).forEach(c=>{
-      const item=check(c.variant_id,selected.has(c.variant_id),s.namespaces.length>1?`${c.asset} · ${c.namespace} · ${c.runs.length}`:`${c.asset} · ${c.runs.length}`);
-      item.querySelector('input').onchange=e=>{e.target.checked?selected.add(c.variant_id):selected.delete(c.variant_id);update();};
+    list.replaceChildren();
+    visible=candidates.filter(c=>matchesAsset(c.asset,s.search,displayName(c.asset)));
+    for(const c of visible){
+      const item=check(c.variant_id,selected.has(c.variant_id),displayName(c.asset));
+      const source=node('small',[c.asset, s.namespaces.length>1 ? c.namespace : '', c.asset_hash?.slice(0,8)]
+        .filter(Boolean).join(' · '));
+      item.querySelector('span').append(source);
+      item.title=[c.asset,c.asset_hash,c.namespace].filter(Boolean).join(' · ');
+      item.append(node('small',m('실행 {n}건',{n:c.runs.length})));
+      item.querySelector('input').onchange=e=>{
+        e.target.checked?selected.add(c.variant_id):selected.delete(c.variant_id);
+        updateCount();update();
+      };
       list.append(item);
-    });
-    setText(count,m('{selected} / {total}개 선택',{selected:selected.size,total:candidates.length}));
+    }
+    if(!visible.length)list.append(ui('p','검색 결과 {n}건','hint',{n:0}));
+    updateCount();
   }
-  search.oninput=()=>{s.search=search.value;drawList();};
-  bar.append(search,
-    button('판정 대상만',()=>{selected=defaultTargets(candidates);drawList();update();}),
-    button('모두 선택',()=>{candidates.forEach(c=>selected.add(c.variant_id));drawList();update();}),
-    button('모두 해제',()=>{selected.clear();drawList();update();}),count);
-  targets.append(bar,list);form.append(targets);
+  function updateCount(){
+    const found=visible.length;
+    setText(count,()=>t('검색 결과 {n}건',{n:found})+' · '+t('전체 선택 {selected} / {total}',{selected:selected.size,total:candidates.length}));
+  }
+  search.oninput=()=>{s.search=search.value;drawList();list.scrollTop=0;};
+  const apply=accept=>{
+    for(const c of visible)accept(c)?selected.add(c.variant_id):selected.delete(c.variant_id);
+    drawList();update();
+  };
+  const bulk=node('div',undefined,'ops-row ops-bulk');
+  bar.append(search,count);
+  bulk.append(node('span',m('표시된 항목'),'ops-label'),
+    button('판정 대상만',()=>apply(c=>defaults.has(c.variant_id))),
+    button('모두 선택',()=>apply(()=>true)),button('모두 해제',()=>apply(()=>false)));
+  targets.append(bar,bulk,list);form.append(targets);
+  const settings=node('div',undefined,'ops-settings');
+  form.append(settings);
+  refreshNames=()=>{if(form.isConnected)drawList();};
   // 2. Runs to pin
   const runs=node('fieldset',undefined,'ops-fieldset');runs.append(ui('legend','포함할 실행'));
   const testRow=node('div',undefined,'ops-checks'),seedRow=node('div',undefined,'ops-checks');
-  testRow.append(ui('span','검사','ops-label'));seedRow.append(ui('span','seed','ops-label'));
-  tests.forEach(x=>{const c=check(x,s.tests.has(x),x);c.querySelector('input').onchange=e=>{e.target.checked?s.tests.add(x):s.tests.delete(x);update();};testRow.append(c);});
+  testRow.append(ui('span','검사','ops-label'));seedRow.append(ui('span','시드','ops-label'));
+  tests.forEach(x=>{const c=check(x,s.tests.has(x),m(testLabel(x)));c.querySelector('input').onchange=e=>{e.target.checked?s.tests.add(x):s.tests.delete(x);update();};testRow.append(c);});
   seeds.forEach(x=>{const c=check(x,s.seeds.has(x),String(x));c.querySelector('input').onchange=e=>{e.target.checked?s.seeds.add(x):s.seeds.delete(x);update();};seedRow.append(c);});
-  runs.append(testRow,seedRow,ui('p','회차를 시작하면 여기서 고른 실행이 근거로 고정됩니다. 나중에 같은 에셋에 등록한 실행은 이 회차에 들어가지 않습니다.','hint'));form.append(runs);
+  runs.append(testRow,seedRow,ui('p','회차를 시작하면 여기서 고른 실행이 근거로 고정됩니다. 나중에 같은 에셋에 등록한 실행은 이 회차에 들어가지 않습니다.','hint'));settings.append(runs);
   // 3. Reviewers
   const people=node('fieldset',undefined,'ops-fieldset');people.append(ui('legend','평가자 배정'));
   const who=node('div',undefined,'ops-checks'),per=node('input');
   state.reviewers.filter(r=>r.active).forEach(r=>{const c=check(r.reviewer_id,s.reviewers.has(r.reviewer_id),`${r.name} (${r.reviewer_id})`);c.querySelector('input').onchange=e=>{e.target.checked?s.reviewers.add(r.reviewer_id):s.reviewers.delete(r.reviewer_id);update();};who.append(c);});
   per.type='number';per.min=1;per.max=20;per.value=s.perAsset;per.oninput=()=>{s.perAsset=Number(per.value);update();};
-  people.append(who,field('에셋당 평가자 수',per),ui('p','고른 평가자를 차례로 돌려 가며 배정해 사람마다 수가 비슷해집니다. 각 에셋의 첫 번째 평가자가 팀 결론을 기록합니다.','hint'));form.append(people);
+  people.append(who,field('에셋당 평가자 수',per),ui('p','고른 평가자를 차례로 돌려 가며 배정해 사람마다 수가 비슷해집니다. 각 에셋의 첫 번째 평가자가 팀 결론을 기록합니다.','hint'));settings.append(people);
   // 4. Round name
   const meta=node('fieldset',undefined,'ops-fieldset');meta.append(ui('legend','회차 정보'));
   const roundId=node('input'),rubric=node('input'),metaRow=node('div',undefined,'ops-row');
   roundId.value=s.roundId;roundId.maxLength=64;roundId.placeholder=m('영문 소문자·숫자·-·_')();roundId.oninput=()=>{s.roundId=roundId.value.trim();update();};
   rubric.value=s.rubric;rubric.maxLength=100;rubric.oninput=()=>{s.rubric=rubric.value;update();};
-  metaRow.append(field('회차 ID',roundId),field('평가 기준 버전',rubric));meta.append(metaRow);form.append(meta);
+  metaRow.append(field('회차 ID',roundId),field('평가 기준 버전',rubric));meta.append(metaRow);settings.prepend(meta);
   // 5. Preview, check, start
   const preview=node('div',undefined,'ops-preview'),actions=node('div',undefined,'ops-actions');
   const checkButton=button('검사',runCheck),start=button('회차 시작',openRound,'primary'),save=button('배정 파일 내려받기',download);
-  actions.append(checkButton,start,save);form.append(preview,actions);
+  const footer=node('div',undefined,'ops-footer');
+  preview.setAttribute('aria-live','polite');
+  actions.append(checkButton,start,save);footer.append(preview,actions);form.append(footer);
   let current=null;
   function update(){
     current=buildRound({roundId:s.roundId,namespaces:s.namespaces,rubric:s.rubric,candidates,selected,tests:[...s.tests],seeds:[...s.seeds],reviewers:[...s.reviewers],perAsset:s.perAsset});
@@ -155,7 +207,13 @@ function builderForm(){
     preview.replaceChildren(ui('p','에셋 {targets}개 · 실행 {runs}건 고정',null,{targets:current.manifest.targets.length,runs:current.runs}));
     const names=Object.fromEntries(state.reviewers.map(r=>[r.reviewer_id,r.name]));
     const load=Object.entries(current.load).map(([id,n])=>`${names[id]||id} ${n}`).join(' · ');
-    if(load)preview.append(ui('p','평가자별 배정 · {load}',null,{load}));
+    if(load){
+      const byReviewer=node('details');
+      byReviewer.open=Boolean(s.showLoad);
+      byReviewer.ontoggle=()=>{if(byReviewer.isConnected)s.showLoad=byReviewer.open;};
+      byReviewer.append(node('summary',()=>t('평가자별 배정')+' · '+Object.keys(current.load).length),node('p',load));
+      preview.append(byReviewer);
+    }
     current.problems.forEach(([key,params])=>preview.append(ui('p',key,'warning',params)));
     current.warnings.forEach(([key,params])=>preview.append(ui('p',key,'hint',params)));
     if(checked)preview.append(ui('p','검사를 통과했습니다. 회차를 시작할 수 있습니다.','ops-ok'));
@@ -200,7 +258,8 @@ function renderRounds(){
       node('td',String(r.targets)),node('td',`${r.submitted} / ${r.assignments}`),node('td',`${r.published} · ${r.decided}`),node('td',people,'ops-people'),actions);
     body.append(tr);
   });
-  table.append(body);root.append(table);
+  const scroll=node('div',undefined,'ops-round-list');
+  table.append(body);scroll.append(table);root.append(scroll);
 }
 async function closeRound(roundId,action,question){
   if(!ask(question))return;
@@ -208,6 +267,9 @@ async function closeRound(roundId,action,question){
   catch(error){notice(error.message,true);}
 }
 
+let refreshNames;
 initializeLanguage();
+onAliasChange(()=>refreshNames?.());
+window.addEventListener('simasset-language-change',()=>refreshNames?.());
 $('#refresh').onclick=()=>{notice('');refresh();};
 refresh();

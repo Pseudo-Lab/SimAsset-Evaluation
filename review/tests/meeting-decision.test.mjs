@@ -77,3 +77,14 @@ test('Drawer shows the recorded team conclusion independently of a draft proposa
   assert.equal(decisionSummary(null, draft, 2).count, 2);
   assert.equal(decisionSummary(null, { text: '', selection: '' }, 0).status, '미확정');
 });
+
+test('team evidence cannot silently switch publication, file channel, condition or seed',()=>{
+  const ref = {...point,channel:'video',seed:7};
+  const decision = {reviewer:'C', details:{evidence:[ref]}};
+  const entries=details=>teamCitations(shared,{...decision,details:{...decision.details,...details}},label);
+  assert.equal(entries({}).length,1);
+  for(const change of [{seed:0},{test_type:'drop'},{condition:'base'},{channel:'asset'},{filename:'other'}])
+    assert.deepEqual(entries({evidence:[{...ref,...change}]}),[]);
+  assert.deepEqual(entries({round_id:'different'}),[]);
+  assert.deepEqual(entries({asset_hash:'different'}),[]);
+});

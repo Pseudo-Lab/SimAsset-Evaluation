@@ -73,7 +73,9 @@ def test_old_reads_filters_evidence_and_grafana_are_safe_after_close(database,cl
             close_round(database, manifest['round_id'])
             configure(database, None)
         assert run['variant_id'] in client.get('/api/review-visibility').json()['protected_variants']
-        for url in (run_path,variant,'/api/assets','/api/runs?offset=0','/api/runs?asset='+run['asset']):
+        groups = client.get('/api/asset-index').json()['groups']
+        assert [g['reviewed'] for g in groups if g['variant_id'] == run['variant_id']] == [None]
+        for url in (run_path,variant,'/api/assets','/api/asset-index','/api/asset-index/search','/api/runs?variant_id='+run['variant_id'],'/api/runs?offset=0','/api/runs?asset='+run['asset']):
             response = client.get(url)
             assert response.status_code==200 and response.headers['cache-control']=='no-store'
             assert all(marker not in response.text for marker in (secret,'실행 원문 표식','대표 원문 표식',

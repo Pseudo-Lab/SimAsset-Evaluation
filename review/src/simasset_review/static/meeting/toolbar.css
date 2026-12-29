@@ -79,3 +79,23 @@ header.app-header #meetingTools>div {right:-70px; width:min(310px,85vw)}
 #desk #info button.topic-link {min-width:28px;display:inline-grid;place-items:center}
 #info .topic-link svg {width:16px;height:16px}
 #desk #heading #progress button:focus-visible, header.app-header :focus-visible {outline:2px solid var(--green);outline-offset:1px}
+
+/* Leave room for the sample at the playhead above the decision drawer. */
+@media(min-width:1100px) and (max-height:920px){
+  #desk #center .metric-strip {margin-top:3px;padding-block:4px;}
+  #desk #center .measurement-details summary {padding-block:2px;}
+  .presenting #desk.meeting #center #stage .stage:not(.single):not(:fullscreen) figure {
+    max-height:clamp(212px,calc(62dvh - 196px),40dvh);
+  }
+  .presenting #desk.meeting #center .meeting-video:not(:fullscreen) {
+    max-height:clamp(190px,calc(76dvh - 335px),40dvh);
+  }
+  .presenting #comparison .meeting-compare {margin-block:2px;}
+  .presenting #comparison .meeting-readings {gap:2px 12px;padding-block:3px;margin-top:0;}
+  .presenting #comparison .meeting-pane-head {min-height:30px;padding-bottom:2px;}
+  .presenting #comparison .meeting-plot {height:clamp(100px,14dvh,146px);}
+}
+#desk .entry b, #desk .op-links button, #desk .team-citation {overflow-wrap:anywhere;}
+#desk #info, #desk #center, #desk #opinionList {scrollbar-gutter:stable;}
+#desk #info {scroll-padding-top:52px;}
+#meetingTools > div {max-height:calc(100dvh - 72px);overflow:auto;}

@@ -38,6 +38,7 @@ class SearchRequest(BaseModel):
     query: str = Field("", max_length=400)
     filters: dict[str, str] = Field(default_factory=dict)
     semantic: bool = False
+    compact: bool = False
 
     @field_validator("filters")
     @classmethod
@@ -85,7 +86,11 @@ def register(app, source, state, *, static_path="/static"):
     @app.post(BASE)
     def query(data: SearchRequest, request: Request):
         check = source.scope(request) if source.mode == "database" else None
-        rows = source.read(request, initial_scope=check) if check is not None else source.read(request)
+        initial = data.compact and not data.query.strip() and not data.filters
+        if check is not None:
+            rows = source.read(request, initial_scope=check, include_metrics=not initial)
+        else:
+            rows = source.read(request)
         lookup = by_id(rows)
         status = "disabled"
 
@@ -105,6 +110,11 @@ def register(app, source, state, *, static_path="/static"):
             item.update(asset=row["s"]["asset"], outcomes=row["s"]["outcomes"],
                         team_outcome=(row["team"] or {}).get("outcome", "pending"),
                         thumbnail_url=source.thumbnail(row, item))
+            if initial:
+                # Keep the values used for navigation and evidence matching. Empty filters carry no context.
+                for key in tuple(item):
+                    if key not in {"id", "asset", "team_outcome", "opinions", "thumbnail_url", "outcomes"} and not item[key]:
+                        del item[key]
         roster = {o["reviewer_id"]: o["reviewer_name"] for row in rows for o in row["s"]["opinions"]}
         return {**payload, "visibility_token": visibility_token(check), "total_assets": len(rows), "semantic_status": status,
                 "reviewers": [{"id": k, "name": v} for k, v in sorted(roster.items(), key=lambda x: x[1])]}

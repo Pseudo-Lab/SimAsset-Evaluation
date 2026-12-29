@@ -112,3 +112,41 @@ test('Do not convert absent measurements into zeros or draw a trace with wrong u
     [0, null]
   );
 });
+
+test('published joint labels use the matching hash, retain zero and leave source rows unchanged', async () => {
+  const {publishedCondition} = await import('../src/simasset_review/static/execution-labels.mjs');
+  const hash = '8a806b95d8bd4043372a227b00f0ab1c07608ef7678bbf0f12d5849640860435';
+  const row = Object.freeze({test_type:'joint',condition:'rail_high_contact',
+    joint_target:{joint:'rail',side:'high',unit:'mm',start:0,goal:0}});
+  assert.equal(publishedCondition(row,{asset_hash:hash},'ko'),'서랍 닫힌 위치 유지 · 충돌 켬');
+  assert.equal(publishedCondition({...row,asset_version:'other'},{asset_hash:hash},'ko'),'rail · 위치 유지 · 충돌 켬');
+  assert.equal(publishedCondition(row,{asset_hash:'unknown'},'ko'),'rail · 위치 유지 · 충돌 켬');
+  assert.equal(publishedCondition({...row,joint_target:undefined},{},'ko'),'rail 상한 · 충돌 켬');
+  assert.equal(row.asset_version,undefined);
+});
+
+test('a fallback preview needs actual video files, and duplicate references cannot select media', () => {
+  const {shared, run, detail} = sample();
+  shared.scenes=[];
+  const pair={...run,run_id:'pair',artifacts:[...run.artifacts,
+    {...run.artifacts[0],filename:'clip_collision.mp4',artifact_id:'c'}]};
+  shared.runs.push(pair);
+  assert.equal(preferredRun(shared),pair);
+  run.artifacts.push({...run.artifacts[0]});
+  assert.throws(()=>checkedRun(shared,shared,'v',run,detail));
+});
+
+test('cohort values must match the selected asset, test, condition, hash and seed on both axes',async()=>{
+  const {matchesCohort}=await import('../src/simasset_review/static/meeting/evidence.mjs');
+  const {run}=sample();
+  const anchor={run_id:'r',variant_id:'v',asset_version:'hash',seed:0};
+  const data={run_id:'r',scope:{...run},seeds:[anchor],assets:[anchor]};
+  const check=input=>matchesCohort(input,run,'v','hash');
+  assert.equal(check(data),true);
+  for(const override of [{seed:null},{test_type:'drop'},{condition:'other'},{common_hash:'different'}])
+    assert.equal(check({...data,scope:{...run,...override}}),false);
+  for(const axis of ['assets','seeds']){
+    assert.equal(check({...data,[axis]:[anchor,anchor]}),false);
+    assert.equal(check({...data,[axis]:[{...anchor,asset_version:'other'}]}),false);
+  }
+});

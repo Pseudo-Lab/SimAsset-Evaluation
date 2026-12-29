@@ -25,3 +25,9 @@ test('no invented boolean median or invented value on an empty axis',()=>{
   data.seeds=[];
   assert.equal(summarize(data,'seeds','measurement').current,null);
 });
+
+test('bad boolean samples never become a negative outcome in the valid denominator',()=>{
+  const result=summarize(dataset('bool',[[0],[1],[2],[null],[NaN]]),'assets','measurement');
+  assert.deepEqual(result.values,[0,1]);
+  assert.deepEqual(result.omitted,{invalid:3});
+});

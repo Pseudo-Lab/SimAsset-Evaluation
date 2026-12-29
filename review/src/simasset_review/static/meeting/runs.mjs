@@ -2,16 +2,16 @@ import { mountRunPlayer } from './run-player.mjs';
 import { comparisonTable } from './run-table.mjs';
 export { repetition } from './run-table.mjs';
 import { isExtra } from '../extra-review.mjs';
-import { conditionLabel } from '../view-model.mjs';
-import { t } from '../i18n.mjs';
+import { sameTestSeed } from '../view-model.mjs';
+import { conditionCaption } from '../execution-labels.mjs';
 const words = (ko, en) => (document.documentElement.lang === 'en' ? en : ko);
 export const alternatives = (runs, run) =>
   runs.filter(
     (r) =>
       !isExtra(run) && !isExtra(r) &&
       r.run_id !== run.run_id &&
-      r.test_type === run.test_type &&
-      r.seed === run.seed &&
+      sameTestSeed(r, run) &&
+      Boolean(r.condition && run.condition) &&
       r.condition !== run.condition,
   );
 export function matchingEvents(left, right) {
@@ -43,7 +43,7 @@ export function physicsInfo(host, columns) {
   host.append(details);
 }
 export function mountRuns(root, first, others, load, signal, resume) {
-  const option = (r) => t(conditionLabel(r.condition)) + ' · ' + words('시드 ', 'Seed ') + r.seed;
+  const option = (r) => conditionCaption(r) + ' · ' + words('시드 ', 'Seed ') + r.seed;
   root.innerHTML =
     '<div class="run-tools"><strong></strong><select aria-label="' +
     words('비교할 실행', 'Other run') +
@@ -71,7 +71,8 @@ export function mountRuns(root, first, others, load, signal, resume) {
     try {
       const column = await load(selected);
       if (signal.aborted || generation !== seq) return;
-      if (column.id !== selected.run_id || column.run.run_id !== selected.run_id) throw Error();
+      if (column.id !== selected.run_id || column.run.run_id !== selected.run_id ||
+          !alternatives([column.run], first.run).length || column.run.condition !== selected.condition) throw Error();
       const columns = [first, column];
       body.replaceChildren();
       const add = (tag, cls) => {

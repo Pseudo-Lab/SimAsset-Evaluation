@@ -1,4 +1,12 @@
 {
+  "jointActions": {
+    "8a806b95d8bd4043372a227b00f0ab1c07608ef7678bbf0f12d5849640860435": {
+      "rail": {"kind": "drawer", "closed_side": "high"}
+    },
+    "ebffd6180be49370a777664497929e31ef317ec00e606437602761537ac343a7": {
+      "DrawerSlide": {"kind": "drawer", "closed_side": "low"}
+    }
+  },
   "names": {
     "libero_white_bowl_sim": "흰 그릇",
     "libero_red_bowl_sim": "빨간 그릇",

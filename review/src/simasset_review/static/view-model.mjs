@@ -1,5 +1,6 @@
 // Pure presentation rules shared by the browser and regression tests.
 import {extraKind,extraMetrics} from './extra-review.mjs';
+import {matchesAsset} from './meeting/ui.mjs';
 import {searchText} from './unicode.mjs';
 export const originLabel = {team_shared:'팀 공유 결과',local_reproduction:'로컬 재현 결과',fixture:'기능 시험 데이터'};
 export const outcomes = {pass:'통과',fail:'불통과',inconclusive:'보류'};
@@ -34,7 +35,7 @@ export function filterRuns(runs,{asset='',test='',version='',origin='',seed='',d
   return runs.filter(r=>(!asset || r.asset===asset) && (!test || r.test_type===test)
     && (!version || versionKey(r)===version) && (!origin || r.origin===origin) && (seed==='' || String(r.seed)===String(seed))
     && (queue!=='unreviewed' || (!r.judgments_hidden && r.judgments===0)) && (queue!=='error' || r.execution_status==='error')
-    && (!query || searchText([r.asset,displayName(r.asset),r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed} 시드 ${r.seed} 시드${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
+    && (!query || matchesAsset(r.asset,query,displayName(r.asset)) || searchText([r.asset,displayName(r.asset),r.test_type,testLabel(r.test_type),aliases[r.test_type],r.condition,conditionLabel(r.condition),aliases[r.condition],r.source_run_id,r.run_id,`seed ${r.seed} seed${r.seed} 시드 ${r.seed} 시드${r.seed}`,engineNames[knownEngine(r)],...executionSettings(r)].join(' ')).includes(query)));
 }
 // Page requests browse the list without changing the selected detail.
 export function statsRuns(runs,view,namespace){
@@ -67,7 +68,7 @@ export function assetRows(runs,judgments=new Map(),{namespace='',queue='target',
     return {...r,superseded:supersededAsset(r.asset,names),judgments_hidden:hidden,
       judgment:!hidden && verdict?.outcome?verdict:null};
   })
-    .filter(r=>(queue==='all' || !r.superseded) && (queue!=='unreviewed' || (!r.judgments_hidden && !r.judgment)) && (!query || searchText(r.asset).includes(query) || searchText(displayName(r.asset)).includes(query)))
+    .filter(r=>(queue==='all' || !r.superseded) && (queue!=='unreviewed' || (!r.judgments_hidden && !r.judgment)) && (!query || matchesAsset(r.asset,query,displayName(r.asset))))
     .sort((a,b)=>a.asset.localeCompare(b.asset) || String(a.asset_version).localeCompare(String(b.asset_version)));
 }
 export function seriesSegments(points,key) {
@@ -92,7 +93,8 @@ export function keyMetrics(run) {
   }[run.test_type] || [['peak_pen','최대 관통 깊이','mm',1000],['mass_kg','질량','kg',1],['motion_mode','운동 모드','',1]];
   return keys.map(([key,label,unit,scale])=>{
     const m=run.metrics.find(m=>m.metric_name===key);
-    const value=m?.valid ? (m.metric_value===null ? m.metric_text : m.metric_value*scale) : null;
+    const value=!m?.valid ? null : Number.isFinite(m.metric_value) ? m.metric_value*scale
+      : m.metric_value==null && m.metric_text?.trim() ? m.metric_text : null;
     return {key,label,unit:value===null?'':unit,value,reason:m?.invalid_reason||'미측정'};
   });
 }
@@ -172,4 +174,14 @@ export function inspectionValue({key,value}){
   if(key==='settle_class'&&value==='still')return '정지 상태';
   if(typeof value==='number'&&value>0&&value<0.001)return '0.001 미만';
   return format(value,4);
+}
+
+// Both views supply runs from a single published asset. Reject absent seeds and
+// contradictory recorded metadata instead of treating two missing fields as a match.
+export function sameTestSeed(a,b){
+  return Boolean(a?.run_id && b?.run_id && a.test_type && a.test_type===b.test_type &&
+    Number.isSafeInteger(a.seed) && a.seed===b.seed &&
+    ['variant_id','asset_version','common_hash','protocol_version','source_namespace','simulator_version']
+      .every(key=>(a[key]??null)===(b[key]??null)) &&
+    executionSettings(a).every((v,i)=>v===executionSettings(b)[i]) && extraKind(a)===extraKind(b));
 }
