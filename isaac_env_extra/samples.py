@@ -106,6 +106,19 @@ def jar(path, sunk=0.0):
     st.Save()
 
 
+def tray(path, swapped=False):
+    """본체 관성을 적은 납작한 통. swapped: 최소축과 중간축의 값을 바꿔 적어 최소축 회전이 뒤집혀야 하는 파일."""
+    st, (x, y, z), mass = _new(path), (0.16, 0.10, 0.04), 0.6
+    body = _part(st, "base", (0, 0, 0.02), [((0, 0, 0), (x, y, z))], mass)
+    _part(st, "lid", (0, 0, 0.0455), [((0, 0, 0), (x, y, 0.01))], 0.1)
+    i = [mass / 12 * v for v in (y * y + z * z, x * x + z * z, x * x + y * y)]
+    api = UsdPhysics.MassAPI(body.GetPrim())
+    api.CreateDiagonalInertiaAttr(Gf.Vec3f(*([i[1], i[0], i[2]] if swapped else i)))
+    api.CreatePrincipalAxesAttr(Gf.Quatf(1, 0, 0, 0))
+    api.CreateCenterOfMassAttr(Gf.Vec3f(0, 0, 0))
+    st.Save()
+
+
 def cloth(path, n=20, size=0.4):
     st = _new(path)
     g = np.linspace(-size / 2, size / 2, n + 1)
@@ -140,19 +153,21 @@ def sponge(path, size=(0.12, 0.08, 0.04), n=6, open_top=False):
     st.Save()
 
 
-CSV = """asset_id,usd_path,kind,mesh_prim,youngs_pa,poisson,density,thickness_m,friction,note
-drawer,drawer.usda,parts,,,,,,,정상 서랍
-drawer_blocked,drawer_blocked.usda,parts,,,,,,,60 mm 앞이 막힌 서랍
-drawer_shifted,drawer_shifted.usda,parts,,,,,,,관절 위치가 30 mm 어긋난 서랍
-bucket,bucket.usda,parts,,,,,,,손잡이에 충돌 형상 없음
-bucket_unlimited,bucket_unlimited.usda,parts,,,,,,,손잡이 각도 한계 없음
-jar,jar.usda,parts,,,,,,,뚜껑이 얹힌 통
-drawer_open,drawer_open.usda,parts,,,,,,,50 mm 열린 채 저장된 서랍
-bucket_stiff,bucket_stiff.usda,parts,,,,,,,손잡이 관절 마찰이 큼
-jar_sunk,jar_sunk.usda,parts,,,,,,,뚜껑이 몸통에 3 mm 박힌 통
-chain,chain.usda,parts,,,,,,,토막을 이은 호스
-cloth,cloth.usda,surface,,1e6,0.3,300,0.002,0.5,천
-sponge,sponge.usda,volume,,2e4,0.3,100,,0.6,스펀지
+CSV = """asset_id,usd_path,kind,mesh_prim,youngs_pa,poisson,density,thickness_m,friction,spin_body,note
+drawer,drawer.usda,parts,,,,,,,,정상 서랍
+drawer_blocked,drawer_blocked.usda,parts,,,,,,,,60 mm 앞이 막힌 서랍
+drawer_shifted,drawer_shifted.usda,parts,,,,,,,,관절 위치가 30 mm 어긋난 서랍
+bucket,bucket.usda,parts,,,,,,,pail,손잡이에 충돌 형상 없음
+bucket_unlimited,bucket_unlimited.usda,parts,,,,,,,,손잡이 각도 한계 없음
+jar,jar.usda,parts,,,,,,,body,뚜껑이 얹힌 통
+drawer_open,drawer_open.usda,parts,,,,,,,,50 mm 열린 채 저장된 서랍
+bucket_stiff,bucket_stiff.usda,parts,,,,,,,,손잡이 관절 마찰이 큼
+jar_sunk,jar_sunk.usda,parts,,,,,,,,뚜껑이 몸통에 3 mm 박힌 통
+chain,chain.usda,parts,,,,,,,,토막을 이은 호스
+cloth,cloth.usda,surface,,1e6,0.3,300,0.002,0.5,,천
+sponge,sponge.usda,volume,,2e4,0.3,100,,0.6,,스펀지
+tray,tray.usda,parts,,,,,,,base,뚜껑이 얹힌 납작한 통. 본체 관성이 맞음
+tray_swapped,tray_swapped.usda,parts,,,,,,,base,본체의 최소·중간 관성을 바꿔 적음
 """
 
 
@@ -169,6 +184,8 @@ def make_all(folder):
     bucket(d / "bucket_stiff.usda", friction=0.5)
     jar(d / "jar_sunk.usda", sunk=0.004)
     chain(d / "chain.usda")
+    tray(d / "tray.usda")
+    tray(d / "tray_swapped.usda", swapped=True)
     cloth(d / "cloth.usda")
     sponge(d / "sponge.usda")
     (d / "assets_extra.csv").write_text(CSV, encoding="utf-8")

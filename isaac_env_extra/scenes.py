@@ -102,9 +102,10 @@ def root_body(js, body_paths, masses):
 
 
 class PartsScene:
-    """여러 부품 에셋의 장면. target 을 주면 관절 검사(그 관절을 끝까지 밀기), 없으면 떨어뜨리기."""
+    """여러 부품 에셋의 장면. target 을 주면 관절 검사(그 관절을 끝까지 밀기), yaw 를 주면 빗면, 없으면 떨어뜨리기."""
+    hidden, ramp, show_floor = (), None, True
 
-    def __init__(self, out, usd_path, cond, rot, dxy, height, target=None):
+    def __init__(self, out, usd_path, cond, rot, dxy, height, target=None, yaw=None):
         st = self.stage = _base(out, cond, gravity=target is None)
         self.path = Path(out)
         op, up = _reference(st, usd_path)
@@ -132,17 +133,66 @@ class PartsScene:
 
         self.upright = usd_poses(st, [self.root])[self.root][1]
         r = np.asarray(rot) @ up
+        if yaw is not None:
+            r = self._ramp_rotation(cond["tests"]["incline"], yaw) @ r
         op.Set(_matrix(r, (0, 0, 0)))
-        z = parts.lowest_z(self.colliders, usd_poses(st, self.bodies))
-        op.Set(_matrix(r, (dxy[0], dxy[1], height - z)))
+        if yaw is None:
+            z = parts.lowest_z(self.colliders, usd_poses(st, self.bodies))
+            op.Set(_matrix(r, (dxy[0], dxy[1], height - z)))
+        else:
+            op.Set(_matrix(r, self._ramp_position(usd_poses(st, self.bodies), dxy)))
         self.start = usd_poses(st, self.bodies)
         self._start_joints()
         self.target = None
         if target is None:
-            floor(st, cond)
+            floor(st, cond, size=20.0 if yaw is None else 40.0)
         else:
             self._push(*target)
+        if yaw is not None:
+            self._add_ramp()
         st.Save()
+
+    def _ramp_rotation(self, tcfg, yaw_deg):
+        """isaac_env 의 빗면과 같은 순서: 흔들고, 법선 둘레로 돌리고, 빗면에 눕힘."""
+        th, yaw = np.radians(tcfg["angle_deg"]) / 2, np.radians(yaw_deg) / 2
+        self.ramp = tcfg
+        return parts.quat_to_mat([np.cos(th), 0, np.sin(th), 0]) @ parts.quat_to_mat([np.cos(yaw), 0, 0, np.sin(yaw)])
+
+    def _ramp_position(self, poses, dpos):
+        """isaac_env tests_isaac/incline.py start_on_ramp 와 같은 규칙. 부품 전체를 한 덩어리로 보고 놓습니다."""
+        from tests_isaac.incline import START_DEFAULTS, slope_axes
+        c = {**START_DEFAULTS, **self.ramp.get("start", {})}
+        d, n = slope_axes(np.radians(self.ramp["angle_deg"]))
+        along, height, side = [], [], []
+        for b, cs in self.colliders.items():
+            for pts, rad in cs:
+                w = poses[b][0] + pts @ poses[b][1].T
+                along += [(w @ d).min() - rad, (w @ d).max() + rad]
+                height.append((w @ n).min() - rad)
+                side += [w[:, 1].min() - rad, w[:, 1].max() + rad]
+        length = max(along) - min(along)
+        travel_max = self.ramp["ramp"]["length_m"] - length - c["start_margin_m"]
+        if travel_max <= 0:
+            raise ValueError("에셋이 빗면보다 깁니다")
+        want = max(c["travel_min_m"], c["travel_body_mult"] * length)
+        travel = min(want, travel_max)
+        self.ramp_start = dict(travel_m=float(travel), body_len_slope_mm=float(length * 1000),
+                               travel_clamped=bool(want > travel_max))
+        return ((-travel - max(along) + dpos[0]) * d + (c["start_gap_m"] - min(height)) * n
+                + np.array([0, dpos[1] - (max(side) + min(side)) / 2, 0]))
+
+    def _add_ramp(self):
+        from tests_isaac.incline import ramp_pose
+        center, quat, size = ramp_pose(self.ramp)
+        c = UsdGeom.Cube.Define(self.stage, "/World/Ramp")
+        c.CreateSizeAttr(1.0)
+        c.CreateExtentAttr([(-0.5,) * 3, (0.5,) * 3])
+        c.AddTranslateOp().Set(Gf.Vec3d(*map(float, center)))
+        c.AddOrientOp().Set(Gf.Quatf(float(quat[0]), *map(float, quat[1:])))
+        c.AddScaleOp().Set(Gf.Vec3f(*map(float, size)))
+        UsdPhysics.CollisionAPI.Apply(c.GetPrim())
+        UsdShade.MaterialBindingAPI.Apply(c.GetPrim()).Bind(
+            UsdShade.Material(self.stage.GetPrimAtPath("/World/FloorMaterial")), UsdShade.Tokens.weakerThanDescendants, "physics")
 
     def _start_joints(self):
         """파일에서 이미 열려 있는 관절의 위치를 엔진에 알려 줍니다.
@@ -209,6 +259,73 @@ class PartsScene:
                                    unit=j.unit)
         if self.target is None:
             raise ValueError(f"움직이는 관절이 아닙니다: {name}")
+
+
+class SpinScene:
+    """본체 하나만 남기고 무중력에서 돌리는 장면. 규칙은 isaac_env 의 회전 검사와 같습니다 (common/spin_math.py).
+
+    부품을 모두 두면 얹힌 부품이 원심력으로 날아가 축 이탈이 관성 때문인지 알 수 없습니다. 나머지 부품과 관절은 끕니다.
+    """
+    released, joints, joint_state_added, target, ramp, show_floor = (), (), (), None, None, False
+
+    def __init__(self, out, usd_path, cond, body_name, condition, seed):
+        from common.spin_math import (CONDITIONS, authored_inertia, combine, compare_declared, role_and_expectation,
+                                      spin_start, usd_solids)
+        tcfg, k = cond["tests"]["spin"], CONDITIONS.index(condition)
+        st = self.stage = _base(out, cond, gravity=False)
+        self.path = Path(out)
+        op, up = _reference(st, usd_path)
+        op.Set(_matrix(up, (0, 0, 0)))
+        every = [str(b.GetPath()) for b in parts.bodies(st, ASSET)]
+        picked = [b for b in every if b.rsplit("/", 1)[-1] == body_name]
+        if len(picked) != 1:
+            raise ValueError(f"spin_body '{body_name}' 와 이름이 같은 부품이 {len(picked)}개입니다. 있는 부품: "
+                             + ", ".join(b.rsplit("/", 1)[-1] for b in every))
+        self.root = picked[0]
+        if any(b != self.root and (b.startswith(self.root + "/") or self.root.startswith(b + "/")) for b in every):
+            raise ValueError("본체와 다른 부품이 서로의 하위에 있어 본체만 남길 수 없습니다")
+        self.hidden = tuple(b for b in every if b != self.root)
+        off = [str(p.GetPath()) for p in Usd.PrimRange(st.GetPrimAtPath(ASSET)) if p.IsA(UsdPhysics.Joint)]
+        for path in [*off, *self.hidden]:                # 경로로 모아 두고 끔. 부모를 끄면 아래 prim 은 사라짐
+            if st.GetPrimAtPath(path):
+                st.GetPrimAtPath(path).SetActive(False)
+        self.bodies = [self.root]
+        body = st.GetPrimAtPath(self.root)
+        # 본체 좌표가 세상 좌표와 나란히 시작하게 돌립니다 (MuJoCo 회전 검사와 같음)
+        r = usd_poses(st, self.bodies)[self.root][1].T @ up
+        op.Set(_matrix(r, (0, 0, 0)))
+        self.colliders = parts.body_colliders(st, self.bodies, ASSET)
+        solids = usd_solids(st, body, [p for p in Usd.PrimRange(body) if p.HasAPI(UsdPhysics.CollisionAPI)])
+        geo, mass_api = combine(solids), UsdPhysics.MassAPI(body)
+        declared = authored_inertia(body)
+        mass, com = mass_api.GetMassAttr().Get(), mass_api.GetCenterOfMassAttr().Get()
+        self.com_local = np.array(com, float) if com is not None and np.all(np.isfinite(com)) else geo["com"]
+        self.axis = geo["axes"][:, k]
+        role, expected = role_and_expectation(geo["moments"], k, tcfg["degenerate_pct"])
+        self.omega, dxy, perturb = spin_start(self.axis, seed, tcfg, cond["common"]["perturb"])
+        r_max = max(float(np.linalg.norm(p - self.com_local, axis=1).max()) + rad for p, rad in self.colliders[self.root])
+        z = tcfg["start_height_m"]
+        z += max(0.0, r_max + tcfg["min_floor_clearance_m"] - z - self.com_local[2])
+        here = usd_poses(st, self.bodies)[self.root][0]
+        op.Set(_matrix(r, np.array([*dxy, z]) - here))
+        self.start = usd_poses(st, self.bodies)
+        self.upright = self.start[self.root][1]
+        UsdPhysics.RigidBodyAPI(body).CreateAngularVelocityAttr(Gf.Vec3f(*map(float, np.degrees(self.omega))))
+        UsdPhysics.RigidBodyAPI(body).CreateVelocityAttr(Gf.Vec3f(0, 0, 0))
+        body.AddAppliedSchema("PhysxRigidBodyAPI")
+        for name, kind, value in (("angularDamping", Sdf.ValueTypeNames.Float, float(tcfg["angular_damping"])),
+                                  ("linearDamping", Sdf.ValueTypeNames.Float, 0.0),
+                                  ("sleepThreshold", Sdf.ValueTypeNames.Float, 0.0),
+                                  ("enableGyroscopicForces", Sdf.ValueTypeNames.Bool, bool(tcfg["gyroscopic_forces"]))):
+            body.CreateAttribute(f"physxRigidBody:{name}", kind).Set(value)
+        off, ratio = compare_declared(geo, declared, k, float(mass)) if mass else (float("nan"), float("nan"))
+        number = lambda v: float(v) if np.isfinite(v) else None   # noqa: E731
+        self.info = dict(spin_body=body_name, hidden_parts=[b.rsplit("/", 1)[-1] for b in self.hidden],
+                         omega_rev_s=float(tcfg["omega_rev_s"]), axis_role=role, expected_stable=str(expected),
+                         inertia_authored=declared is not None, decl_vs_geom_axis_deg=number(off), inertia_ratio=number(ratio),
+                         com_offset_mm=float(np.linalg.norm(self.com_local - geo["com"]) * 1000),
+                         axis_tilt_deg=perturb["axis_tilt_deg"])
+        st.Save()
 
 
 class SoftScene:
@@ -284,7 +401,7 @@ def _replay_stage(fps, n):
     return st
 
 
-def bake_parts(out, usd_path, scene: PartsScene, frames, fps):
+def bake_parts(out, usd_path, scene, frames, fps):
     """기록한 자세를 애니메이션으로 저장. 물리는 꺼 둡니다."""
     st = _replay_stage(fps, len(frames))
     op, up = _reference(st, usd_path)
@@ -307,8 +424,13 @@ def bake_parts(out, usd_path, scene: PartsScene, frames, fps):
             m[:3, :3] = (parts.quat_to_mat(pose[i, 3:]) * scale).T
             m[3, :3] = pose[i, :3]
             op.Set(Gf.Matrix4d(m.tolist()), f)
-    if scene.target is None:
+    if scene.target is None and scene.show_floor:
         floor(st)
+    if scene.ramp:
+        from replay import static_ramp
+        static_ramp(st, scene.ramp)
+    for b in scene.hidden:                               # 회전 검사에서 뺀 부품은 영상에서도 숨김
+        st.GetPrimAtPath(b).SetActive(False)
     st.Flatten().Export(str(out))                        # 원본 에셋이 없어도 열리게 합침 (질감 이미지는 빠질 수 있음)
 
 

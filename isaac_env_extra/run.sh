@@ -2,7 +2,7 @@
 # 관절체·연체 검사를 Isaac Sim 컨테이너에서 돌립니다 (GPU 인스턴스). 이미지와 권한 방식은 isaac_env/run.sh 와 같습니다.
 #
 #   ACCEPT_EULA=Y bash isaac_env_extra/run.sh --assets-root ~/assets --assets-csv ~/assets_extra.csv --out ~/results_extra
-#   옵션: --assets A,B  --tests settle,drop,joint  --seeds 0  --no-video  --timeout 1800
+#   옵션: --assets A,B  --tests settle,drop,joint (incline, spin 도 됨)  --seeds 0  --no-video  --timeout 1800
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); BASE=$(cd "$HERE/../isaac_env" && pwd)
 ROOT=""; CSV=""; OUT="$PWD/results_extra"; LIST=all; TIMEOUT=1800; EXTRA=(); MOUNT=(); VIDEO=1

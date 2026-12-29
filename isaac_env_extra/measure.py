@@ -67,6 +67,47 @@ def parts_metrics(scene, t, rows, settled_at, status):
     return out, js
 
 
+def ramp_metrics(scene, t, rows):
+    """빗면. 접촉 없이 자세만 보고 잽니다. 밑판(가장 무거운 부품 등)의 충돌 형상이 기준입니다."""
+    from tests_isaac.incline import slope_axes
+    d, n = slope_axes(np.radians(scene.ramp["angle_deg"]))
+    cs, root = scene.colliders[scene.root] or [(np.zeros((1, 3)), 0.0)], scene.root
+    along, tilt, low, deep = [], [], [], 0.0
+    first = scene.start[root]
+    up = first[1].T @ n
+    length = scene.ramp["ramp"]["length_m"]
+    for row in rows:
+        if not finite(row):
+            continue
+        p, r = unpack(row, scene.bodies)[root]
+        w = [(p + pts @ r.T, rad) for pts, rad in cs]
+        along.append(float((p - first[0]) @ d))
+        tilt.append(float(np.degrees(np.arccos(np.clip((r @ up) @ n, -1, 1)))))
+        low.append(min(float(x[:, 2].min()) - rad for x, rad in w))
+        for x, rad in w:                                 # 빗면 판 위에 있는 점만
+            on = (x @ d < 0) & (x @ d > -length)
+            if on.any():
+                deep = max(deep, rad - float((x[on] @ n).min()))
+    if not along:
+        return dict(scene.ramp_start)
+    landed = next((i for i, z in enumerate(low) if z <= 0.002), None)
+    end = len(along) if landed is None else max(landed, 1)
+    return dict(scene.ramp_start, root_slide_mm=max(along[:end]) * 1000, root_max_tilt_on_ramp_deg=max(tilt[:end]),
+                root_reached_floor=landed is not None, floor_time_s=None if landed is None else float(t[landed]),
+                max_ramp_penetration_mm=max(0.0, deep) * 1000)
+
+
+def spin_metrics(scene, t, rows, flag_deg):
+    """본체 회전. 지표 이름과 정의는 isaac_env 의 회전 검사와 같습니다."""
+    from common.spin_math import deviation_metrics
+    axis0 = scene.start[scene.root][1] @ scene.axis
+    dev = [float(np.degrees(np.arccos(np.clip(quat_to_mat(r[0, 3:]) @ scene.axis @ axis0, -1, 1)))) for r in rows if finite(r)]
+    out = dict(scene.info, duration_s=float(t[-1]))
+    if dev:
+        out.update({k: v if np.isfinite(v) else None for k, v, _ in deviation_metrics(t[:len(dev)], dev, flag_deg)})
+    return out
+
+
 def over(pos, j):
     if j.low is None:
         return None
