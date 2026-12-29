@@ -1,0 +1,11 @@
+.confirmed-decision .team-decision-history { margin:8px 0; padding:0; border:0; }
+.confirmed-decision .history p { font-size:13px; line-height:1.55; }
+.confirmed-decision .history p.hint, .confirmed-decision small { color:var(--muted); font-size:12px; }
+.confirmed-decision details,.review-guide { border-block-start:1px solid var(--border); padding-top:8px; margin-top:10px; }
+.confirmed-decision summary,.review-guide summary { cursor:pointer; font-size:13px; font-weight:600; }
+.review-guide strong { display:block; font-size:12px; margin:10px 0 4px; }
+.personal-review-actions:has(.save-only) { display:flex; flex-wrap:wrap; gap:6px; }
+.personal-review-actions .save-only { flex:auto; }
+.personal-review-actions .save-only + .primary { flex:2 auto; width:auto; }
+.personal-review-actions .draft-state { flex-basis:100%; }
+.verdict-column .asset-return { align-self:start; }

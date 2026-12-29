@@ -1,62 +1,93 @@
 import { btn, esc, icon } from './ui.mjs';
 import { heightDifference, tracePath } from './metrics.mjs';
+import {
+  evidenceTicks,
+  label,
+  markSource,
+  segmentControls,
+  stepLabels,
+  stepTime,
+  teamMarks,
+  zoomControls,
+} from './player.mjs';
+import { measurementDetails, evidenceCues, cueButtons, metricCues, metricName } from './plot.mjs';
+import { evidenceOffsets, peakDelta, sampleLabel } from './sample-summary.mjs';
+import { eventButtons, eventStage, eventTicks, runEvents, stageButtons, stageMarks } from './events.mjs';
 
 // The desk owns the URLs and the evidence source. This view only borrows them.
-export function createComparison(host, { urls, run, scenes, selected, initialTime, zoom }) {
+export function createComparison(host, { urls, run, scenes, selected, initialTime }) {
   const area = document.createElement('section');
   area.className = 'meeting-compare';
-  area.setAttribute('aria-label', '두 시점 비교');
+  area.setAttribute('aria-label', label('시점 비교', 'Compare two moments'));
   host.replaceChildren(area);
   const channels = [
-    { id: run.v, label: '외형' },
-    { id: run.c, label: '충돌 형상' },
+    { id: run.v, label: label('외형', 'Visual') },
+    { id: run.c, label: label('충돌 형상', 'Collision') },
   ];
-  if (urls[2]) channels.push({ id: 'local-side', label: '측면' });
+  if (urls[2]) channels.push({ id: 'local-side', label: label('측면', 'Side') });
   const hasMedia = (index) => Boolean(channels[index].id && typeof urls?.[index] === 'string' && urls[index]);
   const isTime = (value) => Number.isFinite(value) && value >= 0;
   const start = isTime(initialTime) ? initialTime : 0;
-  const clock = (value) => value.toFixed(3) + '초';
+  const clock = (value) => value.toFixed(3) + label('초', ' s');
   const order = ['A', 'B'];
-  const name = {
-    grip_z_mm: '집게 높이',
-    pad_contacts: '접촉 패드',
-    pad_pen_mm: '패드 관통',
-    depth_mm: '깊이',
-    ball_z_mm: '공 높이',
-    z: '물체 질량중심 높이',
-    max_pen: '최대 관통',
-  };
-  const marks = (scenes ?? [])
+  const marks = [...teamMarks(run), ...(scenes ?? [])]
     .filter((scene) => scene.run_id === run.id && isTime(scene.seconds))
     .flatMap((scene) =>
       (scene.files ?? [])
         .filter((file) => file.video)
         .flatMap((file) => {
           const channel = channels.findIndex((item) => item.id === file.id);
-          return channel >= 0 && hasMedia(channel) ? [{ channel, seconds: scene.seconds, scene }] : [];
-        })
+          return channel >= 0 && hasMedia(channel)
+            ? [
+                {
+                  channel,
+                  seconds: scene.seconds,
+                  scene,
+                  ...markSource(scene, file, channels[channel].label),
+                },
+              ]
+            : [];
+        }),
     )
     .sort((a, b) => a.seconds - b.seconds || Number(b.scene === selected) - Number(a.scene === selected));
-  const distinct = marks.filter((mark, index) => index === 0 || mark.seconds !== marks[index - 1].seconds);
+  const individual = marks.filter((m) => m.scene.kind !== 'team');
+  const distinct = individual.filter(
+    (mark, index) => index === 0 || mark.seconds !== individual[index - 1].seconds,
+  );
   const defaults = distinct.length >= 2 ? distinct.slice(0, 2) : [];
   let series;
+  let events = run.events ?? [];
   let columns = [];
+  let cues = [];
+  let previous;
   let bound;
   let interval = null;
   let frame = 0;
   let destroyed = false;
 
   area.innerHTML =
-    '<div class="meeting-pair"></div><div class="meeting-chart">' +
-    '<div class="meeting-chart-head"><h3>시계열 비교</h3><button type="button" class="meeting-range" hidden></button></div>' +
+    '<div class="meeting-segment"></div><div class="meeting-pair"></div><div class="meeting-chart">' +
+    '<div class="meeting-chart-head"><h3>' +
+    label('시계열 비교', 'Time series') +
+    '</h3><button type="button" class="meeting-range" hidden></button></div>' +
     '<div class="meeting-height-summary" hidden></div>' +
-    '<div class="meeting-plot" role="status">시계열 자료를 불러오는 중입니다.</div>' +
-    '<p class="meeting-note" hidden>같은 실행에서 영상 시각에 가장 가까운 시계열 표본입니다. 정밀 동기화는 확인되지 않았습니다.</p></div>';
+    '<div class="meeting-plot" role="status">' +
+    label('시계열 자료를 불러오는 중입니다.', 'Loading time series…') +
+    '</div>' +
+    '<p class="meeting-note" hidden>' +
+    label(
+      '같은 실행에서 영상 시각에 가장 가까운 시계열 표본입니다. 정밀 동기화는 확인되지 않았습니다.',
+      'Nearest samples from the same run. Exact synchronization is unverified.',
+    ) +
+    '</p></div>';
   const align = document.createElement('button');
   align.className = 'meeting-align';
   align.type = 'button';
-  align.textContent = '둘 다 외형으로 보기';
-  align.title = 'A와 B의 시각은 유지하고 두 영상의 종류만 맞춥니다.';
+  align.textContent = label('둘 다 외형으로 보기', 'Both visual');
+  align.title = label(
+    'A와 B의 시각은 유지하고 두 영상의 종류만 맞춥니다.',
+    'Match the video type and keep both times.',
+  );
   area.querySelector('.meeting-chart-head').append(align);
   const pair = area.querySelector('.meeting-pair');
   const plot = area.querySelector('.meeting-plot');
@@ -65,7 +96,66 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   const zoomChart = area.querySelector('.meeting-range');
   const note = area.querySelector('.meeting-note');
   const panes = order.map(makePane);
+  const releaseZoom = zoomControls(
+    run,
+    panes.map((p) => p.viewport),
+    panes[0].zoomButton,
+  );
+  panes[1].zoomButton.remove();
+  const cueBar = document.createElement('div');
+  cueBar.className = 'meeting-cues';
+  const target = document.createElement('select');
+  target.setAttribute('aria-label', label('이동할 영상', 'Target video'));
+  for (const slot of order) target.add(new Option(slot, slot));
+  const metricSelect = document.createElement('select');
+  metricSelect.setAttribute('aria-label', label('시계열 지표', 'Series metric'));
+  metricSelect.onchange = () => selectMetric(metricSelect.value);
+  chartTitle.after(metricSelect, target);
+  const summary = document.createElement('div');
+  summary.className = 'meeting-sample-summary';
+  const offsets = document.createElement('div');
+  offsets.className = 'meeting-offsets';
+  const eventBar = document.createElement('div');
+  eventBar.className = 'meeting-offsets';
+  heightSummary.before(eventBar, measurementDetails(cueBar, summary, offsets));
+  const segment = segmentControls(
+    area.querySelector('.meeting-segment'),
+    () => panes.map((p) => p.video),
+    (times) => panes.forEach((pane, i) => seek(pane, times[i], false)),
+    () =>
+      panes.forEach((pane) =>
+        updatePane(pane, label('영상을 재생하지 못했습니다.', 'Could not play the videos.')),
+      ),
+  );
+  const views = document.createElement('div');
+  views.className = 'meeting-views';
+  for (const slot of ['', ...order]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = slot || label('나란히', 'Both');
+    button.setAttribute('aria-pressed', String(!slot));
+    button.onclick = () => {
+      pair.classList.toggle('focus', Boolean(slot));
+      if (slot) target.value = slot;
+      panes.forEach((p) => {
+        p.panel.hidden = Boolean(slot && slot !== p.slot);
+      });
+      for (const item of views.querySelectorAll('[aria-pressed]')) {
+        item.setAttribute('aria-pressed', String(item === button));
+      }
+    };
+    views.append(button);
+  }
+  area.querySelector('.meeting-segment').prepend(views);
+  const returnButton = document.createElement('button');
+  returnButton.type = 'button';
+  returnButton.textContent = label('이전 시점', 'Back');
+  returnButton.disabled = true;
+  returnButton.onclick = back;
+  views.append(returnButton);
+  area.querySelector('.meeting-segment').append(area.querySelector('.meeting-view-controls'));
   align.onclick = () => {
+    segment.stop();
     const channel = panes.every((p) => p.channel === 0) ? 1 : 0;
     if (!hasMedia(channel)) return;
     for (const pane of panes) {
@@ -90,7 +180,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     const preferred = mark?.channel ?? i;
     const available = hasMedia(preferred) ? preferred : channels.findIndex((_, index) => hasMedia(index));
     if (available >= 0) setVideo(pane, available, mark?.seconds ?? start);
-    else updatePane(pane, '연결된 영상이 없습니다.');
+    else updatePane(pane, label('연결된 영상이 없습니다.', 'No video linked.'));
     if (mark) pane.sources.value = String(marks.indexOf(mark));
   });
   schedule();
@@ -99,30 +189,37 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     const panel = document.createElement('div');
     panel.className = 'meeting-pane';
     panel.setAttribute('role', 'group');
-    panel.setAttribute('aria-label', slot + ' 영상');
+    panel.setAttribute('aria-label', slot + label(' 영상', ' video'));
     panel.innerHTML =
       '<div class="meeting-pane-head"><strong>' +
       slot +
       '</strong>' +
       '<select class="meeting-channel" aria-label="' +
       slot +
-      ' 영상 종류"></select>' +
+      label(' 영상 종류', ' video type') +
+      '"></select>' +
       '<output aria-label="' +
       slot +
-      ' 영상 시각"></output>' +
+      label(' 영상 시각', ' video time') +
+      '"></output>' +
       '<select class="meeting-source" aria-label="' +
       slot +
-      ' 근거 장면"></select></div>' +
-      '<div class="meeting-video"><p role="status">영상 준비 중</p></div>' +
+      label(' 근거 장면', ' evidence') +
+      '"></select></div>' +
+      '<div class="meeting-video"><p role="status">' +
+      label('영상 준비 중', 'Loading video…') +
+      '</p></div>' +
       '<div class="meeting-controls">' +
       btn('back', '이전 프레임', 'meeting-back-' + slot) +
-      btn('play', '재생', 'meeting-play-' + slot) +
+      btn('play', label('재생', 'Play'), 'meeting-play-' + slot) +
       btn('next', '다음 프레임', 'meeting-next-' + slot) +
-      '<input type="range" aria-label="' +
+      '<div class="meeting-timeline"><input type="range" aria-label="' +
       slot +
-      ' 영상 시간 (초)" min="0" max="0" step="0.001" value="0" disabled>' +
-      btn('zoom', '영상 확대', 'meeting-zoom-' + slot) +
-      btn('expand', '영상 전체 화면', 'meeting-full-' + slot) +
+      label(' 영상 시간 (초)', ' video time (s)') +
+      '" min="0" max="0" step="0.001" value="0" disabled>' +
+      '<div class="meeting-ticks"></div></div>' +
+      btn('zoom', label('영상 확대', 'Zoom'), 'meeting-zoom-' + slot) +
+      btn('expand', label('영상 전체 화면', 'Full screen'), 'meeting-full-' + slot) +
       '</div><div class="meeting-readings"></div>';
     pair.append(panel);
     const pane = {
@@ -134,6 +231,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       viewport: panel.querySelector('.meeting-video'),
       status: panel.querySelector('[role=status]'),
       track: panel.querySelector('input'),
+      ticks: panel.querySelector('.meeting-ticks'),
       readings: panel.querySelector('.meeting-readings'),
       play: panel.querySelector('#meeting-play-' + slot),
       back: panel.querySelector('#meeting-back-' + slot),
@@ -152,18 +250,9 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       pane.channelSelect.add(entry);
     });
     pane.channelSelect.disabled = channels.filter((_, index) => hasMedia(index)).length < 2;
-    pane.sources.add(option('근거 장면', ''));
+    pane.sources.add(option(label('근거 장면', 'Evidence'), ''));
     marks.forEach((mark, index) =>
-      pane.sources.add(
-        option(
-          (mark.scene.kind === 'team' ? '팀 결론' : '개인 근거') +
-            ' · ' +
-            channels[mark.channel].label +
-            ' ' +
-            clock(mark.seconds),
-          index
-        )
-      )
+      pane.sources.add(option(clock(mark.seconds) + ' · ' + mark.source, index)),
     );
     pane.sources.hidden = !marks.length;
     pane.sources.onchange = () => {
@@ -179,12 +268,14 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       }
     };
     pane.track.oninput = () => seek(pane, Number(pane.track.value), true);
-    const frameStep = () => 1 / (run.rates?.[pane.channel] || 30);
-    pane.back.onclick = () => seek(pane, pane.time - frameStep(), true);
-    pane.next.onclick = () => seek(pane, pane.time + frameStep(), true);
+    const step = (direction) =>
+      seek(pane, stepTime(pane.time, pane.duration, run.rates?.[pane.channel], direction), true);
+    pane.back.onclick = () => step(-1);
+    pane.next.onclick = () => step(1);
     pane.play.onclick = async () => {
       const video = pane.video;
       if (!video || pane.duration === null) return;
+      if (segment.active()) return segment.stop();
       if (!video.paused) {
         video.pause();
         return;
@@ -193,26 +284,40 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       try {
         await video.play();
       } catch {
-        if (!destroyed && pane.video === video) updatePane(pane, '영상을 재생하지 못했습니다.');
+        if (!destroyed && pane.video === video)
+          updatePane(pane, label('영상을 재생하지 못했습니다.', 'Could not play the video.'));
       }
     };
-    pane.zoomButton.onclick = () => setZoom(pane, !pane.viewport.classList.contains('meeting-enlarged'));
     pane.full.hidden = !pane.viewport.requestFullscreen;
     pane.full.onclick = () =>
       pane.viewport.requestFullscreen?.().catch(() => {
-        if (!destroyed) updatePane(pane, '영상 전체 화면을 열 수 없습니다.');
+        if (!destroyed)
+          updatePane(pane, label('영상 전체 화면을 열 수 없습니다.', 'Could not open full screen.'));
       });
-    setZoom(pane, Boolean(zoom));
     return pane;
   }
 
-  function setZoom(pane, on) {
-    pane.viewport.classList.toggle('meeting-enlarged', on);
-    pane.zoomButton.setAttribute('aria-pressed', String(on));
-    pane.zoomButton.title = on ? '영상 원래 크기' : '영상 확대';
-    pane.zoomButton.setAttribute('aria-label', pane.zoomButton.title);
+  function difference(seconds) {
+    const stage = eventStage(events, seconds);
+    if (run.test === 'pick' && ['grip_z_mm', 'z'].includes(metricSelect.value)) return stage;
+    return [stage, peakDelta(cues, seconds, metricSelect.value)].filter(Boolean).join(' · ');
+  }
+  function drawTicks(pane) {
+    const points = marks.filter((m) => m.channel === pane.channel);
+    if (pane.channel !== 2) {
+      points.push(...cues);
+      points.push(...eventTicks(events));
+    }
+    evidenceTicks(
+      pane.ticks,
+      points,
+      pane.duration,
+      (point) => jump(pane.slot, point.seconds),
+      pane.channel !== 2 ? difference : undefined,
+    );
   }
   function setVideo(pane, channel, time) {
+    segment.stop();
     if (pane.channel === channel && pane.video && pane.duration === null && !pane.video.error) {
       pane.time = time;
       updatePane(pane);
@@ -223,7 +328,9 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       return;
     }
     releaseVideo(pane);
-    if (channel === 2) setZoom(pane, false);
+    segment.reset();
+    pane.ticks.replaceChildren();
+    stepLabels(pane.back, pane.next, run.rates?.[channel]);
     pane.channel = channel;
     pane.channelSelect.value = String(channel);
     pane.time = time;
@@ -239,42 +346,52 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     };
     video.onloadedmetadata = ifCurrent(() => {
       if (!Number.isFinite(video.duration) || video.duration <= 0) {
-        updatePane(pane, '영상 재생 길이를 확인할 수 없습니다.');
+        updatePane(pane, label('영상 재생 길이를 확인할 수 없습니다.', 'Could not read video duration.'));
         return;
       }
       pane.duration = video.duration;
+      drawTicks(pane);
       if (pane.time <= pane.duration) seek(pane, pane.time, true);
       else {
         pane.sources.value = '';
         seek(pane, 0, true);
-        updatePane(pane, '지정 시각이 이 영상 범위를 벗어납니다.');
+        updatePane(pane, label('지정 시각이 이 영상 범위를 벗어납니다.', 'Time outside this clip.'));
       }
     });
     video.onplay = video.onpause = video.onended = ifCurrent(() => updatePane(pane));
     // A cold progressive download can clamp a metadata-time seek to zero.
     // Keep the requested scene until its frame is available, then retry once.
-    video.oncanplaythrough = video.onseeked = video.onplaying = ifCurrent(() => {
-      if (pane.pendingTime == null || video.seeking || pane.duration === null) return;
-      const target = pane.pendingTime;
-      if (Math.abs(video.currentTime - target) > 0.001 && video.paused) {
-        if (!pane.retried && video.readyState < 4) {
-          video.preload = 'auto';
-          return;
-        }
-        if (!pane.retried) {
-          pane.retried = true;
-          video.currentTime = target;
-          return;
-        }
-        pane.pendingTime = null;
-        pane.time = video.currentTime;
-        updatePane(pane, '지정 시각으로 이동하지 못했습니다. 재생 위치를 확인해주세요.');
-        return;
-      }
-      pane.pendingTime = null;
-      pane.time = video.currentTime;
-      updatePane(pane);
-    });
+    video.oncanplaythrough =
+      video.onseeked =
+      video.onplaying =
+        ifCurrent(() => {
+          if (pane.pendingTime == null || video.seeking || pane.duration === null) return;
+          const target = pane.pendingTime;
+          if (Math.abs(video.currentTime - target) > 0.001 && video.paused) {
+            if (!pane.retried && video.readyState < 4) {
+              video.preload = 'auto';
+              return;
+            }
+            if (!pane.retried) {
+              pane.retried = true;
+              video.currentTime = target;
+              return;
+            }
+            pane.pendingTime = null;
+            pane.time = video.currentTime;
+            updatePane(
+              pane,
+              label(
+                '지정 시각으로 이동하지 못했습니다. 재생 위치를 확인해주세요.',
+                'Could not seek to this time. Check the playback position.',
+              ),
+            );
+            return;
+          }
+          pane.pendingTime = null;
+          pane.time = video.currentTime;
+          updatePane(pane);
+        });
     video.ontimeupdate = ifCurrent(() => {
       if (pane.duration !== null && pane.pendingTime == null && !video.seeking) {
         pane.time = video.currentTime;
@@ -282,11 +399,12 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       }
     });
     video.onerror = ifCurrent(() => {
+      segment.reset();
       pane.duration = null;
-      updatePane(pane, '영상을 불러오지 못했습니다.');
+      updatePane(pane, label('영상을 불러오지 못했습니다.', 'Could not load video.'));
     });
     pane.viewport.prepend(video);
-    updatePane(pane, '영상 준비 중');
+    updatePane(pane, label('영상 준비 중', 'Loading video…'));
     video.src = urls[channel];
   }
   function releaseVideo(pane) {
@@ -311,7 +429,10 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   }
   function seek(pane, time, pause) {
     if (!pane.video || pane.duration === null || !Number.isFinite(time)) return;
-    if (pause) pane.video.pause();
+    if (pause) {
+      segment.stop();
+      pane.video.pause();
+    }
     pane.time = Math.min(pane.duration, Math.max(0, time));
     pane.retried = false;
     pane.pendingTime = pane.time;
@@ -333,16 +454,16 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     pane.track.value = String(pane.time);
     pane.track.style.setProperty(
       '--meeting-progress',
-      pane.duration ? (100 * pane.time) / pane.duration + '%' : '0%'
+      pane.duration ? (100 * pane.time) / pane.duration + '%' : '0%',
     );
     for (const control of [pane.track, pane.play, pane.back, pane.next])
       control.disabled = pane.duration === null;
     const playing = pane.duration !== null && pane.video && !pane.video.paused && !pane.video.ended;
-    const label = playing ? '일시정지' : '재생';
-    if (pane.play.title !== label || pane.play.getAttribute?.('aria-label') !== pane.slot + ' ' + label) {
+    const action = playing ? label('일시정지', 'Pause') : label('재생', 'Play');
+    if (pane.play.title !== action || pane.play.getAttribute?.('aria-label') !== pane.slot + ' ' + action) {
       pane.play.innerHTML = icon(playing ? 'pause' : 'play');
-      pane.play.title = label;
-      pane.play.setAttribute('aria-label', pane.slot + ' ' + label);
+      pane.play.title = action;
+      pane.play.setAttribute('aria-label', pane.slot + ' ' + action);
     }
     if (message !== undefined) {
       pane.status.textContent = message;
@@ -356,7 +477,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     if (!hasMedia(channel) || !isTime(seconds)) return false;
     if (pane.channel === channel && pane.duration !== null && seconds > pane.duration) {
       pane.sources.value = '';
-      updatePane(pane, '지정 시각이 이 영상 범위를 벗어납니다.');
+      updatePane(pane, label('지정 시각이 이 영상 범위를 벗어납니다.', 'Time outside this clip.'));
       return false;
     }
     const selectedMark = pane.sources.value === '' ? null : marks[Number(pane.sources.value)];
@@ -396,17 +517,19 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       pane.readings.replaceChildren();
       return;
     }
-    pane.readings.title = selectedRow ? '가까운 시계열 표본 ' + clock(selectedRow[0]) : '시계열 측정 범위 밖';
+    pane.readings.title = selectedRow
+      ? label('가까운 시계열 표본 ', 'Nearest sample ') + clock(selectedRow[0])
+      : label('시계열 측정 범위 밖', 'Outside measured range');
     pane.readings.innerHTML = columns
       .slice(0, columns[0].key === 'grip_z_mm' && columns[1]?.key === 'z' ? 3 : 2)
-      .map(({ label, index, unit }) => {
+      .map(({ label: metricLabel, index, unit }) => {
         const value = selectedRow?.[index];
         const display = Number.isFinite(value)
           ? unit === 'count'
-            ? value + '개'
+            ? value + label('개', '')
             : value.toFixed(1) + (unit ? ' ' + unit : '')
           : '—';
-        return '<span>' + esc(label) + '</span><strong>' + esc(display) + '</strong>';
+        return '<div><span>' + esc(metricLabel) + '</span> <strong>' + esc(display) + '</strong></div>';
       })
       .join('');
   }
@@ -422,16 +545,18 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
   function drawChart(samples) {
     align.hidden = !hasMedia(0) || !hasMedia(1);
     align.textContent = panes.every((p) => p.channel === 0)
-      ? '둘 다 충돌 형상으로 보기'
-      : '둘 다 외형으로 보기';
+      ? label('둘 다 충돌 형상으로 보기', 'Both collision')
+      : label('둘 다 외형으로 보기', 'Both visual');
     const metric = columns[0];
     const isPick = metric?.key === 'grip_z_mm';
     const traces = isPick
       ? columns.filter(({ key }) => key === 'grip_z_mm' || key === 'z')
       : columns.slice(0, 1);
-    const unit = metric?.unit === 'count' ? '개' : metric?.unit;
-    const metricTitle = metric ? metric.label + (unit ? ' (' + unit + ')' : '') : '시계열 비교';
-    chartTitle.textContent = isPick ? '높이 비교 (mm)' : metricTitle;
+    const unit = metric?.unit === 'count' ? label('개', '') : metric?.unit;
+    const metricTitle = metric
+      ? metric.label + (unit ? ' (' + unit + ')' : '')
+      : label('시계열 비교', 'Time series');
+    chartTitle.textContent = isPick ? label('높이 비교 (mm)', 'Height comparison (mm)') : metricTitle;
     heightSummary.hidden = !isPick;
     if (isPick) {
       heightSummary.innerHTML = traces
@@ -450,17 +575,25 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     zoomChart.hidden = !bound || (!interval && !frameInterval());
     zoomChart.setAttribute('aria-pressed', String(Boolean(interval)));
     zoomChart.textContent = interval
-      ? '구간 확대 · ' + interval[0].toFixed(1) + '–' + interval[1].toFixed(1) + '초'
-      : '구간 확대';
-    zoomChart.title = interval ? '전체 구간으로 복귀' : '두 시점을 포함한 구간 확대';
+      ? label('구간 확대 · ', 'Zoom · ') +
+        interval[0].toFixed(1) +
+        '–' +
+        interval[1].toFixed(1) +
+        label('초', ' s')
+      : label('구간 확대', 'Zoom range');
+    zoomChart.title = interval
+      ? label('전체 구간으로 복귀', 'Show full range')
+      : label('두 시점을 포함한 구간 확대', 'Zoom around both times');
     zoomChart.setAttribute(
       'aria-label',
-      interval ? zoomChart.title + ' · ' + zoomChart.textContent : zoomChart.textContent
+      interval ? zoomChart.title + ' · ' + zoomChart.textContent : zoomChart.textContent,
     );
     note.hidden = !metric;
     if (!metric || !bound) {
       plot.textContent =
-        series === undefined ? '시계열 자료를 불러오는 중입니다.' : '이 실행에는 비교할 시계열이 없습니다.';
+        series === undefined
+          ? label('시계열 자료를 불러오는 중입니다.', 'Loading time series…')
+          : label('이 실행에는 비교할 시계열이 없습니다.', 'No time series for this run.');
       plot.setAttribute('role', 'status');
       return;
     }
@@ -476,7 +609,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       }
     }
     if (!Number.isFinite(low)) {
-      plot.textContent = '선택한 구간에 이 측정값이 없습니다.';
+      plot.textContent = label('선택한 구간에 이 측정값이 없습니다.', 'No samples in this range.');
       plot.setAttribute('role', 'status');
       return;
     }
@@ -543,7 +676,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
           (isPick && key === 'z' ? 'meeting-object-height' : '') +
           '" d="' +
           tracePath(visible, index, x, y) +
-          '"/>'
+          '"/>',
       )
       .join('');
     const guides = samples
@@ -575,7 +708,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
                 at +
                 '" cy="' +
                 y(sample[index]) +
-                '" r="4"/>'
+                '" r="4"/>',
             )
             .join('') +
           '<text class="meeting-guide-name" x="' +
@@ -586,7 +719,8 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
           order[i] +
           ' ' +
           sample[0].toFixed(2) +
-          '초</text>'
+          label('초', ' s') +
+          '</text>'
         );
       })
       .join('');
@@ -597,7 +731,10 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       ' ' +
       height +
       '" role="img" aria-label="' +
-      esc(traces.map(({ label }) => label).join(', ') + ' 시계열과 A, B 근접 표본') +
+      esc(
+        traces.map(({ label }) => label).join(', ') +
+          label(' 시계열과 A, B 근접 표본', ' time series and nearest A, B samples'),
+      ) +
       '">' +
       grid +
       curves +
@@ -606,16 +743,82 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
       (left + right) / 2 +
       '" y="' +
       (height - 3) +
-      '" text-anchor="middle">시뮬레이션 시간 (s)</text></svg>';
+      '" text-anchor="middle">' +
+      label('시뮬레이션 시간 (s)', 'Simulation time (s)') +
+      '</text></svg>';
+  }
+  function jump(slot, seconds) {
+    const pane = panes[order.indexOf(slot)];
+    if (!pane || pane.duration === null || !isTime(seconds) || seconds > pane.duration) return false;
+    remember([pane]);
+    seek(pane, seconds, true);
+    return true;
+  }
+  function remember(selectedPanes) {
+    previous = selectedPanes.map((pane) => ({ pane, time: pane.time, channel: pane.channel }));
+    returnButton.disabled = false;
+  }
+  function back() {
+    if (!previous) return false;
+    for (const { pane, time, channel } of previous) applyPoint(pane, channel, time);
+    previous = null;
+    returnButton.disabled = true;
+    return true;
+  }
+  function loopPeak(seconds) {
+    const positions = panes.map((pane) => ({ pane, time: pane.time, channel: pane.channel }));
+    if (!segment.loopPeak(seconds)) return false;
+    previous = positions;
+    returnButton.disabled = false;
+    return true;
+  }
+  function selectMetric(key) {
+    const index = columns.findIndex((col) => col.key === key);
+    if (index < 0 || destroyed) return false;
+    const [metric] = columns.splice(index, 1);
+    columns.unshift(metric);
+    metricSelect.value = key;
+    const height = run.test === 'pick' && ['grip_z_mm', 'z'].includes(key);
+    cues = height ? [] : evidenceCues(metricCues(series, [metric.index]), run.test);
+    summary.textContent = sampleLabel(series, metric.index);
+    const staged = stageMarks(events, marks);
+    const open = (mark) =>
+      setPoint(target.value, {
+        run_id: run.id,
+        artifact_id: channels[mark.channel].id,
+        seconds: mark.seconds,
+      });
+    if (height) stageButtons(offsets, staged, open);
+    else evidenceOffsets(offsets, cues, staged, key, open);
+    cueButtons(cueBar, cues, (seconds) => jump(target.value, seconds), loopPeak);
+    for (const pane of panes) if (pane.duration !== null) drawTicks(pane);
+    schedule();
+    return true;
   }
   function setSeries(data) {
     if (destroyed) return;
     series = data?.values?.length && data.columns?.length > 1 ? data : null;
+    events = run.events ?? runEvents(run.test, series, run.detail?.metrics);
+    eventButtons(eventBar, events, (event) => {
+      if (event.key) selectMetric(event.key);
+      jump(target.value, event.seconds);
+    });
     columns = series
       ? series.columns
           .slice(1)
-          .map((key, i) => ({ key, index: i + 1, label: name[key] ?? key, unit: series.units?.[i + 1] }))
+          .map((key, i) => ({ key, index: i + 1, label: metricName(key), unit: series.units?.[i + 1] }))
       : [];
+    metricSelect.replaceChildren(...columns.map((col) => new Option(col.label, col.key)));
+    metricSelect.hidden = !columns.length;
+    target.hidden = !columns.length;
+    if (columns.length) selectMetric(columns[0].key);
+    else {
+      cues = [];
+      summary.textContent = '';
+      offsets.replaceChildren();
+      cueBar.replaceChildren();
+      for (const pane of panes) if (pane.duration !== null) drawTicks(pane);
+    }
     bound = series ? [series.values[0][0], series.values.at(-1)[0]] : null;
     interval = defaults.length === 2 ? frameInterval() : null;
     schedule();
@@ -624,11 +827,15 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     if (destroyed || point?.run_id !== run.id || !isTime(point.seconds)) return false;
     const pane = panes[order.indexOf(slot)];
     const channel = channels.findIndex((item) => item.id && item.id === point.artifact_id);
-    return Boolean(pane && channel >= 0 && applyPoint(pane, channel, point.seconds));
+    if (!pane || channel < 0) return false;
+    if (pane.duration !== null) remember([pane]);
+    return applyPoint(pane, channel, point.seconds);
   }
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    releaseZoom();
+    segment.stop();
     resize.disconnect();
     cancelAnimationFrame(frame);
     panes.forEach(releaseVideo);
@@ -644,11 +851,25 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
     if (destroyed || channels.length !== 2) return;
     urls[2] = url;
     run.rates[2] = fps;
-    channels.push({ id: 'local-side', label: '측면' });
-    for (const pane of panes) pane.channelSelect.add(new Option('측면', '2'));
+    const side = label('측면', 'Side');
+    channels.push({ id: 'local-side', label: side });
+    for (const pane of panes) pane.channelSelect.add(new Option(side, '2'));
     const b = panes[1];
     b.sources.value = '';
     setVideo(b, 2, b.time);
   }
-  return { destroy, setSeries, setPoint, getTimes, attachSide };
+  return {
+    destroy,
+    setSeries,
+    setPoint,
+    getTimes,
+    attachSide,
+    currentMetric: () => metricSelect.value,
+    selectMetric,
+    jump,
+    back,
+    loopPeak,
+    peakDelta: difference,
+    eventStage: (seconds) => eventStage(events, seconds),
+  };
 }

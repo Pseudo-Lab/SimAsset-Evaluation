@@ -1,0 +1,363 @@
+.opinion-groups {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  min-width: 0;
+}
+.opinion-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--line, var(--border));
+  border-radius: 7px;
+}
+.opinion-modes button {
+  justify-content: center;
+  min-width: 0;
+  padding: 8px 2px;
+  font-size: 14px;
+  line-height: 1.25;
+  font-weight: 600;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+.opinion-modes button[aria-pressed='true'] {
+  background: #075629;
+  color: white;
+}
+.opinion-groups select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  font-size: 14px;
+  border: 1px solid var(--line, var(--border));
+  border-radius: 6px;
+}
+.opinion-notice {
+  color: var(--muted);
+  font-size: 13px;
+}
+.shared-opinions mark,
+#opinionList mark {
+  color: inherit;
+  background: #ffce465c;
+  font-weight: 600;
+}
+#info .op-links div {
+  flex-wrap: wrap;
+}
+#info .opinion-groups {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin: 7px 0 0;
+  align-items: center;
+}
+#info .opinion-groups :is(.opinion-modes, .opinion-notice) {
+  grid-column: 1 / -1;
+}
+#info .opinion-groups select {
+  padding: 5px 3px;
+  font-weight: 600;
+}
+#info .opinion-notice {
+  grid-row: 3;
+}
+#info .opinion-modes button {
+  padding: 6px 2px;
+}
+#info .topic-controls,
+#info .pinned-topics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+#info .pinned-topics {
+  justify-content: space-between;
+  padding: 6px 0;
+}
+#info .topic-controls button {
+  padding: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#info .topic-controls button[aria-pressed='true'] {
+  color: var(--green);
+  font-weight: 700;
+}
+#info .topic-controls .topic-link {
+  border: 1px solid currentColor;
+}
+#info .topic-controls .topic-link[aria-pressed='true'] {
+  background: var(--selected);
+}
+#info .op-row .op-expand.op-excerpt:not([hidden]) {
+  display: inline-flex;
+}
+#info .op-row .op-author {
+  margin-right: 0;
+}
+#info .op-row .pin-opinion {
+  margin-left: auto;
+  order: 1;
+}
+#info .op-row .op-byline {
+  justify-content: flex-start;
+}
+#info .op-row .badge {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--hover);
+}
+#info .op-row .badge.pass {
+  background: var(--selected);
+  color: var(--green);
+}
+#info .op-row .badge.fail {
+  background: color-mix(in srgb, var(--red) 10%, var(--paper));
+}
+#info .op-links:empty {
+  display: none;
+}
+#info .opinion-outcome {
+  font-size: 14px;
+  font-weight: 650;
+  margin: 10px 0 0;
+  padding: 5px 8px;
+  border-left: 3px solid currentColor;
+  background: var(--hover);
+  color: var(--muted);
+}
+#info .opinion-outcome[data-outcome="pass"] {
+  color: var(--green);
+}
+#info .opinion-outcome[data-outcome="fail"] {
+  color: var(--red);
+}
+#info .opinion-outcome[data-outcome="inconclusive"] {
+  color: var(--amber);
+}
+#info .opinion-outcome + .op-row {
+  padding-top: 5px;
+}
+#info .summary-top #topicQuestion {
+  font-size: clamp(19px, 1.65vw, 28px);
+  letter-spacing: -0.03em;
+  line-height: 1.32;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
+#desk.meeting #info[data-opinion-mode="issue"] .summary-top {
+  padding-block: 10px 6px;
+}
+#info[data-opinion-mode="issue"] .summary-top .line {
+  font-size: 13px;
+}
+#info[data-opinion-mode="issue"] .summary-top .line h2 {
+  font-size: 14px;
+  font-weight: 550;
+}
+#info[data-opinion-mode="issue"] .vote-line {
+  gap: 14px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+#info[data-opinion-mode="issue"] .read-switch {
+  min-height: 36px;
+}
+#info[data-opinion-mode="issue"] .opinion-groups {
+  margin-top: 4px;
+  gap: 4px;
+}
+#info[data-opinion-mode="issue"] .opinion-outcome {
+  font-size: 13px;
+  margin-top: 7px;
+  padding: 2px 7px;
+}
+#info[data-opinion-mode="issue"] .op-row {
+  padding-block: 6px;
+}
+#info[data-opinion-mode="issue"] .op-row p {
+  margin-top: 3px;
+  line-height: 1.48;
+}
+#info[data-opinion-mode="issue"] .op-row .op-byline {
+  padding-block: 2px;
+}
+#info[data-opinion-mode="issue"] .op-links {
+  margin-top: 3px;
+}
+#info .discuss[hidden] {
+  display: none;
+}
+#info .op-row .op-byline {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 4px;
+  background: var(--paper);
+}
+#info[data-opinion-mode="issue"] .op-row .badge,
+#info[data-opinion-mode="test"] .op-row .badge {
+  display: none;
+}
+#info .opinion-modes {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+#info .opinion-modes button {
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+}
+#info .opinion-modes button[aria-pressed='true'] {
+  color: var(--green);
+  background: transparent;
+  border-color: currentColor;
+}
+#info .issue-record {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+#info .issue-record strong {
+  margin-right: auto;
+}
+#info .issue-record button {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#info .issue-record button[data-choice]::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+#info .issue-record button[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+  font-weight: 700;
+}
+#info .issue-record button[aria-pressed="true"]::before {
+  box-shadow: inset 0 0 0 2px var(--paper);
+  background: var(--green);
+}
+#info .issue-record .issue-copy {
+  border: 0;
+  color: var(--green);
+}
+#info .issue-record .issue-copy[hidden] {
+  display: none;
+}
+#info .issue-notes {
+  flex: 1 0 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+#info .issue-notes summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 4px 0;
+}
+#info .issue-notes label {
+  display: block;
+  margin-top: 5px;
+}
+#info .issue-notes textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 3px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+#info .issue-record:has(.issue-notes[open]) {
+  max-height: min(40vh, 260px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#info .opinion-groups,
+#info .op-row,
+#info .issue-record {
+  overflow-wrap: anywhere;
+}
+#info {
+  container-type: inline-size;
+}
+@container (max-width: 360px) {
+  #info .opinion-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #info .opinion-notice {
+    grid-row: auto;
+  }
+  #info .topic-controls {
+    justify-content: space-between;
+  }
+  #info .opinion-modes button {
+    white-space: normal;
+    font-size: 13px;
+  }
+  #info .issue-record {
+    gap: 4px;
+  }
+  #info .issue-record strong {
+    flex-basis: 100%;
+  }
+  #info .issue-record button {
+    padding: 5px 6px;
+  }
+  #info .op-row .op-byline {
+    flex-wrap: wrap;
+  }
+}
+@media (max-height: 820px) {
+  #info .summary-top {
+    padding-top: 8px;
+    padding-bottom: 0;
+  }
+  #info .vote-line {
+    gap: 12px;
+    padding-top: 5px;
+    flex-wrap: wrap;
+  }
+  #info .summary-top .bar {
+    margin: 5px 0 0;
+  }
+  #info .read-switch {
+    min-height: 34px;
+  }
+  #info .op-row {
+    padding-block: 10px;
+  }
+  #info .op-row p {
+    margin-top: 5px;
+  }
+}
+@media (max-width: 1000px) {
+  #info .opinion-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #info .opinion-notice {
+    grid-row: auto;
+  }
+}

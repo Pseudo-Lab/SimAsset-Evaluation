@@ -26,7 +26,12 @@ export function videoMarks(shared, run) {
             ['clip_visual.mp4', 'clip_collision.mp4'].includes(a.filename) &&
             a.references.some((r) => r.seconds === reference.seconds)
         )
-        .map((a) => ({ id: a.artifact_id, video: true })),
+        .map((a) => {
+          const authors = (shared.opinions ?? []).filter(o => o.evidence_points?.some(p =>
+            p.run_id === run.run_id && p.artifact_id === a.artifact_id && p.seconds === reference.seconds
+          )).map(o => o.reviewer_name).filter(Boolean);
+          return { id: a.artifact_id, video: true, ...(authors.length ? { authors } : {}) };
+        }),
     }))
     .filter((scene) => scene.files.length && Number.isFinite(scene.seconds) && scene.seconds >= 0)
     .sort((a, b) => a.seconds - b.seconds);

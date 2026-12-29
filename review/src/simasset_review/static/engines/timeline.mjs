@@ -31,7 +31,7 @@ export function mount({ pair, media, chart, t, icon }) {
   </div><div class="track"><input id="range" min="0" max="${end}" step="0.002" type="range" aria-label="${t('시각', 'Time')}">
   <div class="milestones">
   <button id="contact" style="left:${(100 * pair[1].contact_s) / end}%">${t('첫 접촉 B', 'Contact B')} · ${fmt(pair[1].contact_s, 3, ' s')}</button>
-  <button id="two" style="left:${200 / end}%">${t('2초 보기', 'Go to 2 s')}</button>
+  <button id="two" style="left:${200 / end}%">${t('2초 시점 비교', 'Compare at 2 s')}</button>
   </div></div>
   <output id="stamp"></output>
   <button class="small" id="peak">${t('최고점 B', 'Peak B')}</button></div>

@@ -8,6 +8,7 @@ import re
 import tempfile
 import unicodedata
 
+from .asset_names import korean_name
 from .run_context import check_batch_path, run_context
 from .bundle import STATUSES, InvalidBundle, derived_pose_replay, fail, read_json, snapshot, parse
 
@@ -178,13 +179,16 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                               message=str(error))
             records.append(record)
     valid = [r for r in records if r['status'] == 'valid']
+    labels = {key: korean_name(key) for key in sorted({r['asset_id'] for r in valid})}
     return {'schema_version': 1, 'checked_at': datetime.now(timezone.utc).isoformat(),
             'root': str(root), 'expected_count': len(expected) if expected_path else None,
             'checked_count': len(records), 'valid_count': len(valid),
             'invalid_count': len(records)-len(valid),
             'expected_coverage_verified': bool(expected) and len(valid) == len(expected) == len(records),
             'ready_for_import': bool(records) and len(valid) == len(records),
-            'asset_names': sorted({r['asset_id'] for r in valid}),
+            'asset_names': list(labels),
+            'asset_labels_ko': labels,
+            'unregistered_assets': [key for key, label in labels.items() if not label],
             'source_status_counts': dict(Counter(r['source_status'] for r in valid)),
             'execution_status_counts': dict(Counter(r['execution_status'] for r in valid)),
             'issue_counts': dict(Counter(r['code'] for r in records if r['status'] == 'invalid')),

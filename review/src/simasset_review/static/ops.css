@@ -1,5 +1,6 @@
 /* Operator page: three stacked panels on the review page's tokens. */
-.ops { max-width:1200px; margin:0 auto; padding:16px 20px 40px; }
+.ops { max-width:1200px; margin:0 auto; padding:12px var(--shell-gutter) 40px; }
+.ops h1 { font-size:var(--shell-title); }
 .ops .overview { height:auto; margin-bottom:14px; }
 .ops-section { margin-bottom:16px; }
 .ops-section .panel-heading { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
@@ -25,7 +26,7 @@
 .ops-fieldset { border:1px solid var(--border); border-radius:7px; padding:10px 12px 12px; margin:0 0 12px; }
 .ops-fieldset legend { padding:0 6px; font-size:12px; font-weight:600; }
 .ops-fieldset .ops-row:first-of-type { margin-top:2px; }
-.ops-list { max-height:260px; overflow:auto; margin-top:8px; display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:2px 12px; scrollbar-width:thin; }
+.ops-list { max-height:260px; overflow:auto; margin-top:8px; display:grid; grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr)); gap:2px 12px; scrollbar-width:thin; }
 .ops-checks { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin-top:6px; }
 .ops-label { min-width:40px; color:var(--muted); font-size:11px; }
 .ops-check { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:2px 0; cursor:pointer; overflow-wrap:anywhere; }

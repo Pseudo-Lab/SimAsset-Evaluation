@@ -143,3 +143,19 @@ def test_recursive_import_reports_incomplete_results(database, bundle, tmp_path,
     assert error.value.code == 2
     rows=json.loads(capsys.readouterr().out)
     assert [r['status'] for r in rows] == ['imported','invalid']
+
+
+def test_missing_asset_label_is_advisory(bundle):
+    result = audit(bundle)
+    assert result['asset_names'] == ['cube']
+    assert result['asset_labels_ko'] == {'cube': ''}
+    assert result['unregistered_assets'] == ['cube']
+    assert result['ready_for_import'] and not result['issue_counts']
+
+
+def test_shared_asset_names():
+    from simasset_review.asset_names import korean_name
+    assert korean_name('D00048') == korean_name('palatial_d00048-bottle-container-591d14_sim_json') == '병 모양 용기'
+    assert korean_name('palatial_000076-tool-6e1b51_sim') == '도구'
+    assert korean_name('libero_akita_black_bowl_sim') == '아키타 검정 그릇'
+    assert korean_name('other_d00048-file') == ''

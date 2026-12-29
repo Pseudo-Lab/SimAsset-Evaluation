@@ -1,3 +1,5 @@
+import { initializeLanguage } from '../i18n.mjs';
+import {customName,pane,divider} from '../review-layout.mjs';
 import { $, esc, icon, name as koreanName } from '../meeting/ui.mjs';
 import { ReviewerSession } from '../reviewer-session.mjs';
 import { words, filters, metrics } from './labels.mjs';
@@ -7,10 +9,8 @@ const API = '/api/case-search';
 const database = document.querySelector('meta[name="case-source"]')?.content === 'database';
 const prefs = new URLSearchParams(location.search);
 const demo = prefs.get('asset') || 'D00048';
-const getPref = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
-const setPref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* Optional setting. */ } };
-let lang = (prefs.get('lang') || getPref('simasset-language')) === 'en' ? 'en' : 'ko';
-let dark = (prefs.get('theme') || getPref('simasset-theme') || 'dark') === 'dark';
+initializeLanguage();
+let lang = document.documentElement.lang;
 let restrictions = false;
 const primaryFilters = ['test', 'condition', 'scope', 'team', 'channel'];
 const secondaryFilters = ['event', 'personal', 'reviewer', 'evidence'];
@@ -57,6 +57,7 @@ const time = (value, precision) => numeric(value, precision) + (lang === 'ko' ? 
 const keyAsset = (raw) => /^palatial_([dn]?\d+)-/i.exec(raw)?.[1].toUpperCase() ??
   raw.replace(/^libero_/, '').replace(/_sim$/, '');
 function assetName(asset) {
+  if(customName(asset))return customName(asset);
   if (lang === 'ko') return koreanName({ asset });
   const simple = asset.replace(/^(libero_|palatial_([dn]?\d+-)?)/i, '')
     .replace(/_sim$/, '').replace(/-[0-9a-f]{6}$/i, '').replaceAll(/[-_]/g, ' ');
@@ -1028,20 +1029,10 @@ function refresh() {
   search(false, true);
 }
 function drawInterface() {
-  document.documentElement.lang = lang;
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $('round').hidden = database;
   document.title = 'SimAsset · ' + text('title');
-  $('review-home').hidden = !database;
-  if (!database) document.querySelector('.brand').href = '/case-search';
   document.querySelectorAll('[data-label]').forEach((item) => { item.textContent = text(item.dataset.label); });
   document.querySelectorAll('[data-aria]').forEach((item) => item.setAttribute('aria-label', text(item.dataset.aria)));
   document.querySelectorAll('[data-placeholder]').forEach((item) => { item.placeholder = text(item.dataset.placeholder); });
-  $('language').textContent = lang === 'ko' ? 'EN' : '한국어';
-  $('language').setAttribute('aria-label', lang === 'ko' ? 'English' : '한국어');
-  $('theme').innerHTML = icon(dark ? 'sun' : 'moon');
-  $('theme').setAttribute('aria-label', text(dark ? 'themeLight' : 'themeDark'));
-  $('theme').title = $('theme').getAttribute('aria-label');
   $('submit-search').innerHTML = icon('search');
   $('sort').replaceChildren(
     new Option(text('relevance'), 'relevance'), new Option(text('nameSort'), 'name'), new Option(text('teamSort'), 'team')
@@ -1073,19 +1064,7 @@ $('sort').addEventListener('change', (event) => {
   sort = event.target.value;
   drawResults();
 });
-$('language').onclick = () => {
-  lang = lang === 'ko' ? 'en' : 'ko';
-  setPref('simasset-language', lang);
-  drawInterface();
-};
-$('theme').onclick = () => {
-  dark = !dark;
-  setPref('simasset-theme', dark ? 'dark' : 'light');
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $('theme').innerHTML = icon(dark ? 'sun' : 'moon');
-  $('theme').setAttribute('aria-label', text(dark ? 'themeLight' : 'themeDark'));
-  $('theme').title = $('theme').getAttribute('aria-label');
-};
+$('refresh').addEventListener('click', refresh);
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && compareOpen) {
     event.preventDefault();
@@ -1156,3 +1135,24 @@ if (session) {
 } else {
   search(false);
 }
+
+const caseRoot=document.querySelector('.workspace');
+const toggleRail=document.createElement('button');
+toggleRail.className='rail-toggle';
+caseRoot.before(toggleRail);
+const railHandle=divider(caseRoot,'검색 목록 너비 조절');
+function localizeRail(){
+  railHandle.title=lang==='ko'?'두 번 누르면 기본 너비':'Double-click to reset width';
+  railHandle.setAttribute('aria-label',lang==='ko'?'검색 목록 너비 조절':'Resize search results');
+  toggleRail.textContent=caseRoot.classList.contains('pane-closed')?
+    (lang==='ko'?'검색 목록 펼치기':'Show results'):(lang==='ko'?'검색 목록 접기':'Hide results');
+}
+pane({root:caseRoot,side:caseRoot.querySelector('.rail'),handle:railHandle,toggle:toggleRail,
+  key:'case-list',min:260,maximum:w=>w*.55,opened:()=>lang==='ko'?'검색 목록 접기':'Hide results',
+  closed:()=>lang==='ko'?'검색 목록 펼치기':'Show results'});
+localizeRail();
+window.addEventListener('simasset-language-change', () => {
+  lang = document.documentElement.lang;
+  drawInterface();
+  localizeRail();
+});

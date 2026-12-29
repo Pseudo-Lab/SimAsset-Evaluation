@@ -1,23 +1,29 @@
+import {mountRuns,alternatives,physicsInfo} from './runs.mjs';
+import {runEvents} from './events.mjs';
+import {groupedOpinions,copyIssueRecord} from './opinions.mjs';
+let crossTask, snapshotRuns;
+import {mountCohort} from './cohort.mjs';
+let linkCohort, cohortTopic;
+import {topicGuide} from './topic.mjs';
+import {installMeetingTools} from './tools.mjs';
+import { setLanguage, t } from '../i18n.mjs';
+import {customName,pane,divider} from '../review-layout.mjs';
 import { reasonName, useRubrics } from '../personal-review-reasons.mjs';
 import { observationCounts, linkedReasons } from '../observation-filter.mjs';
 import { checkFiles } from './side.mjs';
-import { togglePin, noteKey, renderNote } from './discussion.mjs';
-import { $, btn, esc, icon, fact, name, nameRun } from './ui.mjs';
+import { createDecisionDrawer, togglePin, noteKey } from './discussion.mjs';
+import { teamCitations, renderDecisionMemo, renderTeamCitations, words } from './decision-evidence.mjs';
+import { $, esc, icon, fact, name as standardName } from './ui.mjs';
 import { checkedRun, namedMark, preferredRun, samePublication } from './evidence.mjs';
 import { chartData, displayMetrics, mergePickHeights } from './metrics.mjs';
 import { mountPlot } from './plot.mjs';
 import { player } from './player.mjs';
 import { createComparison } from './comparison.mjs';
+import { testLabel, conditionLabel } from '../view-model.mjs';
+import { topicEvidence, mountIssueRecord, groupOpinions, highlightMemo, mountOpinionGroups, relatedSentences, uniqueTopicRun } from './opinions.mjs';
 
+const name = row => customName(row.asset)||standardName(row);
 const label = { pass: '통과', fail: '불통과', inconclusive: '보류' };
-const questions = {
-  pick: '집게가 올라갈 때 물체도 함께 들렸나요?',
-  probe: '탐침이 실제 홈 안으로 들어갔나요?',
-  drop: '접촉 직후 어떤 방향으로 튀었나요?',
-  settle: '바닥에 놓인 뒤에도 떨림이 이어지나요?',
-  spin: '회전 중 중심축이 흔들리나요?',
-  incline: '물체가 미끄러지나요, 굴러가나요?',
-};
 let bridge,
   rows = [],
   order = 1,
@@ -36,6 +42,8 @@ let caseTask,
   filter = 'all',
   scroll = 0,
   checking = false;
+const drawer = createDecisionDrawer();
+let discussions = [], tools, linkedMetric;
 const drafts = new Map();
 let pins = [],
   panel = 'all',
@@ -53,7 +61,7 @@ const control = (text, click, css = '') => {
 function theme(dark) {
   document.documentElement.classList.toggle('dark', dark);
   $('theme').innerHTML = icon(dark ? 'sun' : 'moon');
-  $('theme').ariaLabel = dark ? '라이트 테마' : '다크 테마';
+  $('theme').title = $('theme').ariaLabel = dark ? words('라이트 테마','Light theme') : words('다크 테마','Dark theme');
   $('theme').onclick = () => theme(!dark);
 }
 function rail(hide) {
@@ -66,6 +74,25 @@ function list() {
   const entries = rows
     .filter((r) => (r.asset + ' ' + name(r)).toLowerCase().includes(q))
     .sort((a, b) => order * (ratio(a) - ratio(b)));
+  const progress = $('progress');
+  const en = document.documentElement.lang === 'en';
+  const done = rows.filter(r => r.decided).length;
+  const hold = rows.filter(r => r.decided && r.decision_outcome === 'inconclusive').length;
+  const position = entries.findIndex(r => r.variant_id === selected?.variant_id);
+  const step = (delta, title) => {
+    const target = position >= 0 && entries[position + delta];
+    const button = control('', () => choose(target), 'icon');
+    button.innerHTML = icon(delta < 0 ? 'left' : 'right');
+    button.ariaLabel = button.title = title;
+    button.disabled = !target;
+    return button;
+  };
+  const total = $('roundSummary');
+  total.textContent = en ? `Open ${rows.length-done} · Decided ${done} (hold ${hold})`
+    : `미확정 ${rows.length-done} · 확정 ${done} (보류 ${hold})`;
+  total.title = en ? 'Published assets in this round' : '현재 회차의 공개 에셋 기준';
+  progress.replaceChildren(step(-1,en?'Previous asset':'이전 에셋'),
+    (position < 0 ? '–' : position + 1) + ' / ' + entries.length,step(1,en?'Next asset':'다음 에셋'));
   $('count').textContent = entries.length + '종';
   $('list').replaceChildren(
     ...entries.map((row) => {
@@ -94,7 +121,19 @@ async function queue() {
   list();
   $('list').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
 }
+function closeRuns() {
+  crossTask?.abort();
+  crossTask=null;
+  snapshotRuns = null;
+  $('crossRuns').hidden=true;
+  $('cohort').hidden=$('physics').hidden=$('resultText').hidden=false;
+}
 function resetRun() {
+  closeRuns();
+  $('physics').replaceChildren();
+  linkCohort=null;
+  cohortTopic=null;
+  $('cohort').replaceChildren();
   runTask?.abort();
   comparison?.destroy();
   if (verified?.sideURL) URL.revokeObjectURL(verified.sideURL);
@@ -107,19 +146,18 @@ function resetRun() {
   $('comparison').hidden = true;
   $('single').hidden = false;
   for (const id of ['stage', 'chart', 'cues', 'resultText']) $(id).replaceChildren();
-  $('dual').disabled = true;
-  $('same').setAttribute('aria-pressed', 'true');
-  $('dual').setAttribute('aria-pressed', 'false');
+  updatePlaybackMode();
 }
 function clearCase() {
+  drawer.reset();
+  linkedMetric=null;
   caseTask?.abort();
   resetRun();
   pins = [];
   shared = decision = run = null;
   $('info').replaceChildren();
-  $('center').prepend($('picker'));
   $('picker').replaceChildren();
-  $('heading').replaceChildren();
+  $('heading').hidden = true;
 }
 function unavailable() {
   clearCase();
@@ -160,6 +198,7 @@ async function choose(row, resume) {
     shared = fresh.shared;
     useRubrics(shared.rubrics);
     decision = fresh.decision;
+    discussions = fresh.discussions ?? [];
     canRecord = !!fresh.canRecord;
     if (
       !shared.outcomes ||
@@ -169,19 +208,19 @@ async function choose(row, resume) {
       row.asset !== shared.asset
     )
       throw Error();
-    $('heading').innerHTML =
-      '<div class="heading">' +
-      btn('rail', '목록 펼치기', 'openRail') +
-      '<div class="title"><h1></h1></div><div class="spacer"></div><button id="meet"></button></div>';
+    $('heading').hidden = false;
     const title = $('heading').querySelector('h1');
     title.textContent = name(row);
     title.title = row.asset;
     $('openRail').onclick = () => rail(false);
     $('picker').innerHTML =
       '<div class="line"><select id="runs" aria-label="실행 선택"></select><div class="spacer"></div><a id="detail" target="_blank" rel="noreferrer">실행 보기 ↗</a></div>';
-    shared.runs.forEach((r) => $('runs').add(new Option(runLabel(r) + ' · 시드 ' + r.seed, r.run_id)));
-    $('runs').onchange = () => select(shared.runs.find((r) => r.run_id === $('runs').value));
-    $('meet').onclick = () => setMeeting(!meeting);
+    shared.runs.forEach((r) => $('runs').add(new Option(runLabel(r) + words(' · 시드 ',' · Seed ') + r.seed, r.run_id)));
+    $('runs').onchange = () => {
+      const state = opinionGroups.get(shared);
+      if (state?.linked !== false && state) delete state.key;
+      select(shared.runs.find((r) => r.run_id === $('runs').value));
+    };
     layout();
     $('info').scrollTop = 0;
     if (resume) {
@@ -192,8 +231,10 @@ async function choose(row, resume) {
       panel = resume.panel === 'pins' && !pins.length ? 'all' : resume.panel;
       filter = resume.filter;
     }
-    await select(shared.runs.find((r) => r.run_id === resume?.id) ?? preferredRun(shared));
-    if (!task.signal.aborted && resume?.id === run?.run_id && meeting && pair) {
+    const resumedRun = shared.runs.find((r) => r.run_id === resume?.id);
+    if (resumedRun && resume.topic) opinionGroups.set(shared, resume.topic);
+    await select(resumedRun ?? preferredRun(shared), resumedRun && resume?.point, resumedRun && resume?.cross);
+    if (!resume?.cross && !task.signal.aborted && resume?.id === run?.run_id && meeting && pair) {
       if (!resume.dual) compare(false);
       else {
         if (!comparison) compare(true);
@@ -210,28 +251,103 @@ async function choose(row, resume) {
     if (!task.signal.aborted) unavailable();
   }
 }
+// Local display only. Never start room sharing or commit a decision.
+function showcase(enabled) {
+  const active = enabled && meeting;
+  if (active) {
+    drawer.close();
+    if (panel === 'note' || panel === 'summary') {
+      panel = 'all';
+      renderOpinions();
+    }
+  }
+  document.body.classList.toggle('showcase', active);
+  $('viewMode').value = active ? 'slides' : meeting ? 'meeting' : 'basic';
+}
 function layout() {
+  showcase(meeting && document.body.classList.contains('showcase'));
   $('desk').classList.toggle('meeting', meeting);
+  document.body.classList.toggle('presenting',meeting);
   rail(collapsed);
-  $('meet').innerHTML = meeting ? '회의 보기 종료' + icon('contract') : '회의 보기' + icon('expand');
-  $('meet').setAttribute('aria-pressed', meeting);
+  closeCompareMenu();
   $('compareBar').hidden = !meeting;
-  if (meeting) $('heading').querySelector('.title').after($('picker'));
-  else $('center').prepend($('picker'));
 }
 function setMeeting(on) {
   if (!shared || !run) return;
   if (on) scroll = $('list').scrollTop;
   meeting = on;
   layout();
-  compare(on && hasTwo());
+  compare(false);
   renderOpinions();
   if (!on) $('list').scrollTop = scroll;
 }
-function hasTwo() {
-  return new Set(verified?.marks.map((m) => m.seconds)).size > 1;
+function focusTopic(group, mode, enabled) {
+  const guide = enabled && mode !== 'reviewer' && topicGuide(group,run.test_type,document.documentElement.lang==='en');
+  cohortTopic = enabled && mode === 'issue' ? group?.key : null;
+  linkCohort?.(cohortTopic);
+  const key = guide?.chart;
+  const target = comparison ?? plot;
+  if (!target?.selectMetric) return;
+  if (key && (linkedMetric?.target !== target || linkedMetric.key !== key)) {
+    const previous = linkedMetric?.target === target ? linkedMetric.previous : target.currentMetric();
+    if (target.selectMetric(key)) linkedMetric = {target, key, previous};
+  } else if (!key && linkedMetric) {
+    if (linkedMetric.target === target && target.currentMetric() === linkedMetric.key && linkedMetric.previous)
+      target.selectMetric(linkedMetric.previous);
+    linkedMetric = null;
+  }
+}
+function updatePlaybackMode() {
+  const menu = $('compareMenu');
+  const active = crossTask ? 'cross' : comparison ? 'dual' : 'same';
+  for (const id of ['same','dual','cross']) $(id).setAttribute('aria-pressed', String(id === active));
+  $('same').textContent = words('동기 재생', 'Sync');
+  $('same').title = words('외형과 충돌 영상을 같은 시점에 재생', 'Play visual and collision videos in sync');
+  $('dual').querySelector('span').textContent = words('시점 비교', 'Compare moments');
+  $('cross').querySelector('span').textContent = words('실험 비교', 'Compare runs');
+  $('dual').disabled = !pair;
+  const other = pair && alternatives(shared.runs,run).length > 0;
+  $('cross').disabled = !other || !verified?.cohort;
+  $('dual').querySelector('small').textContent = pair
+    ? words('같은 실행의 서로 다른 두 시점', 'Two moments in one run')
+    : words('외형과 충돌 영상이 필요합니다', 'Both video channels are required');
+  $('cross').querySelector('small').textContent = !pair
+    ? words('기준 영상이 필요합니다', 'Reference videos required')
+    : !other ? words('같은 검사와 시드에 다른 조건이 없습니다', 'No other condition for this test and seed')
+    : !verified.cohort ? words('비교 자료를 확인할 수 없습니다', 'Comparison data unavailable')
+    : words('같은 검사·시드의 서로 다른 조건', 'Different conditions, same test and seed');
+  menu.classList.toggle('active', active !== 'same');
+  $('compareLabel').textContent = active === 'same' ? words('비교','Compare') : $(active).querySelector('span').textContent;
+}
+function closeCompareMenu(focus = false) {
+  $('compareMenu').open = false;
+  if (focus) $('compareMenu').querySelector('summary').focus();
+}
+async function fetchAlternative(next,signal){
+  const path='/api/runs/'+encodeURIComponent(next.run_id);
+  const channel=['pick','probe'].includes(next.test_type)?next.test_type:'asset';
+  const [detail,data,raw]=await Promise.all([json(path,signal),json(path+'/cohort',signal),
+    next.artifacts.some(a=>a.channel===channel)?json(path+'/series?channel='+channel,signal).catch(()=>null):null]);
+  const fresh=await bridge.read(selected,signal);
+  if(signal.aborted||data.run_id!==next.run_id)throw Error();
+  if(!samePublication(shared,fresh.shared)){unavailable();throw Error()}
+  const checked=checkedRun(shared,fresh.shared,selected.variant_id,next,detail);
+  return {...checked,id:next.run_id,run:next,data,skipped:detail.execution_status==='skipped',
+    events:runEvents(next.test_type,raw,detail.metrics)};
+}
+function openRuns(resume){
+  if(!verified||!pair||crossTask)return;
+  compare(false);
+  pair.pause();
+  const task=crossTask=new AbortController();
+  $('single').hidden=$('cohort').hidden=$('resultText').hidden=$('physics').hidden=true;
+  $('crossRuns').hidden=false;
+  updatePlaybackMode();
+  snapshotRuns = mountRuns($('crossRuns'),{...verified,run,data:verified.cohort},alternatives(shared.runs,run),
+    next=>fetchAlternative(next,task.signal),task.signal,resume);
 }
 function compare(on) {
+  closeRuns();
   if (on && !pair) return;
   comparison?.destroy();
   comparison = null;
@@ -250,8 +366,7 @@ function compare(on) {
   }
   $('comparison').hidden = !on;
   $('single').hidden = on;
-  $('dual').setAttribute('aria-pressed', on);
-  $('same').setAttribute('aria-pressed', !on);
+  updatePlaybackMode();
   $('center').scrollTop = 0;
 }
 function sideLoader(current, view) {
@@ -304,9 +419,7 @@ function sideLoader(current, view) {
   host.after(error);
 }
 function runLabel(r) {
-  const el = document.createElement('span');
-  el.innerHTML = nameRun(r.test_type, r.condition);
-  return el.textContent;
+  return t(testLabel(r.test_type)) + ' · ' + t(conditionLabel(r.condition));
 }
 async function json(path, signal) {
   const response = await fetch(path, { signal, cache: 'no-store' });
@@ -319,15 +432,15 @@ function openMark(point, slot) {
     if (!comparison) compare(true);
     comparison.setPoint(slot, point);
   } else {
-    if (comparison) compare(false);
-    if (pair.seek(point.seconds, true)) highlight(point.seconds);
+    if (comparison||crossTask) compare(false);
+    if (pair.jump ? pair.jump(point.seconds) : pair.seek(point.seconds, true)) highlight(point.seconds);
   }
 }
 function highlight(time) {
   for (const item of $('cues').querySelectorAll('button'))
-    item.setAttribute('aria-pressed', Number(item.dataset.seconds) === time);
+    item.setAttribute('aria-pressed', time != null && Math.abs(Number(item.dataset.seconds) - time) < 0.00051);
 }
-function renderMedia() {
+function renderMedia(teamPoint) {
   const { v, c, marks } = verified;
   if (!v || !c) {
     $('stage').textContent =
@@ -335,24 +448,37 @@ function renderMedia() {
     return;
   }
   const urls = [v, c].map((id) => '/api/artifacts/' + encodeURIComponent(id));
-  pair = player(urls, verified, marks[0], plot, () => highlight(null));
-  $('dual').disabled = false;
-  $('cues').textContent = marks.length ? '근거 장면' : '등록된 영상 시점 없음';
+  const initial = teamPoint
+    ? { seconds: teamPoint.seconds, files: [{ id: teamPoint.artifact_id, video: [v, c].includes(teamPoint.artifact_id) }] }
+    : marks[0];
+  plot.onTime = highlight;
+  updatePlaybackMode();
+  $('cues').textContent = '';
+  const back = control(words('이전 시점','Back'), () => pair.back(), 'link');
+  back.hidden = true;
+  pair = player(urls, verified, initial, plot, () => highlight(null), available => { back.hidden = !available; });
+  $('cues').append(back);
+  for (const point of verified.teamMarks) {
+    const item = control(words('팀 · ','Team · ')+point.seconds.toFixed(3)+words('초','s'),()=>openMark(point));
+    item.dataset.seconds = point.seconds;
+    $('cues').append(item);
+  }
   for (const mark of marks) {
     const kind = mark.files.map((file) => (file.id === v ? '외형' : '충돌')).join(' · ');
-    const item = control(kind + ' ' + mark.seconds.toFixed(3) + '초', () => openMark(mark));
+    const authors = [...new Set(mark.files.flatMap(file => file.authors ?? []))].join(', ');
+    const item = control((authors ? authors + ' · ' : '') + kind + ' ' + mark.seconds.toFixed(3) + '초', () => openMark(mark));
     item.dataset.seconds = mark.seconds;
     $('cues').append(item);
   }
-  highlight(marks[0]?.seconds);
-  if (meeting && hasTwo()) compare(true);
+  highlight(teamPoint ? null : marks[0]?.seconds);
 }
-async function select(next) {
+async function select(next, teamPoint, resumeCross) {
   resetRun();
   run = next;
   const task = (runTask = new AbortController());
   $('center').scrollTop = 0;
   $('runs').value = run.run_id;
+  $('runs').title = $('runs').selectedOptions[0]?.textContent ?? '';
   const path = '/api/runs/' + encodeURIComponent(run.run_id);
   $('detail').href = '/#' + encodeURIComponent(run.run_id);
   $('stage').textContent = '고정 실행을 확인하고 있습니다.';
@@ -361,11 +487,12 @@ async function select(next) {
     const detail = await json(path, task.signal);
     if (task.signal.aborted) return;
     const channel = ['pick', 'probe'].includes(next.test_type) ? next.test_type : 'asset';
-    let series = null,
+    let rawSeries, series = null,
       seriesError = false;
     if (detail.execution_status === 'completed' && next.artifacts.some((a) => a.channel === channel)) {
       try {
-        series = chartData(channel, await json(path + '/series?channel=' + channel, task.signal));
+        rawSeries = await json(path + '/series?channel=' + channel, task.signal);
+        series = chartData(channel,rawSeries);
       } catch {
         seriesError = true;
       }
@@ -386,22 +513,38 @@ async function select(next) {
     if (task.signal.aborted) return;
     const fresh = await bridge.read(selected, task.signal);
     if (task.signal.aborted) return;
-    if (!samePublication(shared, fresh.shared)) {
+    if (!samePublication(shared, fresh.shared) ||
+        (teamPoint && JSON.stringify(decision) !== JSON.stringify(fresh.decision))) {
       unavailable();
       return;
     }
     decision = fresh.decision;
+    discussions = fresh.discussions ?? [];
     canRecord = !!fresh.canRecord;
     verified = checkedRun(shared, fresh.shared, selected.variant_id, next, detail);
+    if(verified)verified.events=runEvents(next.test_type,rawSeries,detail.metrics);
+    json(path + '/cohort', task.signal).then(data => {
+      if (task.signal.aborted || data.run_id !== next.run_id) return;
+      physicsInfo($('physics'),[{label:runLabel(next),data}]);
+      if(verified){
+        verified.cohort=data;
+        const others = alternatives(shared.runs,next);
+        updatePlaybackMode();
+        if (meeting && resumeCross && others.some(r => r.run_id === resumeCross.otherId)) openRuns(resumeCross);
+      }
+      linkCohort = mountCohort($('cohort'), data);
+      linkCohort?.(cohortTopic);
+    }).catch(() => {
+      if (!task.signal.aborted) $('cohort').textContent = words('동일 조건 비교를 불러오지 못했습니다.', 'Comparison unavailable.');
+    });
     if (verified && next.test_type === 'pick' && detail.source_run_id) verified.detail = detail;
     if (!verified) {
       $('stage').textContent =
         (detail.execution_status === 'skipped' ? '검사 건너뜀' : '실행 미완료') +
         (detail.status_reason ? ' · ' + detail.status_reason : '');
-      $('discussion').textContent = '이 조건에서 검사를 완료하지 못한 이유를 확인해주세요.';
       return;
     }
-    plot = { time: verified.marks[0]?.seconds ?? 0 };
+    plot = { test: next.test_type, time: teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0 };
     if (series) mountPlot(plot, series);
     else
       $('chart').textContent = seriesError
@@ -441,7 +584,10 @@ async function select(next) {
       );
     }
     $('chart').append(facts);
-    renderMedia();
+    verified.teamMarks = teamCitations(shared,decision,runLabel)
+      .filter(({point,run:r}) => r.run_id===run.run_id && point.channel==='video' && Number.isFinite(point.seconds))
+      .map(({point}) => ({...point,run_id:run.run_id,author:decision.reviewer}));
+    renderMedia(teamPoint);
     renderOpinions();
   } catch {
     if (task.signal.aborted) return;
@@ -450,71 +596,181 @@ async function select(next) {
     $('stage').append(control('다시 확인', () => select(next), 'link'));
   }
 }
-function opinion(item) {
+const opinionGroups = new WeakMap();
+const pinTopics = new WeakMap();
+let compact = false;
+try { compact = localStorage.getItem('simasset-compact-opinions') === 'true'; } catch {}
+function opinion(item, topic) {
+  const terms = topic?.group.terms ?? [];
+  const excerpt = topic?.state.related && item.memo ? relatedSentences(item.memo, terms) : item.memo;
   const row = document.createElement('article');
   row.className = 'op-row';
+
   row.innerHTML =
     '<div class="line op-byline"><bdi class="op-author"></bdi><span class="badge"></span></div><p dir="auto"></p><div class="op-links"></div>';
   row.querySelector('bdi').textContent = item.reviewer_name;
   const pinned = pins.includes(item);
   const pin = control(
-    pinned ? '고정 해제' : '고정',
+    t(pinned ? '고정 해제' : '고정'),
     () => {
       pins = togglePin(pins, item);
+      if (pinned) pinTopics.delete(item);
+      else if (topic) pinTopics.set(item, topic);
       if (!pinned && pins.length === 2) panel = 'pins';
       if (panel === 'pins' && pins.length === 0) panel = 'all';
       renderOpinions();
     },
     'pin-opinion'
   );
-  pin.setAttribute('aria-label', item.reviewer_name + ' 의견 ' + pin.textContent);
+  pin.setAttribute('aria-label', item.reviewer_name + ' · ' + pin.textContent);
   pin.setAttribute('aria-pressed', pinned);
   pin.disabled = !pinned && pins.length === 2;
-  if (pin.disabled) pin.title = '고정한 의견을 하나 해제하고 선택해주세요.';
+  if (pin.disabled) pin.title = t('고정한 의견을 하나 해제하고 선택해주세요.');
   row.querySelector('.op-byline').append(pin);
   const verdict = row.querySelector('.badge');
-  verdict.textContent = label[item.outcome];
+  verdict.textContent = t(label[item.outcome]);
   verdict.classList.add(item.outcome);
-  row.querySelector('p').textContent = item.memo || '별도 메모가 없습니다.';
-  const tags = (item.reasons ?? []).filter(reasonName);
+  if (item.memo?.trim()) highlightMemo(row.querySelector('p'), excerpt, terms);
+  else row.querySelector('p').textContent = t('별도 메모가 없습니다.');
+  if (item.memo?.trim()) {
+    const memo = row.querySelector('p');
+    const shortened = excerpt !== item.memo;
+    const expand = control(words('원문 보기','Read more'), () => {
+      const expanded = memo.classList.toggle('expanded');
+      if (shortened) highlightMemo(memo, expanded ? item.memo : excerpt, terms);
+      expand.setAttribute('aria-expanded',String(expanded));
+      expand.textContent = expanded ? words('접기','Collapse') : words('원문 보기','Read more');
+    }, 'op-expand');
+    expand.setAttribute('aria-expanded','false');
+    if (shortened) expand.classList.add('op-excerpt');
+    memo.after(expand);
+    const measure = () => {
+      if (!memo.classList.contains('expanded')) expand.hidden = !shortened && memo.scrollHeight <= memo.clientHeight + 1;
+    };
+    requestAnimationFrame(measure);
+    if (compact) measure();
+  }
+  const {runs:cited,points,reasons:scopedReasons} = topicEvidence(item,topic,shared.runs);
+  const scenes = points.filter((point) => namedMark(shared, item, point));
+  if (!item.memo?.trim() && scenes.length) {
+    row.querySelector('p').textContent = words('근거 장면 ' + scenes.length + '개', 'Scenes ' + scenes.length);
+  }
+  const tags = scopedReasons.filter(reasonName);
   if (tags.length) {
     const tag = document.createElement('small');
-    tag.textContent = tags.map(reasonName).join(' · ');
+    tag.textContent = tags.map((id) => t(reasonName(id))).join(' · ');
     row.querySelector('p').before(tag);
   }
   const links = row.querySelector('.op-links');
+
   for (const r of shared.runs) {
-    const tagged = item.reason_evidence?.some(link => link.run_id === r.run_id);
-    if (!tagged && !item.reasons?.includes(r.test_type + ':' + r.condition)) continue;
-    const b = control(runLabel(r) + ' ›', () => select(r));
-    b.setAttribute('aria-pressed', run === r);
-    links.append(b);
+    if (!cited.includes(r) && (topic || !scopedReasons.includes(r.test_type + ':' + r.condition))) continue;
+    const heading = [t(testLabel(r.test_type)), t(conditionLabel(r.condition)), t('시드 {seed}', { seed: r.seed })];
+    const marks = scenes.filter((point) => point.run_id === r.run_id);
+    if (r === run && marks.length && pair) continue;
+    for (const point of marks.length ? marks : [undefined]) {
+      const stamp = point ? ' · ' + point.seconds + words('초',' s') : '';
+      const b = control(heading.join(' · ') + stamp + ' ›', () => select(r,point));
+      b.setAttribute('aria-pressed', run === r);
+      links.append(b);
+    }
   }
-  for (const point of item.evidence_points ?? []) {
-    if (point.run_id !== run.run_id || !pair || !namedMark(shared, item, point)) continue;
+  for (const point of scenes) {
+    if (point.run_id !== run.run_id || !pair) continue;
     const target = document.createElement('div');
-    const channel = point.artifact_id === verified.v ? '외형' : '충돌';
-    const reasons = linkedReasons(item, point).map(id => reasonName(id) ?? id);
-    if (reasons.length) target.textContent = reasons.join(' · ') + ' ';
-    target.append(control(channel + ' ' + point.seconds.toFixed(3) + '초', () => openMark(point)));
-    if (meeting)
-      for (const slot of ['A', 'B']) target.append(control(slot + '에 고정', () => openMark(point, slot)));
+    const channel = t(point.artifact_id === verified.v ? '외형' : '충돌');
+    const reasons = linkedReasons(item, point).filter(id=>scopedReasons.includes(id)).map(id => t(reasonName(id) ?? id));
+    if (reasons.length && !tags.length) target.textContent = reasons.join(' · ') + ' ';
+    target.append(control(t('{channel} {seconds}초', { channel, seconds: point.seconds.toFixed(3) }), () => openMark(point)));
+    if (meeting) {
+      for (const slot of ['A', 'B']) {
+        const button = control(t('{slot}에 고정', { slot }), () => openMark(point, slot));
+        button.dataset.slot = slot;
+        target.append(button);
+      }
+    }
     links.append(target);
   }
   return row;
 }
+
+function topicControls(host, topic, explicit = false) {
+  const { group, mode, state } = topic;
+  const controls = document.createElement('div');
+  controls.className = 'topic-controls';
+  host.append(controls);
+  for (const [related, label] of [[true, words('관련 문장', 'Related sentences')], [false, words('전체 원문', 'Full text')]]) {
+    const button = control(label, () => {
+      state.related = related;
+      renderOpinions();
+    });
+    button.setAttribute('aria-pressed', Boolean(state.related) === related);
+    controls.append(button);
+  }
+  if (!group) return;
+  const enabled = state.linked !== false;
+  const toggle = control(words('연동', 'Link'), () => {
+    state.linked = !enabled;
+    renderOpinions();
+    if (!enabled) jump();
+  }, 'topic-link');
+  toggle.innerHTML = icon('link');
+  toggle.ariaLabel = toggle.title = words('관련 실행과 그래프 연동', 'Link run and chart');
+  toggle.setAttribute('aria-pressed', enabled);
+  controls.append(toggle);
+  function jump() {
+    const target = uniqueTopicRun(group);
+    if (target && target !== run) select(target);
+  }
+  focusTopic(group, mode, enabled);
+  if(mode==='issue' && group.key && panel==='all'){
+    mountIssueRecord($('info'),shared,group,text=>{
+      const draft=drafts.get(noteKey(selected));
+      if (!draft) return;
+      copyIssueRecord(draft,group,text);
+      panel='note';
+      renderOpinions();
+    });
+    const issueRow=$('info').querySelector('.issue-record');
+    issueRow.querySelector('strong').textContent=words('쟁점 기록 · 임시','Issue · unsaved');
+    if (decision) issueRow.querySelector('.issue-copy').textContent=words('검토 메모에 복사','Copy to notes');
+  }
+  if (explicit && enabled) jump();
+}
+
 function renderOpinions() {
   const host = $('info'),
     votes = shared.outcomes;
   const left = host.querySelector('#opinionList')?.scrollTop || 0;
   const prior = host.scrollTop;
+  delete host.dataset.opinionMode;
   host.innerHTML =
-    '<div class="summary-top"><div class="line"><h2>에셋 평가</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
+    '<div class="summary-top"><div class="line"><h2>' + words('에셋 전체 판정','Asset verdict') + '</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
     '<div class="read-switch"><div class="tabs"></div><select aria-label="의견 필터" id="opFilter"></select></div>' +
-    '<div id="opinionList"></div><div class="discuss"><h3>함께 확인할 점</h3><p id="discussion"></p></div>';
+    '<div id="opinionList"></div>';
   $('decision').textContent = decision ? '팀 ' + label[decision.outcome] : '팀 미확정';
-  $('discussion').textContent = questions[run.test_type] || '이 장면에서 무엇을 확인해야 할까요?';
-  $('opFilter').add(new Option('전체', 'all'));
+  const notes = (shared.opinions ?? []).filter(o => o.memo?.trim()).length;
+  if (shared.opinions?.length && ['all','pins'].includes(panel)) {
+    const toggle = control('', () => {
+      compact = !compact;
+      try { localStorage.setItem('simasset-compact-opinions',String(compact)); } catch {}
+      renderOpinions();
+    }, 'op-density');
+    function updateDensity() {
+      host.classList.toggle('op-compact', compact);
+      toggle.textContent = compact ? words('원문 펼치기','Expand notes') : words('짧게 보기','Compact');
+      toggle.setAttribute('aria-pressed', String(compact));
+    }
+    updateDensity();
+    host.querySelector('.summary-top .line').insertBefore(toggle, $('decision'));
+  }
+  if (shared.opinions?.length) {
+    const caption = document.createElement('small');
+    caption.textContent = (document.documentElement.lang === 'en' ? 'Notes ' : '사유 작성 ') + notes + '/' + shared.opinions.length;
+    host.querySelector('.vote-line').append(caption);
+  }
+  $('opFilter').setAttribute('aria-label', t('의견 필터'));
+  $('opFilter').add(new Option(t('전체'), 'all'));
   for (const [code, color] of [
     ['pass', 'green'],
     ['fail', 'red'],
@@ -523,15 +779,15 @@ function renderOpinions() {
     const n = Number(votes[code] ?? 0);
     host
       .querySelector('.vote-line')
-      .insertAdjacentHTML('beforeend', '<span>' + label[code] + ' <b>' + n + '</b></span>');
+      .insertAdjacentHTML('beforeend', '<span>' + t(label[code]) + ' <b>' + n + '</b></span>');
     if (n)
       host
         .querySelector('.bar')
         .insertAdjacentHTML('beforeend', '<i style="--t:var(--' + color + ');flex:' + n + '"></i>');
-    $('opFilter').add(new Option(label[code], code));
+    $('opFilter').add(new Option(t(label[code]), code));
   }
   for (const [id, count] of observationCounts(shared.opinions ?? [])) {
-    $('opFilter').add(new Option(reasonName(id) + ' · ' + count + '명', id));
+    $('opFilter').add(new Option(t(reasonName(id)) + ' · ' + count, id));
   }
   $('opFilter').value = filter;
   if (!$('opFilter').value) $('opFilter').value = filter = 'all';
@@ -545,10 +801,10 @@ function renderOpinions() {
     box = $('opinionList');
   if (panel === 'all' && !opinions.length) panel = 'summary';
   for (const [title, state] of [
-    ['의견 ' + opinions.length, 'all'],
-    ['고정 ' + pins.length + '/2', 'pins'],
-    ['요약', 'summary'],
-    ['결론 초안', 'note'],
+    [t('의견 {count}', { count: opinions.length }), 'all'],
+    [t('고정 {count}/2', { count: pins.length }), 'pins'],
+    [t('요약'), 'summary'],
+    ...(panel === 'note' ? [[t('결론 초안'), 'note']] : []),
   ]) {
     if (!opinions.length && (state === 'all' || state === 'pins')) continue;
     const button = control(title, () => {
@@ -560,18 +816,26 @@ function renderOpinions() {
     host.querySelector('.tabs').append(button);
   }
   $('opFilter').hidden = panel !== 'all';
-  if (panel === 'note') {
+  if (panel !== 'all' && panel !== 'pins') focusTopic(null, 'reviewer', false);
+  {
     const row = selected,
       publication = shared,
       task = caseTask;
     const key = noteKey(row);
-    if (!drafts.has(key)) drafts.set(key, bridge.draft?.(row) ?? { text: '', selection: 'continue' });
-    renderNote(
-      box,
+    const priorDraft = drafts.get(key);
+    if (!priorDraft || !samePublication(priorDraft.publication, publication)) {
+      const draft = bridge.draft?.(row) ?? { text: '', selection: '' };
+      drafts.set(key, { ...draft, publication });
+    }
+    drawer.render(
+      { panel, box, decision, shared, runLabel, select, discussions,
+        showPanel: next => {
+          if (next === 'note' && $('infoToggle')?.getAttribute('aria-expanded') === 'false') $('infoToggle').click();
+          panel = next; renderOpinions(); } },
       drafts.get(key),
       () => ({
-        label: runLabel(run) + ' · 시드 ' + run.seed,
-        points: comparison ? comparison.getTimes() : pair?.ready() ? [{ seconds: pair.time() }] : [],
+        label: runLabel(run) + words(' · 시드 ', ' · Seed ') + run.seed + ' · ' + run.run_id,
+        points: comparison ? comparison.getTimes() : !crossTask && pair?.ready() ? [{ seconds: pair.time() }] : [],
       }),
       canRecord && bridge.transfer
         ? async (draft) => {
@@ -580,17 +844,57 @@ function renderOpinions() {
               throw Error();
             await bridge.transfer(row, draft);
           }
-        : null
+        : null,
+      publication,
+      runLabel,
+      publication.ai_enabled && publication.opinions?.length >= 2 && bridge.assist ? async adopted => {
+        const answer = await bridge.assist(row, adopted, task.signal);
+        if (task.signal.aborted || !samePublication(publication, (await bridge.read(row, task.signal)).shared))
+          throw Error();
+        return answer;
+      } : null
     );
-  } else if (panel === 'pins') {
+  }
+  if(panel==='note' && decision){
+    const draft=drafts.get(noteKey(selected));
+    const title=document.createElement('label');
+    title.textContent=words('검토 메모 · 창을 닫으면 사라집니다. 확정된 판정은 유지됩니다.','Local notes expire on close. The verdict is unchanged.');
+    const input=document.createElement('textarea');
+    input.rows=4;
+    input.value=draft.text;
+    input.oninput=()=>{draft.text=input.value;};
+    title.append(input);
+    title.className='local-issue-note';
+    const copyNote=control(words('메모 복사','Copy notes'), async()=>{
+      try{await navigator.clipboard.writeText(input.value);copyNote.textContent=words('복사 완료','Copied');}
+      catch{input.focus();input.select();}
+    });
+    box.append(title,copyNote);
+  }
+  if (panel === 'pins') {
     box.classList.add('pinned-opinions');
     if (!pins.length)
-      box.textContent = '의견에서 이름 옆의 고정을 누르면 두 사람의 의견을 비교할 수 있습니다.';
-    for (const item of pins) box.append(opinion(item));
+      box.textContent = t('의견에서 이름 옆의 고정을 누르면 두 사람의 의견을 비교할 수 있습니다.');
+    const first = pinTopics.get(pins[0]);
+    const common = first && pins.every((item) => {
+      const topic = pinTopics.get(item);
+      return topic?.mode === first.mode && topic.group.key === first.group.key;
+    });
+    const group = common && groupOpinions(pins, shared.runs, first.mode, reasonName)
+      .find((entry) => entry.key === first.group.key);
+    if (!group) focusTopic(null, 'reviewer', false);
+    if (pins.some((item) => pinTopics.has(item))) {
+      const header = document.createElement('div');
+      header.className = 'pinned-topics';
+      box.before(header);
+      if (group) header.textContent = t(group.label);
+      topicControls(header, { ...first, state: opinionGroups.get(shared), group });
+    }
+    for (const item of pins) box.append(opinion(item, pinTopics.get(item)));
     if (pins.length === 1)
       box.append(
         control(
-          '다른 의견 고르기',
+          t('다른 의견 고르기'),
           () => {
             filter = 'all';
             panel = 'all';
@@ -602,10 +906,9 @@ function renderOpinions() {
   } else if (panel === 'summary') {
     if (!opinions.length) box.textContent = '현재 공개된 집계와 공통 근거만 표시합니다.';
     if (decision?.details?.memo) {
-      const p = document.createElement('p');
-      p.textContent = decision.details.memo;
-      box.append(p);
+      renderDecisionMemo(box, decision.details.memo, shared);
     }
+    renderTeamCitations(box, shared, decision, runLabel, select);
     for (const reason of shared.reasons) {
       const r = shared.runs.find((r) => r.test_type + ':' + r.condition === reason.reason);
       if (r) box.append(control(runLabel(r) + ' · ' + reason.count + '명', () => select(r), 'reason'));
@@ -615,30 +918,60 @@ function renderOpinions() {
       'beforeend',
       fact('회차 기준', shared.rubric_version) + fact('에셋 버전', shared.asset_hash.slice(0, 8))
     );
-  } else {
-    const folded = document.createElement('details');
-    folded.className = 'rest';
+  } else if (panel !== 'note') {
     const matched = opinions.filter((o) => filter === 'all' || filter === o.outcome || o.reasons?.includes(filter));
-    for (const item of matched) {
-      const include = item.memo?.trim() || item.reasons?.length || item.evidence_points?.length;
-      (include ? box : folded).append(opinion(item));
-    }
-    if (!matched.length) box.textContent = '이 판정의 의견이 없습니다.';
-    if (folded.childElementCount) {
-      folded.insertAdjacentHTML(
-        'afterbegin',
-        '<summary>메모 없는 의견 ' + folded.childElementCount + '개</summary>'
-      );
-      folded.open = !box.childElementCount;
-      box.append(folded);
-    }
+    if (!opinionGroups.has(shared)) opinionGroups.set(shared, {related:true});
+    const state = opinionGroups.get(shared);
+    const selector = document.createElement('div');
+    box.before(selector);
+    mountOpinionGroups(selector, {
+      opinions: matched,
+      runs: shared.runs,
+      reasonName,
+      currentRun: run,
+      state,
+      render(items, terms, group, explicit) {
+        box.replaceChildren();
+        box.scrollTop = 0;
+        const topic = group?.key && state.mode !== 'reviewer' ? { group, mode: state.mode, state } : null;
+        host.dataset.opinionMode=state.mode;
+        host.querySelector('.issue-record')?.remove();
+        selector.querySelector('.topic-controls')?.remove();
+        const folded = document.createElement('details');
+        folded.className = 'rest';
+        for (const section of groupedOpinions(items,state.mode)){
+          if(section.label){
+            const h=document.createElement('h3');
+            h.className='opinion-outcome';
+            h.dataset.outcome=section.outcome;
+            h.textContent=section.label;
+            box.append(h);
+          }
+          for(const item of section.items){
+          const include = item.memo?.trim() || item.reasons?.length || item.evidence_points?.length;
+            (include || section.label ? box : folded).append(opinion(item, topic));
+          }
+        }
+        if (!items.length) box.textContent = t('해당 의견이 없습니다.');
+        if (folded.childElementCount) {
+          const summary = document.createElement('summary');
+          summary.textContent = t('메모 없는 의견 {count}개', { count: folded.childElementCount });
+          folded.prepend(summary);
+          folded.open = !box.childElementCount;
+          box.append(folded);
+        }
+        if (topic) topicControls(selector, topic, explicit);
+        else focusTopic(null, 'reviewer', false);
+      },
+    });
   }
   if (panel === 'pins') box.scrollTop = 0;
-  else box.scrollTop = left;
+  else box.scrollTop = host.dataset.opinionMode === 'issue' ? 0 : left;
   host.scrollTop = prior;
 }
 window.startDesk = (options) => {
   bridge = options;
+  setLanguage(options.lang, false);
   theme(options.dark);
   $('round').textContent = options.row.round_id;
   $('collapse').innerHTML = icon('rail');
@@ -650,11 +983,41 @@ window.startDesk = (options) => {
     list();
   };
   $('exit').onclick = options.close;
-  $('same').onclick = () => compare(false);
-  $('dual').onclick = () => compare(true);
+  const action = (id, glyph, text) => {
+    const el = $(id);
+    el.innerHTML = icon(glyph);
+    el.title = el.ariaLabel = text;
+  };
+  action('exit', 'close', words('비교 닫기','Close comparison'));
+  action('openRail', 'rail', words('목록 펼치기','Show list'));
+  action('toolMenu', 'share', words('공유 및 보기 설정','Sharing and display'));
+  const mode = $('viewMode');
+  mode.title = mode.ariaLabel = words('보기 방식','View mode');
+  if (options.lang === 'en') {
+    ['Basic','Meeting','Present'].forEach((text,i) => mode.options[i].text = text);
+    ['Review','Cases','Operations'].forEach((text,i) => document.querySelectorAll('header nav a')[i].textContent = text);
+  }
+  mode.onchange = () => {
+    const value = mode.value;
+    if ((value !== 'basic') !== meeting) setMeeting(value !== 'basic');
+    showcase(value === 'slides');
+  };
+  $('same').onclick = () => { closeCompareMenu(); compare(false); };
+  $('dual').onclick = () => { closeCompareMenu(true); if (!comparison) compare(true); };
+  $('cross').onclick = () => { closeCompareMenu(true); openRuns(); };
+  document.addEventListener('pointerdown', e => {
+    if (!$('compareMenu').contains(e.target)) closeCompareMenu();
+  });
+  $('compareMenu').addEventListener('focusout', e => {
+    if (e.relatedTarget && !$('compareMenu').contains(e.relatedTarget)) closeCompareMenu();
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.fullscreenElement) return;
     e.preventDefault();
+    if ($('compareMenu').open) return closeCompareMenu(true);
+    if ($('meetingTools').open) { $('meetingTools').open = false; $('toolMenu').focus(); return; }
+    if (drawer.close()) return;
+    if (document.body.classList.contains('showcase')) return showcase(false);
     if (meeting) setMeeting(false);
     else options.close();
   });
@@ -667,6 +1030,9 @@ window.startDesk = (options) => {
           panel,
           filter,
           dual: !!comparison,
+          cross: snapshotRuns?.(),
+          topic: opinionGroups.get(shared),
+          point: !crossTask && !comparison && pair?.ready() ? {seconds: pair.time(), artifact_id: verified.v} : null,
           times: comparison?.getTimes() ?? [],
           ids: pins.map((o) => o.reviewer_id).filter(Boolean),
         };
@@ -679,10 +1045,25 @@ window.startDesk = (options) => {
   });
   setInterval(recheck, 30000);
   window.addEventListener('focus', recheck);
-  choose(options.row);
+  tools = installMeetingTools({
+    bridge, choose, select, setMeeting,
+    state: () => ({rows,selected,shared,run,pair,comparison:comparison||crossTask,meeting,verified}),
+  });
+  choose(options.row).then(() => tools.start(options.scene));
   queue().catch(() => {
     $('list').textContent = '목록을 불러오지 못했습니다.';
   });
 };
 if (window === window.parent)
   document.body.textContent = '함께 검토에서 에셋을 선택한 뒤 비교 화면 열기를 눌러주세요.';
+
+else {
+  const infoToggle=document.createElement('button'); infoToggle.id='infoToggle';
+  $('theme').before(infoToggle);
+  infoToggle.innerHTML = icon('panel');
+  infoToggle.setAttribute('aria-controls','info');
+pane({root:$('work'),side:$('info'),toggle:infoToggle,handle:divider($('work'),'의견 너비 조절'),
+  key:'meeting-opinions',right:true,min:270,maximum:w=>w*.52,opened:()=>words('의견 접기','Hide opinions'),closed:()=>words('의견 펼치기','Show opinions')});
+pane({root:$('desk'),side:$('rail'),external:true,handle:divider($('desk'),'목록 너비 조절'),
+  key:'meeting-list',min:220,maximum:w=>w*.34});
+}

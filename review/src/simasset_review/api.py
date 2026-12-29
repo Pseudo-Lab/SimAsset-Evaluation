@@ -23,6 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .case_api import register as register_case_search
 from .case_source import PublishedCases
+from .cohort import cohort
 from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add_judgment, add_asset_judgment, import_bundle, asset_visibility
 from .decisions import DecisionForbidden, decision_state, record_team_review
@@ -130,7 +131,15 @@ class Judgment(Verdict):
     def reason_or_memo(self): return self.require_reason(self.rationale)
 
 
+class AssetScene(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    run_id: UUID
+    artifact_id: UUID
+    seconds: float = Field(ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False, strict=True)
+
+
 class AssetJudgment(Verdict):
+    scenes: list[AssetScene] = Field(default_factory=list, max_length=20)
     memo: str = Field(default='',max_length=5000)
     latest_judgment_id: UUID | None = None
 
@@ -165,6 +174,12 @@ class ReasonEvidence(BaseModel):
     run_id: UUID
     artifact_id: UUID
     seconds: float | None = Field(default=None, ge=0, le=MAX_EVIDENCE_SECONDS, allow_inf_nan=False, strict=True)
+
+
+class DiscussionHint(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    adopted: list[UUID] = Field(max_length=20)
+    lang: Literal['ko', 'en'] = 'ko'
 
 
 class PersonalReview(VerdictFields):
@@ -262,7 +277,14 @@ def drop_tilt(row):
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.load()
     app = FastAPI(title='SimAsset Review',version='0.1.0')
-    register_case_search(app, PublishedCases(settings, selection), settings.state)
+    # Give the whole UI a new path when any file changes. Relative module
+    # imports and CSS URLs then inherit the same version as the entry point.
+    fingerprint = hashlib.sha256()
+    for path in sorted(p for p in STATIC_DIR.rglob('*') if p.is_file()):
+        fingerprint.update(path.relative_to(STATIC_DIR).as_posix().encode() + b'\0')
+        fingerprint.update(hashlib.sha256(path.read_bytes()).digest())
+    static_path = f'/static/v-{fingerprint.hexdigest()[:16]}'
+    register_case_search(app, PublishedCases(settings, selection), settings.state, static_path=static_path)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','::1','testserver'])
 
     @app.exception_handler(RequestValidationError)
@@ -282,9 +304,9 @@ def create_app(settings: Settings | None = None):
                                     headers={'Cache-Control':'no-store'})
         result=await call_next(request)
         path = request.url.path
-        if (path.startswith(('/api/reviewer-session','/api/variants/','/api/ops'))
+        if (path.startswith(('/api/reviewer-session','/api/variants/','/api/ops','/api/meeting-position/'))
                 or path in ('/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue','/api/shared-review-queue')
-                or (path.startswith('/api/runs/') and path.count('/')==3)):
+                or (path.startswith('/api/runs/') and (path.count('/')==3 or path.endswith('/cohort')))):
             result.headers['Cache-Control']='no-store'
         result.headers['X-Content-Type-Options']='nosniff'
         result.headers['Referrer-Policy']='same-origin'
@@ -354,6 +376,13 @@ def create_app(settings: Settings | None = None):
         row=get_run(settings,run_id)
         if not row: raise HTTPException(404,'실행이 없습니다.')
         return row
+
+    @app.get('/api/runs/{run_id}/cohort')
+    def run_cohort(run_id: UUID):
+        result = cohort(settings, run_id)
+        if result is None:
+            raise HTTPException(404, '실행이 없습니다.')
+        return result
 
     @app.get('/api/artifacts/{artifact_id}')
     def media(artifact_id:UUID):
@@ -434,6 +463,9 @@ def create_app(settings: Settings | None = None):
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 공동 검토 사례가 없습니다.') from error
 
+    from .meeting_position import register_positions
+    register_positions(app, shared_review, selection)
+
     @app.get('/api/variants/{variant_id}/review-publication')
     def review_publication(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
         return read_publication(settings, variant_id, round_id, selection(request))
@@ -462,6 +494,23 @@ def create_app(settings: Settings | None = None):
             return read_personal_review(settings, variant_id, selection(request), round_id)
         except ReviewUnavailable as error:
             raise HTTPException(404, '조회할 수 있는 개인 평가 배정이 없습니다.') from error
+
+    @app.post('/api/variants/{variant_id}/discussion-hint')
+    def discussion_hint(variant_id: UUID, data: DiscussionHint, request: Request,
+                        round_id: str = Query(pattern=ROUND_ID_PATTERN)):
+        from .discussion_hints import discussion
+
+        before = shared_review(variant_id, request, round_id)
+        opinions = before.get('opinions') or []
+        if len(opinions) < 2 or not all(o.get('reviewer_id') and o.get('reviewer_name') for o in opinions):
+            raise HTTPException(409, 'Closed, published reviews required')
+        try:
+            answer = discussion(before, {str(item) for item in data.adopted}, data.lang)
+        except ValueError as error:
+            raise HTTPException(409, 'Evidence is outside the published review') from error
+        if shared_review(variant_id, request, round_id) != before:
+            raise HTTPException(409, 'Review evidence has changed')
+        return answer
 
     @app.post('/api/variants/{variant_id}/review-hint')
     def review_hint(variant_id: UUID, request: Request, round_id: str = Query(pattern=ROUND_ID_PATTERN)):
@@ -558,13 +607,6 @@ def create_app(settings: Settings | None = None):
         with settings.connect() as conn: conn.execute('SELECT 1')
         return {'status':'ok','scope':'local-prototype'}
 
-    # Give the whole UI a new path when any file changes. Relative module
-    # imports and CSS URLs then inherit the same version as the entry point.
-    fingerprint = hashlib.sha256()
-    for path in sorted(p for p in STATIC_DIR.rglob('*') if p.is_file()):
-        fingerprint.update(path.relative_to(STATIC_DIR).as_posix().encode() + b'\0')
-        fingerprint.update(hashlib.sha256(path.read_bytes()).digest())
-    static_path = f'/static/v-{fingerprint.hexdigest()[:16]}'
     html = (STATIC_DIR/'index.html').read_text(encoding='utf-8')
     html = html.replace('"/static/', f'"{static_path}/')
 

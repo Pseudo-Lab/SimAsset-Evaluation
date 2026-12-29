@@ -300,3 +300,34 @@ def test_simultaneous_writers_and_revision_chains(database, client, paths):
         for table in ('run_judgments','asset_judgments'):
             row = conn.execute(f'SELECT reviewer FROM {table} WHERE reviewer_id=%s ORDER BY reviewed_at DESC LIMIT 1',(B,)).fetchone()
             assert row['reviewer'] == ROSTER[B]
+
+
+def test_asset_scene_roundtrip_preserves_both_histories(client, database, bundle, namespace):
+    from uuid import uuid4
+    from test_video_fps import mp4
+
+    edit_meta(bundle/'meta.json', lambda m: m.update(fixture_case=namespace))
+    (bundle/'clip_visual.mp4').write_bytes(mp4(15360, 256, 150))
+    run = import_bundle(database, bundle, namespace, 'fixture')['run_id']
+    path = f'/api/runs/{run}'
+    assert client.post(path+'/judgments', json=PASS).status_code == 201
+    asset = '/api/variants/'+client.get(path).json()['variant_id']+'/judgments'
+    old = client.post(asset, json=PASS)
+    assert old.status_code == 201
+    before = client.get(path).json()
+    video = next(a for a in before['artifacts'] if a['filename'] == 'clip_visual.mp4')
+    other = next(a for a in before['artifacts'] if a['artifact_type'] != 'video')
+    payload = {**PASS, 'latest_judgment_id': old.json()['judgment_id']}
+    scene = {'run_id': str(run), 'artifact_id': video['artifact_id'], 'seconds': 0.8}
+    for invalid in ([scene, scene], [{**scene, 'run_id': str(uuid4())}],
+                    [{**scene, 'artifact_id': other['artifact_id']}], [{**scene, 'seconds': 3}]):
+        assert client.post(asset, json={**payload, 'scenes': invalid}).status_code == 409
+    payload['scenes'] = [scene]
+    assert client.post(asset, json=payload).status_code == 201
+    assert client.post(asset, json=payload).status_code == 409
+    after = client.get(path).json()
+    history = after['asset_review']['history']
+    assert after['judgments'] == before['judgments']
+    assert history[1:] == before['asset_review']['history']
+    assert history[0]['details']['scenes'] == [
+        {**scene, 'filename': video['filename'], 'sha256': video['sha256']}]

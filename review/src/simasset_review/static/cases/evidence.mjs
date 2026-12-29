@@ -1,3 +1,4 @@
+import {videoView} from '../video-view.mjs';
 import { esc, icon } from '../meeting/ui.mjs';
 import { tracePath } from '../meeting/metrics.mjs';
 
@@ -148,6 +149,7 @@ function mountVideo(host, url, { point, file }, { text, time, signal, failure })
   const slider = host.querySelector('input');
   const [citation, shown] = host.querySelectorAll('.video-info span');
   const actions = host.querySelector('.media-actions');
+  host.querySelector('.video-controls').append(videoView([video]));
   let duration = file.duration;
   let frame;
 

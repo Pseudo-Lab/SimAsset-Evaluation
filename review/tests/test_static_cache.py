@@ -70,3 +70,22 @@ def test_changing_only_a_module_changes_the_static_version(tmp_path, monkeypatch
     changed = served_paths()
     assert len(changed) == len(original)
     assert changed.isdisjoint(original)
+
+
+def test_review_cases_and_ops_use_same_shell_and_proxy_target(tmp_path):
+    app = api.create_app(Settings(tmp_path, 'unused'))
+    with TestClient(app) as client:
+        shared = None
+        for route, key in [('/', 'review'), ('/case-search', 'cases'), ('/ops', 'ops')]:
+            html = client.get(route).text
+            assert f'data-workspace="{key}"' in html
+            # Nginx rewrites the dashboard origin in HTML, never inside scripts.
+            assert 'data-grafana="http://127.0.0.1:3015/' in html
+            paths = asset_paths(html)
+            assert all(re.match(r'/static/v-[0-9a-f]{16}/', path) for path in paths)
+            shell = {p for p in paths if p.endswith(('/theme.js', '/navigation.js', '/navigation.css'))}
+            assert len(shell) == 3
+            if shared is None:
+                shared = shell
+            assert shell == shared
+            assert all(client.get(path).status_code == 200 for path in paths)

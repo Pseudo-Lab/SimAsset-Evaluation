@@ -61,11 +61,12 @@ header,
   background: var(--head);
 }
 header {
-  height: 60px;
+  padding-inline: 18px;
+  height: 54px;
   gap: 4vw;
 }
 header strong {
-  font-size: 23px;
+  font-size: 20px;
   gap: 9px;
   letter-spacing: -0.7px;
 }
@@ -76,7 +77,7 @@ nav {
 nav button {
   height: 100%;
   position: relative;
-  font-size: 16px;
+  font-size: 14px;
 }
 nav button[aria-current='page'] {
   color: var(--text);
@@ -241,7 +242,7 @@ time,
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(352px, 30%, 510px);
-  min-height: calc(100dvh - 114px);
+  min-height: calc(100dvh - 108px);
 }
 .evidence {
   padding: 0 1.6vw 12px 2vw;
@@ -621,14 +622,11 @@ body.focus #graph {
   }
 }
 @media (max-height: 820px) {
-  header {
-    height: 50px;
-  }
   .bar {
     min-height: 46px;
   }
   .workspace {
-    min-height: calc(100dvh - 96px);
+    min-height: calc(100dvh - 100px);
   }
   aside section {
     padding-block: 10px;

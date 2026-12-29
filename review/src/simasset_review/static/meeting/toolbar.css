@@ -1,0 +1,81 @@
+/* Keep workspace navigation and the selected asset on separate rows. */
+header.app-header {
+  --text:var(--ink); --header:var(--paper); --accent:var(--green); --border:var(--line);
+  --surface:var(--paper); --hover-border:var(--line);
+  height:var(--top); gap:20px; padding:0 var(--shell-gutter);
+  flex-wrap:nowrap; justify-content:flex-start;
+}
+header.app-header .brand {margin:0}
+header.app-header nav {align-self:center; width:auto; order:0; flex-wrap:nowrap; overflow:visible}
+header.app-header .header-actions {gap:6px; flex-shrink:0}
+header.app-header #viewMode {width:auto; padding:0 7px}
+header.app-header .header-actions > button:not(#liveStop),header.app-header #toolMenu {
+  height:34px; width:34px; display:grid; place-items:center; padding:0;
+  border:0; border-radius:5px; color:var(--ink); background:transparent; list-style:none;
+}
+#toolMenu::-webkit-details-marker {display:none}
+header.app-header :is(#toolMenu,button):hover {background:var(--hover)}
+header.app-header .header-actions svg {width:19px;height:19px}
+#infoToggle[aria-expanded=false] svg {transform:scaleX(-1)}
+header.app-header #meetingTools>div {right:-70px; width:min(310px,85vw)}
+#meetingTools #round {display:block;max-width:100%;color:var(--muted)}
+#desk #heading .heading {
+  position:static; display:flex; align-items:center; flex-wrap:nowrap; max-width:none;
+  padding:0 16px; min-height:44px; height:auto; gap:14px;
+}
+#desk #heading .title {min-width:0;max-width:25vw}
+#desk #heading .title h1 {font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#heading #progress {display:flex;flex:none; font-size:13px;gap:4px}
+#heading #progress span {display:none}
+#heading #progress button {height:30px;width:26px}
+#desk #heading #picker {min-width:0;flex:1;max-width:440px;margin:0}
+#desk #heading #picker .line {height:auto;min-height:32px;border:0;gap:5px}
+#desk #heading #picker select {font-size:14px;min-width:0;max-width:100%;flex:1}
+#desk #heading #picker .spacer {display:none}
+#desk #heading #compareBar {margin-left:auto;border:0;gap:8px;height:42px}
+#compareBar {white-space:nowrap}
+#compareBar #same, #compareMenu summary {
+  display:flex; align-items:center; gap:8px; padding:0 10px; height:32px; border:0;
+  font:inherit; font-size:14px; font-weight:550; color:var(--muted);
+  background:transparent; cursor:pointer; border-radius:5px; list-style:none;
+}
+#compareMenu summary::-webkit-details-marker {display:none}
+#compareMenu summary::after {
+  content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:translateY(-2px) rotate(45deg);
+}
+#compareMenu[open] summary::after {transform:translateY(2px) rotate(225deg)}
+#compareBar #same[aria-pressed=true], #compareMenu.active summary,
+#compareMenu button[aria-pressed=true] {color:var(--green);background:var(--selected)}
+#compareMenu {position:relative}
+#compareMenu > div {
+  position:absolute;top:calc(100% + 5px);right:0;display:grid;width:min(282px,88vw);
+  padding:5px;background:var(--paper);border:1px solid var(--line);
+  border-radius:8px;box-shadow:0 6px 22px #0002;
+}
+#compareMenu button {display:grid;gap:4px;text-align:left;padding:10px 12px;white-space:normal}
+#compareMenu small {font-size:13px;font-weight:400;color:var(--muted)}
+#compareMenu button:disabled {cursor:not-allowed;opacity:.65}
+#compareBar #same:hover,#compareMenu summary:hover,#compareMenu button:enabled:hover {background:var(--hover)}
+#compareBar :focus-visible {outline:2px solid var(--green);outline-offset:1px}
+#desk #heading #resultText:empty {display:none}
+@media(max-width:980px){
+  header.app-header {gap:10px}
+  header.app-header nav {gap:10px}
+  header.app-header .brand {font-size:0;gap:0}
+  header.app-header .brand::after {display:none}
+  #desk #heading .heading {gap:7px;padding-inline:8px;flex-wrap:wrap}
+  #desk #heading #picker {max-width:none;flex:1 1 185px}
+  #heading #detail {display:none}
+}
+@media(max-width:700px){
+  header.app-header .brand,header.app-header nav a:not([aria-current]) {display:none}
+  header.app-header .header-actions {gap:2px}
+  #desk #heading .title {max-width:47vw}
+  #desk #heading #compareBar {margin:0;width:100%}
+}
+
+#desk #cues:not(:has(button:not([hidden]))) {display:none}
+#desk #info button.topic-link {min-width:28px;display:inline-grid;place-items:center}
+#info .topic-link svg {width:16px;height:16px}
+#desk #heading #progress button:focus-visible, header.app-header :focus-visible {outline:2px solid var(--green);outline-offset:1px}

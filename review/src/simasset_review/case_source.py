@@ -6,19 +6,12 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+from .asset_names import korean_name
 from .artifacts import ArtifactIntegrityError, find_artifacts, verified_artifact_path
 from .independent_reviews import (
     SHARED_ORDER, SHARED_PUBLIC, SHARED_TARGETS, has_decision_schema, has_publication_schema,
     read_shared_cases, shared_reviewer,
 )
-
-
-_LABELS = json.loads((Path(__file__).parent / "static/meeting/asset-names.json").read_text(encoding="utf-8"))
-
-
-def korean_name(asset):
-    short = asset.partition("_")[2].partition("-")[0]
-    return _LABELS["names"].get(asset) or _LABELS["kr"].get(short, "")
 
 
 def citations(row):

@@ -12,7 +12,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .artifacts import video_fps
+from .artifacts import verified_artifact_path, video_fps, video_timing
 from .bundle import STATUSES, InvalidBundle, derived_pose_replay, digest, uid, snapshot, parse, media_type
 from .independent_reviews import backfill_publications, guard_legacy_judgments, has_decision_schema, lock_asset, protected_variant_ids
 from .reviewers import Selection
@@ -320,6 +320,37 @@ def latest_asset_judgment_id(conn, variant_id):
     return row['judgment_id'] if row else None
 
 
+def asset_scenes(conn, objects, variant_id, points):
+    """Resolve evidence only through this asset's runs and verified video files."""
+    output, seen, videos = [], set(), {}
+    for point in points:
+        pair = (point['run_id'], point['artifact_id'])
+        seconds = point['seconds']
+        key = (*pair, seconds)
+        if key in seen:
+            raise ValueError('이미 첨부한 장면입니다.')
+        seen.add(key)
+        if pair not in videos:
+            file = conn.execute("""SELECT a.*, r.bundle_sha256 FROM run_artifacts a
+                JOIN test_runs r USING(run_id) JOIN test_cases c USING(case_id)
+                WHERE c.variant_id=%s AND a.run_id=%s AND a.artifact_id=%s
+                AND a.artifact_type='video' AND a.mime_type='video/mp4'""",
+                (variant_id, *pair)).fetchone()
+            if not file:
+                raise ValueError('이 에셋의 실행에 속한 영상을 선택해주세요.')
+            path = verified_artifact_path(objects, file, cached=True)
+            timing = video_timing(objects, path)
+            if not timing or timing[1] <= 0:
+                raise ValueError('영상 길이를 확인할 수 없습니다.')
+            videos[pair] = (file, timing[0] / timing[1])
+        file, duration = videos[pair]
+        if not 0 <= seconds <= duration + 0.0005:  # Player rounds to milliseconds.
+            raise ValueError('영상 범위를 벗어난 시점입니다.')
+        output.append({'run_id': str(pair[0]), 'artifact_id': str(pair[1]), 'seconds': seconds,
+                       'filename': file['filename'], 'sha256': file['sha256']})
+    return output
+
+
 def add_asset_judgment(settings, variant_id, data, selection=Selection()):
     """Add the asset file's new latest judgment. Earlier rows stay as history."""
     with settings.connect() as conn:
@@ -343,5 +374,7 @@ def add_asset_judgment(settings, variant_id, data, selection=Selection()):
         details = {'reasons':data.get('reasons',[]),'memo':data.get('memo',''),
                    'run_judgment_ids':[str(x['judgment_id']) for x in runs],
                    'common_hashes':[x['h'] for x in hashes]}
+        if data.get('scenes'):
+            details['scenes'] = asset_scenes(conn, settings.state/'objects', variant_id, data['scenes'])
         return insert_judgment(conn, 'asset_judgments', reviewer_id, variant_id=variant_id,
             outcome=data['outcome'], reviewer=data['reviewer'], details=Jsonb(details))

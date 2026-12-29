@@ -58,13 +58,13 @@ def visibility_token(scope):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def register(app, source, state):
+def register(app, source, state, *, static_path="/static"):
     semantic = Embeddings(os.getenv("OPENAI_API_KEY") if os.getenv("SIMASSET_CASE_OPENAI") == "1" else None,
                           state / "vectors.sqlite3")
 
     @app.middleware("http")
     async def protect(request, call_next):
-        if request.url.path.startswith((BASE, "/case-search", "/static/cases/")):
+        if request.url.path.startswith((BASE, "/case-search", "/static/cases/", f"{static_path}/cases/")):
             if request.headers.get("sec-fetch-site") == "cross-site" and request.url.path.startswith(BASE):
                 return JSONResponse({}, status_code=403)
             origin = request.headers.get("origin")
@@ -79,6 +79,7 @@ def register(app, source, state):
     @app.get("/case-search", include_in_schema=False)
     def workspace():
         html = (STATIC/"cases/index.html").read_text(encoding="utf-8")
+        html = html.replace('"/static/', f'"{static_path}/')
         return HTMLResponse(html.replace("<head>", f'<head><meta name="case-source" content="{source.mode}">', 1))
 
     @app.post(BASE)

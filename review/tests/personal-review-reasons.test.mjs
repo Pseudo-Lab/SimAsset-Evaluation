@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {t} from '../src/simasset_review/static/i18n.mjs';
+import {nextPendingReview} from '../src/simasset_review/static/my-review-queue.mjs';
 import * as reasons from '../src/simasset_review/static/personal-review-reasons.mjs';
 
 const {useRubrics,reasonName,reasonGroups,sceneReasons,orderReasons,reasonEvidenceChoices,reasonEvidenceChannel,selectedReasonEvidence}=reasons;
@@ -68,16 +69,19 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
   };
   const writer={name:'Reviewer',reviewer_id:'demo'};
   const scope={...reasons,node,ui,m,t,verdictFields,join:(...parts)=>()=>parts.map(part=>typeof part==='function'?part():part).join(''),
+    myQueue:{rounds:[{round_id:'demo-round',files:[{variant_id:'asset'},{variant_id:'other'}]}]},nextPendingReview,
     session:{writer},personalDrafts:drafts,dirtyRuns:new Set(),reviewerField:()=>({label:node('label')}),
     testLabel:value=>value,conditionLabel:value=>value,conditionReason:()=>'',reasonLabel:value=>value,
     seriesChannels:{},appendPersonalHistory(){},publicationPanel:()=>node('section'),notice(){},
     button:(value,action)=>Object.assign(node('button',value),{action}),option:(label,value)=>node('option',label),
     setText:(element,value)=>{element.text=value;},attribute(){},userText:ui};
-  const form=runInNewContext(source+'\npersonalReviewForm',scope)('asset',{
+  const render=runInNewContext(source+'\npersonalReviewForm',scope);
+  const assignment={
     round_id:'demo-round',rubric_version:'v2',asset_hash:'a'.repeat(64),history:[],rubrics,
     runs:[{run_id:'run-a',test_type:'incline',condition:'base',seed:0,artifacts:[
       {artifact_id:'video-a',filename:'clip_visual.mp4',artifact_type:'video'}]}],
-  });
+  };
+  const form=render('asset',assignment);
   const picks=form.children.find(child=>child.cls==='personal-picks');
   assert.equal(picks.children.length,2);   // heading and hint only
   const scene={run_id:'run-a',artifact_id:'video-a',seconds:7.5};
@@ -97,4 +101,30 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
   assert.deepEqual(saved().reasons,['incline_slide']);
   assert.equal(saved().reason_evidence.length,1);
   assert.equal(form.children.at(-1).cls,'personal-review-actions');
+  assert.equal(form.children.at(-1).children.at(-1).text,'제출 후 다음 미평가로');
+  const reopened=render('asset',assignment);
+  assert.equal(reopened.children.find(child=>child.cls==='personal-picks').children.length,3);
+  const closed=render('asset',{...assignment,closed_at:'2026-12-01'});
+  assert.equal(closed.addScene,undefined);
+  assert.equal(closed.children.some(item=>item.cls==='personal-review-actions'),false);
+  assert.equal(drafts.size,0);
+});
+
+
+test('a reopened round clears the old team verdict and discussion before displaying personal evidence',async()=>{
+  const app=await readFile(new URL('../src/simasset_review/static/app.js',import.meta.url),'utf8');
+  const code=app.slice(app.indexOf('function applyReviewVisibility('),app.indexOf('function independentPanel('));
+  const protectedIds=[];
+  const apply=runInNewContext(code+'\napplyReviewVisibility',{protectVariant:id=>protectedIds.push(id),renderStats(){}});
+  const review={summary:{variant_id:'A',independent_review:true,details:{kind:'team_decision'},outcome:'pass',reviewer:'R'},
+    history:[{outcome:'pass'}],discussions:[{note:'private'}]};
+  apply(review,{active:false});
+  assert.equal(review.summary.outcome,'pass');
+  assert.equal(review.history.length,1);
+  apply(review,{active:true});
+  assert.equal(review.summary.outcome,null);
+  assert.equal(review.summary.reviewer,null);
+  assert.equal(review.summary.details,null);
+  assert.equal(review.history.length+review.discussions.length,0);
+  assert.deepEqual(protectedIds,['A','A']);
 });

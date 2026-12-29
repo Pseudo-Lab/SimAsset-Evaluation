@@ -8,3 +8,9 @@
 - 저장소 문서를 작성하거나 기존 안내를 점검할 때는 [`docs-update` 스킬](.agents/skills/docs-update/SKILL.md)을 참고합니다.
 - MinIO, Grafana, PostgreSQL의 사용법이나 설정값 질문에 답할 때는 [`server-guide` 스킬](.agents/skills/server-guide/SKILL.md)을 참고합니다.
 - 검사 결과 묶음의 누락·중복·충돌을 확인할 때는 [`result-audit` 스킬](.agents/skills/result-audit/SKILL.md)을 참고합니다.
+
+## 에셋 이름 등록
+
+- 새 에셋을 추가하거나 결과 묶음을 점검할 때 [이름 사전 등록 절차](review/docs/결과_묶음_점검.md#에셋-이름-등록)를 따릅니다. 하네스의 `audit` 출력에서 `unregistered_assets`를 확인합니다.
+- 공용 표시명은 `review/src/simasset_review/static/meeting/asset-names.json` 한 곳에만 등록합니다. 개인 별칭은 자동 공유하지 않습니다. 근거가 불분명하면 원본 ID를 유지하고 확인할 항목으로 남깁니다.
+- 이름을 등록해도 원본 ID, 변형 구분, 해시, 파일 경로, 실행·판정 연결은 유지합니다. 코드형 ID와 긴 이름, 동명 항목, 누락 시 동작을 확인합니다.

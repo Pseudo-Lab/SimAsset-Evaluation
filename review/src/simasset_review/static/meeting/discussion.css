@@ -1,0 +1,198 @@
+.discussion-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.discussion-note details {
+  border-block: 1px solid var(--line);
+  padding: 10px 0;
+}
+.discussion-note summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.discussion-note .citation {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  margin: 12px 0;
+  font-size: 13px;
+  font-weight: 400;
+}
+.discussion-note .citation select {
+  width: auto;
+  padding: 6px;
+}
+.discussion-note .line,
+.discussion-note .note-actions {
+  flex-wrap: wrap;
+}
+.discussion-note .minor {
+  margin: 0;
+}
+.discussion-note .replace-evidence {
+  display: flex;
+  align-items: center;
+}
+.discussion-note [role="status"] {
+  font-size: 13px;
+}
+.discussion-note .note-actions button:disabled {
+  opacity: 0.55;
+}
+#opinionList .team-citation {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  margin-block: 8px;
+}
+.decision-drawer {
+  background: var(--paper);
+  border-top: 1px solid var(--grey);
+  min-width: 0;
+}
+.drawer-toggle {
+  width: 100%;
+  height: 43px;
+  padding: 0 20px;
+  gap: 16px;
+  text-align: left;
+  white-space: nowrap;
+  border-radius: 0;
+}
+.drawer-toggle .badge {
+  background: var(--bg);
+  padding: 4px 12px;
+  font-weight: 650;
+  border-radius: 5px;
+}
+.drawer-toggle .badge.pass {
+  background: var(--selected);
+}
+.drawer-toggle .badge.fail {
+  background: color-mix(in srgb, var(--red) 12%, var(--paper));
+}
+.drawer-memo {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawer-count {
+  padding-left: 16px;
+  border-left: 1px solid var(--grey);
+}
+.drawer-action {
+  margin-left: auto;
+  font-weight: 600;
+}
+.drawer-body {
+  max-height: min(31dvh, 350px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  padding: 12px 20px;
+}
+.drawer-switch {
+  margin-left: auto;
+  color: var(--green);
+  font-size: 13px;
+}
+.drawer-history,
+.drawer-editor {
+  overflow-wrap: anywhere;
+}
+.team-memo {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0 12px;
+}
+.drawer-history summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-block: 8px;
+}
+.drawer-history .team-citation {
+  text-align: left;
+  margin-block: 6px;
+}
+.drawer-body .discussion-note {
+  display: grid;
+  gap: 10px 20px;
+  padding-block: 10px;
+}
+.drawer-body .discussion-note > label:first-child {
+  align-content: start;
+}
+.drawer-body .discussion-note > .line {
+  justify-content: flex-start;
+}
+.drawer-body .discussion-note > .sources {
+  min-width: 0;
+}
+.drawer-body .discussion-note > .note-actions {
+  align-self: start;
+}
+.drawer-body .discussion-note > .sources > details {
+  padding-block: 6px;
+}
+.citation-details,
+.discussion-note .citation-details {
+  border: none;
+  padding: 0;
+  font: 12px/1.5 system-ui, sans-serif;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+}
+.citation-details summary,
+.discussion-note .citation-details summary {
+  cursor: pointer;
+  font-weight: 400;
+}
+@media (min-width: 761px) {
+  body:has(.decision-drawer:not([hidden])) {
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body:has(.decision-drawer:not([hidden])) #desk {
+    height: auto;
+    min-height: 0;
+  }
+  .drawer-body .discussion-note {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .drawer-body .discussion-note > :is(.sources, .replace-evidence, .minor) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  body:has(.decision-drawer:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+  body:has(.decision-drawer:not([hidden])) #desk {
+    flex: 1;
+  }
+  .decision-drawer {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+  }
+  .drawer-toggle {
+    padding-inline: 10px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .drawer-memo {
+    display: none;
+  }
+}
+@media (max-width: 440px) {
+  .drawer-count {
+    display: none;
+  }
+}

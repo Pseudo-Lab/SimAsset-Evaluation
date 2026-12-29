@@ -158,7 +158,7 @@ test('scene captions use localized short names and the player heading keeps the 
     ['en',['Visual geometry','Collision geometry','Time series']],
     ['ko',['외형 보기','충돌 형상','시계열']],
   ]){
-    const context={
+    const context={mountOpinionGroups:(_host,{opinions,render})=>render(opinions,[]),reasonName:()=>'',highlightMemo:(el,text)=>{el.textContent=text;},videoView:()=>mockNode('div','zoom','zoom'),
       m:key=>t(key,{},lang),testLabel,join:(...parts)=>parts.join(''),
       node:(tag,text,cls)=>mockNode(tag,cls,text),ui:(tag,text,cls)=>mockNode(tag,cls,text),
       sharedRunLabel:()=>heading,sharedSceneTime:()=>'Clip 0.6 s',
@@ -172,7 +172,7 @@ test('scene captions use localized short names and the player heading keeps the 
     const stage=mockNode('section');
     render(stage,{run,artifact:video,seconds:.6},{},null,()=>true,()=>{});
     const header=stage.children[0];
-    assert.deepEqual(header.children.map(node=>node.text),[heading,labels[0],'Clip 0.6 s']);
+    assert.deepEqual(header.children.map(node=>node.text),[heading,labels[0],'Clip 0.6 s','zoom']);
     assert.equal(header.children[0].title,id);
     assert.equal(header.children[1].title,video.filename);
   }
@@ -193,7 +193,7 @@ function mountEvidence(channel='video',opinions){
   const detail={run_id:'run',variant_id:'v',asset_version:'h',test_type:'drop',config:{condition:'base'},seed:0,artifacts};
   const pending=[];
   let dialog;
-  const context={
+  const context={mountOpinionGroups:(_host,{opinions,render})=>render(opinions,[]),reasonName:()=>'',highlightMemo:(el,text)=>{el.textContent=text;},videoView:()=>mockNode('div','zoom','zoom'),
     view:'shared',sharedSelection:row,sharedEvidence:null,
     session:{headers:()=>({}),checkWriter:()=>true},
     sharedPath:(row,resource='shared-review')=>resource,sameSharedCase:(a,b)=>a===b,
