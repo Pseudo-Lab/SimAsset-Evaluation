@@ -173,6 +173,44 @@ class Physics(unittest.TestCase):
         a.Set(want)
         self.assertEqual(a.Get(0), want)
 
+    def test_incline_and_body_spin(self):
+        code, docs, out, text = run("incline_spin", "--tests", "incline,spin",
+                                    "--assets", "jar,bucket,chain,tray,tray_swapped")
+        self.assertEqual(code, 0)
+        self.assertFalse([k for k, d in docs.items() if d["status"] in ("error", "diverged")])
+        self.assertEqual({k.split("/")[2] for k in docs if "/incline/" in k}, {"base", "yaw90"})
+        for name in ("jar", "bucket", "tray"):           # 바닥 마찰이 1 보다 작은 기본 재질이라 내려감
+            m = docs[f"{name}/incline/base"]["metrics"]
+            self.assertGreater(m["root_slide_mm"], 100)
+            self.assertLess(m["start_jump_mm"], 0.1)
+            self.assertLess(m["max_ramp_penetration_mm"], 2)
+        # 토막을 이은 호스는 본체가 없어 회전을 돌리지 않음
+        self.assertIn("해당 없음: chain spin", text)
+        self.assertFalse([k for k in docs if k.startswith("chain/spin")])
+        self.assertEqual({k.split("/")[2] for k in docs if "/spin/" in k}, {"geom_axis_min", "geom_axis_max"})
+        good, bad = (docs[f"{n}/spin/geom_axis_min"]["metrics"] for n in ("tray", "tray_swapped"))
+        self.assertLess(good["axis_dev_max_deg"], 15)
+        self.assertAlmostEqual(good["inertia_ratio"], 1, places=3)
+        self.assertGreater(bad["axis_dev_max_deg"], 90)
+        self.assertLess(docs["tray_swapped/spin/geom_axis_max"]["metrics"]["axis_dev_max_deg"], 15)
+        self.assertEqual((good["spin_body"], good["hidden_parts"], good["inertia_authored"]), ("base", ["lid"], True))
+        m = docs["jar/spin/geom_axis_min"]["metrics"]    # 관성이 없는 파일은 통과해도 그 사실을 남김
+        self.assertEqual((m["inertia_authored"], m["inertia_ratio"]), (False, None))
+        self.assertAlmostEqual(good["omega_measured_rad_s"], 4 * np.pi, delta=0.1)
+        d = out / "spin" / "tray" / "geom_axis_min_seed0"
+        self.assertEqual(np.load(d / "poses.npz")["poses"].shape[1:], (1, 7))
+        st = Usd.Stage.Open(str(d / "replay.usdc"))      # 영상에도 본체만 보임
+        self.assertFalse(st.GetPrimAtPath("/World/Asset/Model/lid"))
+        self.assertTrue(st.GetPrimAtPath("/World/Asset/Model/base"))
+        ramp = Usd.Stage.Open(str(out / "incline" / "tray" / "base_seed0" / "replay.usdc"))
+        self.assertTrue(ramp.GetPrimAtPath("/World/ReplayRamp"))
+
+    def test_spin_rejects_unknown_body(self):
+        from scenes import SpinScene
+        cond = run_extra.load_conditions(HERE.parent / "isaac_env" / "conditions.yaml")
+        with self.assertRaisesRegex(ValueError, "있는 부품: base, lid"):
+            SpinScene(Path(TMP.name) / "x.usda", SAMPLES / "tray.usda", cond, "wrong", "geom_axis_min", 0)
+
     def test_no_overwrite(self):
         with self.assertRaisesRegex(SystemExit, "덮어쓰지"):
             run("physics")

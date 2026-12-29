@@ -8,6 +8,8 @@
   settle, drop  바닥 1 mm / 1 m 위에서 놓기. 조건은 isaac_env/conditions.yaml 을 그대로 읽습니다
   joint         관절체만. 밑판을 고정하고 중력 없이 관절을 하나씩 양 끝까지 밀어 봅니다.
                 파일 설정 그대로 한 번, 이어진 부품끼리 충돌을 켜고(_contact) 한 번
+  incline       45° 빗면에 0°(base)와 90°(yaw90)로 놓기. 기본 실행에는 없고 --tests 로 고릅니다
+  spin          본체 하나만 무중력에서 최소축·최대축으로 돌리기. assets_extra.csv 의 spin_body 를 적은 에셋만
 """
 from __future__ import annotations
 
@@ -73,7 +75,7 @@ def material_of(row):
     return mat
 
 
-def run_loop(stream, dt, common, stop_after, speed_of):
+def run_loop(stream, dt, common, stop_after, speed_of, settle_from=0.0):
     """안착과 발산을 보면서 상태를 모읍니다. 반환: 시간, 상태, 안착 시각, status."""
     import measure
     det = SettleDetector.from_cfg(common)
@@ -89,7 +91,8 @@ def run_loop(stream, dt, common, stop_after, speed_of):
             if v > measure.MAX_SPEED:
                 status = "diverged"
                 break
-            settled = det.update(t, v, w)
+            if t > settle_from:
+                settled = det.update(t, v, w)
         prev = x
         if stop_after is not None and settled is not None and t - settled >= stop_after:
             break
@@ -99,28 +102,57 @@ def run_loop(stream, dt, common, stop_after, speed_of):
 def run_parts(engine, usd, cond, test, ccfg, seed, target, scene_file):
     import measure
     from scenes import PartsScene
-    dt = cond["common"]["physics_dt"]
+    from tests_isaac.incline import AFTER_SETTLE_S, SETTLE_FROM_S
+    dt, wait = cond["common"]["physics_dt"], 0.0
     if test == "joint":
         scene = PartsScene(scene_file, usd, cond, np.eye(3), (0, 0), 1.0, target)
         steps, stop = round(JOINT_TIME_S / dt), None
     else:
         rot, d = start_pose(seed, cond["common"], ccfg.get("tilt_deg", 0.0))
         tcfg = cond["tests"][test]
-        height = tcfg["drop_height_m"] if test == "drop" else tcfg["place_height_m"]
-        scene = PartsScene(scene_file, usd, cond, rot, d, height)
         steps = round(cond["common"]["max_time_s"] / dt)
-        stop = tcfg.get("after_settle_s") if test == "drop" else None
+        if test == "incline":
+            scene = PartsScene(scene_file, usd, cond, rot, d, 0.0, yaw=ccfg["yaw_deg"])
+            stop, wait = AFTER_SETTLE_S, SETTLE_FROM_S
+        else:
+            height = tcfg["drop_height_m"] if test == "drop" else tcfg["place_height_m"]
+            scene = PartsScene(scene_file, usd, cond, rot, d, height)
+            stop = tcfg.get("after_settle_s") if test == "drop" else None
 
     def speed(a, b):
         v, w = measure.speeds(a, b, dt)
         return float(v.max()), float(w.max())
-    ts, xs, settled, status = run_loop(engine.run_parts(scene_file, scene.bodies, dt, steps), dt, cond["common"], stop, speed)
+    ts, xs, settled, status = run_loop(engine.run_parts(scene_file, scene.bodies, dt, steps), dt, cond["common"], stop, speed, wait)
     if test == "joint":
         result, js = measure.sweep_metrics(scene, xs), []
     else:
         result, js = measure.parts_metrics(scene, ts, xs, settled, status)
+        if test == "incline":
+            result.update(measure.ramp_metrics(scene, ts, xs))
         status = "unsettled" if status == "ok" and settled is None else status
     return scene, ts, xs, status, result, js
+
+
+def run_spin(engine, usd, cond, condition, seed, body_name, scene_file):
+    import measure
+    from common.spin_math import CHECK_STEPS, check_start
+    from scenes import SpinScene
+    dt, tcfg = cond["common"]["physics_dt"], cond["tests"]["spin"]
+    scene = SpinScene(scene_file, usd, cond, body_name, condition, seed)
+    p0, r0 = scene.start[scene.root]
+    first = dict(t=0.0, com=p0 + r0 @ scene.com_local, quat=np.array([1.0, 0, 0, 0]))
+    ts, xs, status = [], [], "ok"
+    for t, x in engine.run_parts(scene_file, scene.bodies, dt, round(tcfg["max_time_s"] / dt)):
+        ts.append(t)
+        xs.append(x)
+        if not measure.finite(x):
+            status = "diverged"
+            break
+        if len(ts) == CHECK_STEPS:                       # 중력, 속도 단위, 기준 좌표가 틀리면 여기서 멈춤
+            q = x[0, 3:]
+            now = dict(t=t, com=x[0, :3] + measure.quat_to_mat(q) @ scene.com_local, quat=q)
+            scene.info["omega_measured_rad_s"] = check_start(first, now, r0 @ scene.omega)["omega_measured_rad_s"]
+    return scene, ts, xs, status, measure.spin_metrics(scene, ts, xs, tcfg["axis_dev_flag_deg"]), []
 
 
 def run_soft(engine, usd, cond, test, ccfg, seed, row, scene_file):
@@ -167,8 +199,8 @@ def save_run(engine, out, args, cond, usd, base, scene, ts, xs, status, result, 
             writer.writerows(steps)
         doc["soft_diagnostics"] = dict(file="soft_steps.csv", **summary)
     else:
-        doc.update(root_part=scene.root, released_world_joints=scene.released,
-                   joint_state_added=scene.joint_state_added)
+        doc.update(root_part=scene.root, released_world_joints=list(scene.released),
+                   joint_state_added=list(scene.joint_state_added))
         np.savez_compressed(out / "poses.npz", t=np.array(ts), poses=np.array(xs), bodies=np.array(scene.bodies))
 
     def persist():
@@ -222,7 +254,11 @@ def plan(row, info, cond, tests, seeds):
                          for j in info["joints"] if j["type"] in ("revolute", "prismatic") and None not in j["bodies"]
                          for hit in (False, True) for side in ("low", "high")]
         else:
-            jobs += [(test, c, ccfg or {}, s, None) for c, ccfg in cond["tests"][test]["conditions"].items() for s in seeds]
+            if test in ("incline", "spin") and kind != "parts" or test == "spin" and not (row.get("spin_body") or "").strip():
+                print(f"  해당 없음: {row['asset_id']} {test} ({'연체' if kind != 'parts' else 'spin_body 가 비어 있음'})")
+                continue
+            jobs += [(test, c, ccfg or {}, s, None) for c, ccfg in cond["tests"][test]["conditions"].items()
+                     if (ccfg or {}).get("default", True) is not False for s in seeds]
     return jobs
 
 
@@ -291,8 +327,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     cond = load_conditions(args.conditions)
     tests = [t.strip() for t in args.tests.split(",") if t.strip()]
-    if set(tests) - {"settle", "drop", "joint"}:
-        raise SystemExit("검사는 settle, drop, joint 만 됩니다. 관절체·연체 빗면은 아직 없습니다")
+    if set(tests) - {"settle", "drop", "joint", "incline", "spin"}:
+        raise SystemExit("검사는 settle, drop, joint, incline, spin 만 됩니다")
     with open(args.assets_csv, encoding="utf-8-sig") as f:
         rows = [r for r in csv.DictReader(f) if r.get("asset_id") and not r["asset_id"].startswith("#")]
     if args.assets != "all":
@@ -321,7 +357,10 @@ def main(argv=None):
             t0 = time.monotonic()
             base = dict(asset_id=r["asset_id"], kind=r["kind"], test=test, condition=c, seed=seed, usd_sha256=sha256(usd))
             try:
-                if r["kind"] == "parts":
+                if test == "spin":
+                    scene, ts, xs, status, result, js = run_spin(engine, usd, cond, c, seed, r["spin_body"].strip(), out / "scene.usda")
+                    doc = save_run(engine, out, args, cond, usd, base, scene, ts, xs, status, result, js)
+                elif r["kind"] == "parts":
                     scene, ts, xs, status, result, js = run_parts(engine, usd, cond, test, ccfg, seed, target, out / "scene.usda")
                     doc = save_run(engine, out, args, cond, usd, base, scene, ts, xs, status, result, js)
                 else:
