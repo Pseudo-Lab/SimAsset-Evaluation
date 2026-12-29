@@ -69,7 +69,7 @@ export function installMeetingTools({bridge,choose,select,setMeeting,state}) {
     try {await navigator.clipboard.writeText(url);status.textContent=words('링크를 복사했습니다.','Link copied.');}
     catch {status.textContent=url;}
   }
-  $('copyScene').onclick=()=>copy().catch(()=>warn(words('같은 시점에서 영상을 먼저 여세요.','Open a single timeline first.')));
+  $('copyScene').onclick=()=>copy().catch(()=>warn(words('동기 재생에서 영상을 먼저 여세요.','Open a single timeline first.')));
   $('nextPending').onclick=()=>{
     const {rows,selected}=state();
     const i=rows.findIndex(r=>r.variant_id===selected.variant_id);

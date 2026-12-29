@@ -18,7 +18,7 @@ import { eventButtons, eventStage, eventTicks, runEvents, stageButtons, stageMar
 export function createComparison(host, { urls, run, scenes, selected, initialTime }) {
   const area = document.createElement('section');
   area.className = 'meeting-compare';
-  area.setAttribute('aria-label', label('두 시점 비교', 'Compare two moments'));
+  area.setAttribute('aria-label', label('시점 비교', 'Compare two moments'));
   host.replaceChildren(area);
   const channels = [
     { id: run.v, label: label('외형', 'Visual') },

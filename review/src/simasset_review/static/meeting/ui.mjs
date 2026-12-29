@@ -3,6 +3,9 @@ export const { names, kr } = assetNames;
 export const $ = (id) => document.getElementById(id),
   esc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
 const paths = {
+  panel: 'M3 4h18v16H3ZM15 4v16M8 9l3 3-3 3',
+  close: 'M6 6l12 12M18 6L6 18',
+  share: 'M9 10l6-4M9 14l6 4M9 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   link: 'M8 12l-2 2a4 4 0 0 0 6 6l4-4a4 4 0 0 0-1-6 M16 12l2-2a4 4 0 0 0-6-6L8 8a4 4 0 0 0 1 6 M9 15l6-6',
   contract: 'M3 9h6V3M15 3v6h6M3 15h6v6M15 21v-6h6',
   filter: 'M3 6h10m4 0h4M3 12h4m4 0h10M3 18h10m4 0h4M13 4h4v4h-4zM7 10h4v4H7zM13 16h4v4h-4z',
@@ -61,10 +64,15 @@ export const tests = {
   spin: '회전',
 };
 export const nameRun = (t, c) => esc((tests[t] || t) + ' · ' + (desc[c] || c));
-export const short = (x) => (x.asset.split('_')[1] || '').split('-')[0],
-  name = (x) =>
-    names[x.asset] ||
-    kr[short(x)] ||
+export function short({asset}){
+  const match=/^(?:palatial_([nd]?\d+)-.+|([nd]?\d+)(?:_sim(?:_json)?)?)$/i.exec(asset);
+  return match?(match[1]||match[2]).toLowerCase():'';
+}
+export function registeredName(asset){
+  return Object.hasOwn(names,asset)?names[asset]:kr[short({asset})];
+}
+export const name = (x) =>
+    registeredName(x.asset) ||
     x.asset
       .replace(/^palatial_([nd]?\d+-)?/, '')
       .replace(/_sim$/, '')

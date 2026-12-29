@@ -9,7 +9,8 @@
     ['ops', '/ops', '평가 운영'],
   ];
   const refresh = page === 'ops' ? '운영 정보 새로고침' : '결과 새로고침';
-  header.innerHTML = `
+  const meeting = page === 'meeting';
+  const navigation = `
     <a class="brand" href="${offline ? '/case-search' : '/'}" aria-label="SimAsset 홈">
       <svg class="brand-mark" viewBox="0 0 32 36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
         <path d="m16 2 14 8v16l-14 8L2 26V10Z"/><path d="m2 10 14 8 14-8M16 18v16M9 6l14 8"/>
@@ -17,10 +18,24 @@
     </a>
     <nav aria-label="작업 공간">
       ${links.filter(([id]) => !offline || id === page).map(([id, path, label]) =>
-        `<a href="${path}"${id === page ? ' aria-current="page"' : ''}>${label}</a>`
+        `<a href="${path}"${id === (meeting ? 'review' : page) ? ' aria-current="page"' : ''}>${label}</a>`
       ).join('')}
       ${offline ? '' : '<a data-theme-link target="_blank" rel="noopener">Grafana <span aria-hidden="true">↗</span></a>'}
-    </nav>
+    </nav>`;
+  if (meeting) {
+    header.insertAdjacentHTML('afterbegin', navigation);
+    for (const link of header.querySelectorAll('a')) {
+      if (link.hasAttribute('data-theme-link')) link.href = header.dataset.grafana;
+      if (link.getAttribute('href') === '/') {
+        link.onclick = event => { event.preventDefault(); document.getElementById('exit').click(); };
+      } else {
+        link.target = '_blank';
+        link.rel = 'noopener';
+      }
+    }
+    return;
+  }
+  header.innerHTML = navigation + `
     <div class="header-actions">
       ${offline ? '<span id="round" data-label="round">1회차</span>' : ''}
       <select id="language" aria-label="화면 언어" title="화면 언어">

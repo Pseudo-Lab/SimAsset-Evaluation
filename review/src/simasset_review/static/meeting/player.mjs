@@ -311,7 +311,7 @@ export function segmentControls(bar, videos, seek, onError, display) {
   return { stop, reset, loopPeak, active: () => active };
 }
 
-export function player(urls, run, scene, plot, invalid) {
+export function player(urls, run, scene, plot, invalid, onHistory = () => {}) {
   const visual = label('외형', 'Visual');
   const collision = label('충돌 형상', 'Collision');
   const outside = label('기록 시점이 영상 범위를 벗어납니다.', 'Recorded time is outside this clip.');
@@ -569,11 +569,13 @@ export function player(urls, run, scene, plot, invalid) {
     const before = a.currentTime;
     if (!seek(seconds, true)) return false;
     previous = before;
+    onHistory(true);
     return true;
   }
   function back() {
     if (previous == null || !seek(previous, true)) return false;
     previous = null;
+    onHistory(false);
     return true;
   }
   function loopPeak(seconds) {
@@ -581,6 +583,7 @@ export function player(urls, run, scene, plot, invalid) {
     const before = a.currentTime;
     if (!segment.loopPeak(seconds)) return false;
     previous = before;
+    onHistory(true);
     return true;
   }
   return {

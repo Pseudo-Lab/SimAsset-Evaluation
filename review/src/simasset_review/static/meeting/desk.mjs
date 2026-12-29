@@ -13,7 +13,7 @@ import { observationCounts, linkedReasons } from '../observation-filter.mjs';
 import { checkFiles } from './side.mjs';
 import { createDecisionDrawer, togglePin, noteKey } from './discussion.mjs';
 import { teamCitations, renderDecisionMemo, renderTeamCitations, words } from './decision-evidence.mjs';
-import { $, btn, esc, icon, fact, name as standardName } from './ui.mjs';
+import { $, esc, icon, fact, name as standardName } from './ui.mjs';
 import { checkedRun, namedMark, preferredRun, samePublication } from './evidence.mjs';
 import { chartData, displayMetrics, mergePickHeights } from './metrics.mjs';
 import { mountPlot } from './plot.mjs';
@@ -24,14 +24,6 @@ import { topicEvidence, mountIssueRecord, groupOpinions, highlightMemo, mountOpi
 
 const name = row => customName(row.asset)||standardName(row);
 const label = { pass: '통과', fail: '불통과', inconclusive: '보류' };
-const questions = {
-  pick: '집게가 올라갈 때 물체도 함께 들렸나요?',
-  probe: '탐침이 실제 홈 안으로 들어갔나요?',
-  drop: '접촉 직후 어떤 방향으로 튀었나요?',
-  settle: '바닥에 놓인 뒤에도 떨림이 이어지나요?',
-  spin: '회전 중 중심축이 흔들리나요?',
-  incline: '물체가 미끄러지나요, 굴러가나요?',
-};
 let bridge,
   rows = [],
   order = 1,
@@ -69,7 +61,7 @@ const control = (text, click, css = '') => {
 function theme(dark) {
   document.documentElement.classList.toggle('dark', dark);
   $('theme').innerHTML = icon(dark ? 'sun' : 'moon');
-  $('theme').ariaLabel = dark ? '라이트 테마' : '다크 테마';
+  $('theme').title = $('theme').ariaLabel = dark ? words('라이트 테마','Light theme') : words('다크 테마','Dark theme');
   $('theme').onclick = () => theme(!dark);
 }
 function rail(hide) {
@@ -95,11 +87,11 @@ function list() {
     button.disabled = !target;
     return button;
   };
-  const total = document.createElement('span');
+  const total = $('roundSummary');
   total.textContent = en ? `Open ${rows.length-done} · Decided ${done} (hold ${hold})`
     : `미확정 ${rows.length-done} · 확정 ${done} (보류 ${hold})`;
   total.title = en ? 'Published assets in this round' : '현재 회차의 공개 에셋 기준';
-  progress.replaceChildren(total,step(-1,en?'Previous asset':'이전 에셋'),
+  progress.replaceChildren(step(-1,en?'Previous asset':'이전 에셋'),
     (position < 0 ? '–' : position + 1) + ' / ' + entries.length,step(1,en?'Next asset':'다음 에셋'));
   $('count').textContent = entries.length + '종';
   $('list').replaceChildren(
@@ -133,13 +125,11 @@ function closeRuns() {
   crossTask?.abort();
   crossTask=null;
   snapshotRuns = null;
-  $('cross').setAttribute('aria-pressed','false');
   $('crossRuns').hidden=true;
   $('cohort').hidden=$('physics').hidden=$('resultText').hidden=false;
 }
 function resetRun() {
   closeRuns();
-  $('cross').hidden=true;
   $('physics').replaceChildren();
   linkCohort=null;
   cohortTopic=null;
@@ -156,9 +146,7 @@ function resetRun() {
   $('comparison').hidden = true;
   $('single').hidden = false;
   for (const id of ['stage', 'chart', 'cues', 'resultText']) $(id).replaceChildren();
-  $('dual').disabled = true;
-  $('same').setAttribute('aria-pressed', 'true');
-  $('dual').setAttribute('aria-pressed', 'false');
+  updatePlaybackMode();
 }
 function clearCase() {
   drawer.reset();
@@ -168,9 +156,8 @@ function clearCase() {
   pins = [];
   shared = decision = run = null;
   $('info').replaceChildren();
-  $('center').prepend($('picker'));
   $('picker').replaceChildren();
-  $('heading').replaceChildren();
+  $('heading').hidden = true;
 }
 function unavailable() {
   clearCase();
@@ -221,10 +208,7 @@ async function choose(row, resume) {
       row.asset !== shared.asset
     )
       throw Error();
-    $('heading').innerHTML =
-      '<div class="heading">' +
-      btn('rail', '목록 펼치기', 'openRail') +
-      '<div class="title"><h1></h1></div><div class="spacer"></div><button id="meet"></button></div>';
+    $('heading').hidden = false;
     const title = $('heading').querySelector('h1');
     title.textContent = name(row);
     title.title = row.asset;
@@ -237,7 +221,6 @@ async function choose(row, resume) {
       if (state?.linked !== false && state) delete state.key;
       select(shared.runs.find((r) => r.run_id === $('runs').value));
     };
-    $('meet').onclick = () => setMeeting(!meeting);
     layout();
     $('info').scrollTop = 0;
     if (resume) {
@@ -270,9 +253,7 @@ async function choose(row, resume) {
 }
 // Local display only. Never start room sharing or commit a decision.
 function showcase(enabled) {
-  const button = $('showcase');
   const active = enabled && meeting;
-  button.hidden = !meeting;
   if (active) {
     drawer.close();
     if (panel === 'note' || panel === 'summary') {
@@ -281,45 +262,27 @@ function showcase(enabled) {
     }
   }
   document.body.classList.toggle('showcase', active);
-  button.setAttribute('aria-pressed', String(active));
-  button.textContent = active ? words('발표 보기 종료', 'Exit slides') : words('발표 보기', 'Present view');
-  button.title = words('이 창의 글자와 영상 배치만 바꿉니다. 링크 공유는 시작하지 않습니다.', 'Changes this display only. No live sharing.');
+  $('viewMode').value = active ? 'slides' : meeting ? 'meeting' : 'basic';
 }
 function layout() {
-  $('showcase').hidden = !meeting;
-  if (!meeting) showcase(false);
+  showcase(meeting && document.body.classList.contains('showcase'));
   $('desk').classList.toggle('meeting', meeting);
   document.body.classList.toggle('presenting',meeting);
   rail(collapsed);
-  $('meet').innerHTML = meeting ? '회의 보기 종료' + icon('contract') : '회의 보기' + icon('expand');
-  $('meet').setAttribute('aria-pressed', meeting);
+  closeCompareMenu();
   $('compareBar').hidden = !meeting;
-  if (meeting) $('heading').querySelector('.title').after($('picker'));
-  else $('center').prepend($('picker'));
 }
 function setMeeting(on) {
   if (!shared || !run) return;
   if (on) scroll = $('list').scrollTop;
   meeting = on;
   layout();
-  compare(on && hasTwo());
+  compare(false);
   renderOpinions();
   if (!on) $('list').scrollTop = scroll;
 }
-function refreshQuestion() {
-  const title = $('topicQuestion');
-  if (!title || !run) return;
-  const cohort = verified?.cohort?.run_id === run.run_id ? verified.cohort : null;
-  const guide = topicGuide({ key: title.dataset.topic }, run.test_type, document.documentElement.lang === 'en', cohort);
-  title.hidden = !guide;
-  title.textContent = guide?.question ?? '';
-  $('discussion').parentElement.hidden = Boolean(guide);
-}
 function focusTopic(group, mode, enabled) {
-  $('topicQuestion').dataset.topic = mode === 'issue' ? group?.key ?? '' : '';
-  refreshQuestion();
   const guide = enabled && mode !== 'reviewer' && topicGuide(group,run.test_type,document.documentElement.lang==='en');
-  $('discussion').textContent = guide?.question || questions[run.test_type] || words('어떤 장면을 확인할까요?', 'Which scene should we check?');
   cohortTopic = enabled && mode === 'issue' ? group?.key : null;
   linkCohort?.(cohortTopic);
   const key = guide?.chart;
@@ -334,8 +297,31 @@ function focusTopic(group, mode, enabled) {
     linkedMetric = null;
   }
 }
-function hasTwo() {
-  return new Set(verified?.marks.map((m) => m.seconds)).size > 1;
+function updatePlaybackMode() {
+  const menu = $('compareMenu');
+  const active = crossTask ? 'cross' : comparison ? 'dual' : 'same';
+  for (const id of ['same','dual','cross']) $(id).setAttribute('aria-pressed', String(id === active));
+  $('same').textContent = words('동기 재생', 'Sync');
+  $('same').title = words('외형과 충돌 영상을 같은 시점에 재생', 'Play visual and collision videos in sync');
+  $('dual').querySelector('span').textContent = words('시점 비교', 'Compare moments');
+  $('cross').querySelector('span').textContent = words('실험 비교', 'Compare runs');
+  $('dual').disabled = !pair;
+  const other = pair && alternatives(shared.runs,run).length > 0;
+  $('cross').disabled = !other || !verified?.cohort;
+  $('dual').querySelector('small').textContent = pair
+    ? words('같은 실행의 서로 다른 두 시점', 'Two moments in one run')
+    : words('외형과 충돌 영상이 필요합니다', 'Both video channels are required');
+  $('cross').querySelector('small').textContent = !pair
+    ? words('기준 영상이 필요합니다', 'Reference videos required')
+    : !other ? words('같은 검사와 시드에 다른 조건이 없습니다', 'No other condition for this test and seed')
+    : !verified.cohort ? words('비교 자료를 확인할 수 없습니다', 'Comparison data unavailable')
+    : words('같은 검사·시드의 서로 다른 조건', 'Different conditions, same test and seed');
+  menu.classList.toggle('active', active !== 'same');
+  $('compareLabel').textContent = active === 'same' ? words('비교','Compare') : $(active).querySelector('span').textContent;
+}
+function closeCompareMenu(focus = false) {
+  $('compareMenu').open = false;
+  if (focus) $('compareMenu').querySelector('summary').focus();
 }
 async function fetchAlternative(next,signal){
   const path='/api/runs/'+encodeURIComponent(next.run_id);
@@ -356,8 +342,7 @@ function openRuns(resume){
   const task=crossTask=new AbortController();
   $('single').hidden=$('cohort').hidden=$('resultText').hidden=$('physics').hidden=true;
   $('crossRuns').hidden=false;
-  $('cross').setAttribute('aria-pressed','true');
-  $('same').setAttribute('aria-pressed','false');
+  updatePlaybackMode();
   snapshotRuns = mountRuns($('crossRuns'),{...verified,run,data:verified.cohort},alternatives(shared.runs,run),
     next=>fetchAlternative(next,task.signal),task.signal,resume);
 }
@@ -381,8 +366,7 @@ function compare(on) {
   }
   $('comparison').hidden = !on;
   $('single').hidden = on;
-  $('dual').setAttribute('aria-pressed', on);
-  $('same').setAttribute('aria-pressed', !on);
+  updatePlaybackMode();
   $('center').scrollTop = 0;
 }
 function sideLoader(current, view) {
@@ -468,10 +452,11 @@ function renderMedia(teamPoint) {
     ? { seconds: teamPoint.seconds, files: [{ id: teamPoint.artifact_id, video: [v, c].includes(teamPoint.artifact_id) }] }
     : marks[0];
   plot.onTime = highlight;
-  pair = player(urls, verified, initial, plot, () => highlight(null));
-  $('dual').disabled = false;
+  updatePlaybackMode();
   $('cues').textContent = '';
   const back = control(words('이전 시점','Back'), () => pair.back(), 'link');
+  back.hidden = true;
+  pair = player(urls, verified, initial, plot, () => highlight(null), available => { back.hidden = !available; });
   $('cues').append(back);
   for (const point of verified.teamMarks) {
     const item = control(words('팀 · ','Team · ')+point.seconds.toFixed(3)+words('초','s'),()=>openMark(point));
@@ -486,7 +471,6 @@ function renderMedia(teamPoint) {
     $('cues').append(item);
   }
   highlight(teamPoint ? null : marks[0]?.seconds);
-  if (!teamPoint && meeting && hasTwo()) compare(true);
 }
 async function select(next, teamPoint, resumeCross) {
   resetRun();
@@ -544,9 +528,8 @@ async function select(next, teamPoint, resumeCross) {
       physicsInfo($('physics'),[{label:runLabel(next),data}]);
       if(verified){
         verified.cohort=data;
-        refreshQuestion();
         const others = alternatives(shared.runs,next);
-        $('cross').hidden = !pair || !others.length;
+        updatePlaybackMode();
         if (meeting && resumeCross && others.some(r => r.run_id === resumeCross.otherId)) openRuns(resumeCross);
       }
       linkCohort = mountCohort($('cohort'), data);
@@ -559,7 +542,6 @@ async function select(next, teamPoint, resumeCross) {
       $('stage').textContent =
         (detail.execution_status === 'skipped' ? '검사 건너뜀' : '실행 미완료') +
         (detail.status_reason ? ' · ' + detail.status_reason : '');
-      $('discussion').textContent = '이 조건에서 검사를 완료하지 못한 이유를 확인해주세요.';
       return;
     }
     plot = { test: next.test_type, time: teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0 };
@@ -732,7 +714,8 @@ function topicControls(host, topic, explicit = false) {
     renderOpinions();
     if (!enabled) jump();
   }, 'topic-link');
-  toggle.title = words('관련 실행, 그래프와 확인 질문 연동', 'Link run, chart and discussion question');
+  toggle.innerHTML = icon('link');
+  toggle.ariaLabel = toggle.title = words('관련 실행과 그래프 연동', 'Link run and chart');
   toggle.setAttribute('aria-pressed', enabled);
   controls.append(toggle);
   function jump() {
@@ -751,7 +734,6 @@ function topicControls(host, topic, explicit = false) {
     const issueRow=$('info').querySelector('.issue-record');
     issueRow.querySelector('strong').textContent=words('쟁점 기록 · 임시','Issue · unsaved');
     if (decision) issueRow.querySelector('.issue-copy').textContent=words('검토 메모에 복사','Copy to notes');
-    $('info').querySelector('.discuss').before($('info').querySelector('.issue-record'));
   }
   if (explicit && enabled) jump();
 }
@@ -763,9 +745,9 @@ function renderOpinions() {
   const prior = host.scrollTop;
   delete host.dataset.opinionMode;
   host.innerHTML =
-    '<div class="summary-top"><h2 id="topicQuestion" hidden></h2><div class="line"><h2>' + words('에셋 전체 판정','Asset verdict') + '</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
+    '<div class="summary-top"><div class="line"><h2>' + words('에셋 전체 판정','Asset verdict') + '</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
     '<div class="read-switch"><div class="tabs"></div><select aria-label="의견 필터" id="opFilter"></select></div>' +
-    '<div id="opinionList"></div><div class="discuss"><h3>함께 확인할 점</h3><p id="discussion"></p></div>';
+    '<div id="opinionList"></div>';
   $('decision').textContent = decision ? '팀 ' + label[decision.outcome] : '팀 미확정';
   const notes = (shared.opinions ?? []).filter(o => o.memo?.trim()).length;
   if (shared.opinions?.length && ['all','pins'].includes(panel)) {
@@ -787,7 +769,6 @@ function renderOpinions() {
     caption.textContent = (document.documentElement.lang === 'en' ? 'Notes ' : '사유 작성 ') + notes + '/' + shared.opinions.length;
     host.querySelector('.vote-line').append(caption);
   }
-  $('discussion').textContent = questions[run.test_type] || '이 장면에서 무엇을 확인해야 할까요?';
   $('opFilter').setAttribute('aria-label', t('의견 필터'));
   $('opFilter').add(new Option(t('전체'), 'all'));
   for (const [code, color] of [
@@ -823,7 +804,7 @@ function renderOpinions() {
     [t('의견 {count}', { count: opinions.length }), 'all'],
     [t('고정 {count}/2', { count: pins.length }), 'pins'],
     [t('요약'), 'summary'],
-    [t('결론 초안'), 'note'],
+    ...(panel === 'note' ? [[t('결론 초안'), 'note']] : []),
   ]) {
     if (!opinions.length && (state === 'all' || state === 'pins')) continue;
     const button = control(title, () => {
@@ -1002,13 +983,39 @@ window.startDesk = (options) => {
     list();
   };
   $('exit').onclick = options.close;
-  $('showcase').onclick = () => showcase(!document.body.classList.contains('showcase'));
-  $('cross').onclick = () => openRuns();
-  $('same').onclick = () => compare(false);
-  $('dual').onclick = () => compare(true);
+  const action = (id, glyph, text) => {
+    const el = $(id);
+    el.innerHTML = icon(glyph);
+    el.title = el.ariaLabel = text;
+  };
+  action('exit', 'close', words('비교 닫기','Close comparison'));
+  action('openRail', 'rail', words('목록 펼치기','Show list'));
+  action('toolMenu', 'share', words('공유 및 보기 설정','Sharing and display'));
+  const mode = $('viewMode');
+  mode.title = mode.ariaLabel = words('보기 방식','View mode');
+  if (options.lang === 'en') {
+    ['Basic','Meeting','Present'].forEach((text,i) => mode.options[i].text = text);
+    ['Review','Cases','Operations'].forEach((text,i) => document.querySelectorAll('header nav a')[i].textContent = text);
+  }
+  mode.onchange = () => {
+    const value = mode.value;
+    if ((value !== 'basic') !== meeting) setMeeting(value !== 'basic');
+    showcase(value === 'slides');
+  };
+  $('same').onclick = () => { closeCompareMenu(); compare(false); };
+  $('dual').onclick = () => { closeCompareMenu(true); if (!comparison) compare(true); };
+  $('cross').onclick = () => { closeCompareMenu(true); openRuns(); };
+  document.addEventListener('pointerdown', e => {
+    if (!$('compareMenu').contains(e.target)) closeCompareMenu();
+  });
+  $('compareMenu').addEventListener('focusout', e => {
+    if (e.relatedTarget && !$('compareMenu').contains(e.relatedTarget)) closeCompareMenu();
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.fullscreenElement) return;
     e.preventDefault();
+    if ($('compareMenu').open) return closeCompareMenu(true);
+    if ($('meetingTools').open) { $('meetingTools').open = false; $('toolMenu').focus(); return; }
     if (drawer.close()) return;
     if (document.body.classList.contains('showcase')) return showcase(false);
     if (meeting) setMeeting(false);
@@ -1052,9 +1059,11 @@ if (window === window.parent)
 
 else {
   const infoToggle=document.createElement('button'); infoToggle.id='infoToggle';
-$('theme').before(infoToggle);
+  $('theme').before(infoToggle);
+  infoToggle.innerHTML = icon('panel');
+  infoToggle.setAttribute('aria-controls','info');
 pane({root:$('work'),side:$('info'),toggle:infoToggle,handle:divider($('work'),'의견 너비 조절'),
-  key:'meeting-opinions',right:true,min:270,maximum:w=>w*.52,opened:'의견 접기',closed:'의견 펼치기'});
+  key:'meeting-opinions',right:true,min:270,maximum:w=>w*.52,opened:()=>words('의견 접기','Hide opinions'),closed:()=>words('의견 펼치기','Show opinions')});
 pane({root:$('desk'),side:$('rail'),external:true,handle:divider($('desk'),'목록 너비 조절'),
   key:'meeting-list',min:220,maximum:w=>w*.34});
 }
