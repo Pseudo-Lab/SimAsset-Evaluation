@@ -128,7 +128,13 @@ def validate_parts(path, meta, config):
         '자세의 유한값 또는 단위 쿼터니언을 확인해주세요.', 'invalid_npz')
     if 'duration_s' in meta['metrics']:
         require(math.isclose(t[-1], meta['metrics']['duration_s']), '자세 기록 종료 시각이 다릅니다.', 'timeseries_alignment')
-    config.update(root_part=meta['root_part'], bodies=bodies.tolist())
+    config['bodies'] = bodies.tolist()
+    return frame_count(t[end - 1], meta['video_fps']) if end else 0
+
+
+def validate_part_metadata(meta, config):
+    require(isinstance(meta.get('root_part'), str) and meta['root_part'].strip(), '기준 부품 경로가 필요합니다.')
+    config['root_part'] = meta['root_part']
     for key in ('released_world_joints', 'joint_state_added'):
         v = meta.get(key)
         require(isinstance(v, list) and all(isinstance(s, str) for s in v), f'{key} 목록이 필요합니다.')
@@ -141,7 +147,6 @@ def validate_parts(path, meta, config):
         for key, value in joint.items():
             if key not in ('name', 'type', 'unit') and value is not None:
                 number(value, key)
-    return frame_count(t[end - 1], meta['video_fps']) if end else 0
 
 
 def frame_count(duration, fps):
@@ -199,6 +204,15 @@ def validate_soft(path, meta, config, warnings):
     for key in ['youngs_pa', 'poisson', 'density', 'friction'] + (['thickness_m'] if meta['kind'] == 'surface' else []):
         number(material.get(key), key)
     config.update(material=material, nodes=m['nodes'], elements=m['elements'])
+    if 'extra_manifest' in config:
+        if 'soft_diagnostics' in meta:
+            diag = meta['soft_diagnostics']
+            require(isinstance(diag, dict) and diag.get('file') == 'soft_steps.csv'
+                    and type(diag.get('samples')) is int and diag['samples'] > 0, '연체 진단 요약이 잘못됐습니다.')
+            for key in ('physics_dt_s', 'limit_mm_s', 'hold_s'):
+                require(number(diag.get(key), key) > 0, '연체 진단 기준을 확인해주세요.')
+                config[key] = diag[key]
+        return meta['video_frames']
     if 'soft_diagnostics' in meta or (path/'soft_steps.csv').exists():
         validate_soft_steps(path/'soft_steps.csv', meta)
         config.update({k: meta['soft_diagnostics'][k] for k in ('physics_dt_s', 'limit_mm_s', 'hold_s')})
@@ -220,7 +234,7 @@ def validate_soft(path, meta, config, warnings):
     return len(nodes)
 
 
-def validate_video(path, meta, files, frames, warnings):
+def validate_video(path, meta, files, frames, warnings, referenced=False):
     status = meta['video_status']
     clip = 'clip_visual.mp4'
     videos = {name for name in files if name.lower().endswith(('.mp4', '.webm'))}
@@ -233,7 +247,7 @@ def validate_video(path, meta, files, frames, warnings):
         if not videos:
             warnings.append('이미지 생성 후 MP4가 없습니다. 인코딩 결과를 확인해주세요.')
         else:
-            require('replay.usdc' in files and (path/'replay.usdc').stat().st_size > 0 and
+            require('replay.usdc' in files and (referenced or (path/'replay.usdc').stat().st_size > 0) and
                     video_timing(path, path/clip) == (frames, meta['video_fps']),
                     '재생 장면·MP4 프레임 수·FPS를 확인해주세요.', 'invalid_video')
             warnings.append('재생 영상의 프레임 수와 FPS만 확인했습니다. 장면 내용 일치는 미확인입니다.')
@@ -245,7 +259,7 @@ def validate_video(path, meta, files, frames, warnings):
             warnings.append('영상 생성 종료 기록이 없습니다.')
 
 
-def parse_extra(path, sha256, manifest):
+def parse_extra(path, sha256, manifest, extra_source=None):
     files = {item['path'] for item in manifest}
     require(not files.intersection({'meta.json', 'summary.csv', 'error.txt', 'replay.json', 'replay_provenance.json',
                                     'body_poses.npz'}) and not any(f.startswith('timeseries') for f in files),
@@ -295,16 +309,23 @@ def parse_extra(path, sha256, manifest):
     if test == 'joint':
         config.update({key: m[key] for key in ('joint', 'side', 'contact', 'unit', 'goal', 'start', 'limited')})
     warnings = ['공통규약 해시·반복 번호·엔진 이미지 지문 미확인. 배치는 namespace로 구분합니다.']
+    if extra_source:
+        from .extra_transfer import check_references
+        config['extra_manifest'], files = check_references(path, manifest, extra_source, meta)
+        warnings.append('MinIO 참조 원본은 전송 도구에서 대조합니다. 서버 검증은 전송 파일과 명세에 한정합니다.')
+    else:
+        require('extra_manifest.json' not in files, 'MinIO 명세는 전송 도구에서 생성합니다.')
     if kind == 'parts':
         require('poses.npz' in files, 'poses.npz가 없습니다.', 'missing_file')
         require(not files.intersection({'nodes.npz', 'soft_steps.csv'}) and 'soft_diagnostics' not in meta,
                 '강체와 연체 파일이 섞였습니다.', 'mixed_run')
-        frames = validate_parts(path, meta, config)
+        validate_part_metadata(meta, config)
+        frames = meta['video_frames'] if extra_source else validate_parts(path, meta, config)
     else:
         require('poses.npz' not in files and not meta['joints'], '연체와 강체 기록이 섞였습니다.', 'mixed_run')
         require('nodes.npz' in files or meta['video_status'] == 'bake_failed', 'nodes.npz가 없습니다.', 'missing_file')
         frames = validate_soft(path, meta, config, warnings)
-    validate_video(path, meta, files, frames, warnings)
+    validate_video(path, meta, files, frames, warnings, referenced=bool(extra_source))
     source = unicodedata.normalize('NFC', f"{test}/{meta['asset_id']}/{meta['condition']}_seed{seed}")
     return Bundle(path, sha256, manifest, source, meta['asset_id'], ah.lower(), seed, test, status,
                   meta, config, metrics, warnings, meta['condition'], f'isaac-extra-v1-{kind}-{unit}',

@@ -63,8 +63,16 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
     # An uploaded run is read from a temporary folder; keep the sender's path in the record.
     recorded = label or source
     try:
+        extra_source = None
+        if label and label.startswith('upload:'):
+            from .extra_transfer import upload_source
+            extra_source = upload_source(source, label, namespace)
         path, sha, manifest = snapshot(source, settings.state/'objects')
-        b = parse(path, sha, manifest)
+        if extra_source:
+            from .extra_bundle import parse_extra
+            b = parse_extra(path, sha, manifest, extra_source)
+        else:
+            b = parse(path, sha, manifest)
         check_batch_path(b, recorded)
     except (InvalidBundle, OSError) as e:
         diagnostic = {'code': e.code if isinstance(e, InvalidBundle) else 'file_io', 'message': str(e)}

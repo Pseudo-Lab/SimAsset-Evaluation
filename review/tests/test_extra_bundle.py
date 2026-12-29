@@ -1,4 +1,5 @@
 """Writer-shaped, synthetic Isaac extra runs. No engine or team storage required."""
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -16,7 +17,7 @@ from simasset_review.bundle import InvalidBundle, parse, snapshot
 from simasset_review.db import import_bundle
 from simasset_review.independent_reviews import evidence_channel, frozen_runs
 from simasset_review.run_context import check_batch_path
-from test_remote_import import run_tar
+from test_remote_import import run_tar, tar_of
 
 
 def make_run(root, kind='parts', unit=None, video='not_requested', diagnostics=True):
@@ -190,24 +191,62 @@ def test_soft_api_and_immutable_reimport(tmp_path, database, namespace):
         assert evidence_channel({'test_type':'drop'}, file) is None
 
 
-def test_joint_remote_upload_validates_source_and_preserves_rows(tmp_path, database, namespace):
+def reference_tar(source, rel, mutate=lambda x: None):
+    files = [{'path': f'{rel}/{p.name}', 'bytes': p.stat().st_size,
+              'sha256': hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted(source.iterdir())]
+    ref = dict(schema_version=1, source=rel, files=files)
+    mutate(ref)
+    return tar_of([('result.json', (source/'result.json').read_bytes()),
+                   ('extra_manifest.json', json.dumps(ref).encode())])
+
+
+def test_joint_remote_upload_validates_references_and_preserves_rows(tmp_path, database, namespace):
+    namespace = 'isaac_extra-' + namespace
     source = make_run(tmp_path/'results'/namespace, unit='deg')
     params = dict(namespace=namespace, origin='local_reproduction')
     rel = source.relative_to(tmp_path).as_posix()
     with TestClient(create_app(database)) as client:
-        def send(name):
-            return client.post('/api/imports', params=dict(params, source=name), content=run_tar(source)).json()
+        def send(name, data=None):
+            return client.post('/api/imports', params=dict(params, source=name),
+                               content=data or reference_tar(source, name)).json()
 
+        assert send(rel, run_tar(source))['code'] == 'invalid_extra_manifest'
         assert send(rel.replace('seed0', 'seed1'))['code'] == 'batch_path_mismatch'
-        assert send('other')['code'] == 'batch_path_mismatch'
+        assert send('other')['code'] == 'invalid_extra_manifest'
+        for mutate in [
+            lambda ref: ref.update(source='results/wrong'),
+            lambda ref: ref['files'][0].update(path=rel+'/../poses.npz'),
+            lambda ref: ref['files'][-1].update(sha256='0'*64),
+            lambda ref: ref['files'].append(ref['files'][0]),
+        ]:
+            assert send(rel, reference_tar(source, rel, mutate))['code'] == 'invalid_extra_manifest'
         assert send(rel)['status'] == 'imported'
         assert send(rel)['status'] == 'duplicate'
-        (source/'note.txt').write_text('different')
+        (source/'poses.npz').write_bytes(b'new content')
         assert send(rel)['status'] == 'conflict'
         rows = client.get('/api/runs', params={'test':'joint', 'asset':'sample'}).json()
         row, = [r for r in rows if r['source_namespace'] == namespace]
         assert row['extra_kind'] == 'parts' and row['video_status'] == 'not_requested'
         assert row['protocol_version'] == 'isaac-extra-v1-parts-deg'
+        detail = client.get('/api/runs/'+row['run_id']).json()
+        assert {a['filename'] for a in detail['artifacts']} == {'result.json', 'extra_manifest.json'}
+        assert detail['config']['extra_manifest']['files'][0]['path'] == rel+'/poses.npz'
+
+
+def test_remote_soft_diagnostics_are_references_not_local_traces(tmp_path, database, namespace):
+    namespace = 'isaac_extra-' + namespace
+    root = tmp_path/'results'/namespace/'sample'
+    run = make_run(root, 'surface')
+    rel = run.relative_to(tmp_path).as_posix()
+    params = dict(source=rel, namespace=namespace, origin='local_reproduction')
+    with TestClient(create_app(database)) as client:
+        result = client.post('/api/imports', params=params, content=reference_tar(run, rel)).json()
+        assert result['status'] == 'imported'
+        detail = client.get('/api/runs/'+result['run_id']).json()
+        assert detail['physics_dt'] == .002
+        assert {a['filename'] for a in detail['artifacts']} == {'result.json', 'extra_manifest.json'}
+        assert client.get('/api/runs/'+result['run_id']+'/series?channel=soft').json()['points'] == []
+        assert any(f['path'] == rel+'/soft_steps.csv' for f in detail['config']['extra_manifest']['files'])
 
 
 def test_metric_scope_separates_extra_types_units_and_conditions(tmp_path, database, namespace, bundle):
