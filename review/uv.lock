@@ -1334,6 +1334,8 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "psycopg", extra = ["binary"] },
     { name = "uvicorn" },
 ]
@@ -1344,8 +1346,6 @@ benchmark = [
     { name = "imageio-ffmpeg" },
     { name = "matplotlib" },
     { name = "mujoco" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pillow" },
     { name = "pyyaml" },
 ]
@@ -1362,7 +1362,7 @@ requires-dist = [
     { name = "imageio-ffmpeg", marker = "extra == 'benchmark'", specifier = ">=0.6,<1" },
     { name = "matplotlib", marker = "extra == 'benchmark'", specifier = ">=3.9,<4" },
     { name = "mujoco", marker = "extra == 'benchmark'", specifier = "==3.17.0" },
-    { name = "numpy", marker = "extra == 'benchmark'", specifier = ">=2,<3" },
+    { name = "numpy", specifier = ">=2,<3" },
     { name = "pillow", marker = "extra == 'benchmark'", specifier = ">=11,<13" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },

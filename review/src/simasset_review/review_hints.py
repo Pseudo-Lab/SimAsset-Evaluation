@@ -18,7 +18,7 @@ DEFAULT_MODEL = 'gpt-6-luna'
 MAX_REQUESTS = 250
 MAX_TEXT = 200
 # The names reviewers see (view-model.mjs), so the AI sentence uses the same words.
-TEST_LABELS = {'probe': '홈 검사', 'incline': '빗면 검사', 'settle': '가만히 두기', 'drop': '떨어뜨리기',
+TEST_LABELS = {'joint': '관절 검사', 'probe': '홈 검사', 'incline': '빗면 검사', 'settle': '가만히 두기', 'drop': '떨어뜨리기',
                'spin': '스핀 검사', 'pick': '집어 옮기기'}
 CONDITION_LABELS = {'rg6_160': 'RG6', 'rhp12_106': 'RHP12',
                     'decomposed': '볼록 분해', 'single_hull': '단일 볼록체', 'ramp45deg': '45° 빗면',

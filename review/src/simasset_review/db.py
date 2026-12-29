@@ -129,7 +129,9 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
          r.simulator,r.repeat_index,
          CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'mujoco_run_id' END AS mujoco_run_id,
          jsonb_build_object('variant',r.raw_meta->'variant','batch',r.raw_meta->'batch',
-           'physics_dt',r.raw_meta->'physics_dt','timestep',r.raw_meta->'timestep') AS timing,
+           'physics_dt',r.raw_meta->'physics_dt','timestep',r.raw_meta->'timestep',
+           'kind',r.raw_meta->'kind',
+           'video_status',r.raw_meta->'video_status','soft_diagnostics',r.raw_meta->'soft_diagnostics') AS timing,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
          nullif(lower(c.config->>'common_hash'), '') AS common_hash,
          (SELECT count(*) FROM v_current_judgments j WHERE j.run_id=r.run_id) AS judgments,
@@ -143,7 +145,8 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
          (asset,asset,test,test,version,version,version,origin,origin,offset)).fetchall()
         protected = protected_variant_ids(conn, {row['variant_id'] for row in rows})
         for row in rows:
-            row.update(run_context(row.pop('simulator'), row.pop('timing'), row.pop('repeat_index')))
+            row.update(run_context(row.pop('simulator'), row.pop('timing'), row.pop('repeat_index'),
+                                   row.get('protocol_version', '')))
             if row['variant_id'] in protected:
                 row.update(judgments=None, judgments_hidden=True)
         return rows
@@ -203,7 +206,8 @@ def get_run(settings, run_id):
           JOIN asset_variants av USING(variant_id) JOIN assets a USING(asset_id)
           JOIN test_protocols p USING(protocol_id) WHERE run_id=%s''',(run_id,)).fetchone()
         if not run: return None
-        run.update(run_context(run['simulator'], run['raw_meta'], run['repeat_index']))
+        run.update(run_context(run['simulator'], run['raw_meta'], run['repeat_index'],
+                               run.get('protocol_version', '')))
         run['derived_pose_replay'] = derived_pose_replay(run['source_manifest'])
         run['metrics'] = conn.execute('''SELECT d.metric_id,d.metric_name,d.unit,m.metric_value,m.metric_text,
           m.valid,m.invalid_reason,m.raw_value,m.raw_unit FROM run_metrics m

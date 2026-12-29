@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import ArtifactIntegrityError, recheck_verified_artifacts, verify_frozen_artifacts
 from .bundle import uid
 from .reviewers import InvalidSession, enabled
+from .run_context import extra_context
 from .rubrics import OTHER_REASON, round_rubrics
 
 ROUND_ID_PATTERN = r'^[a-z0-9][a-z0-9_-]{0,63}$'
@@ -149,7 +150,8 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
            p.test_type, p.protocol_version, c.config_sha256, c.config->>'condition' AS condition,
            c.config->>'common_version' AS common_version,
            nullif(lower(c.config->>'common_hash'), '') AS common_hash,
-           CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'batch' END AS isaac_batch
+           CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'batch' END AS isaac_batch,
+           r.raw_meta->>'video_status' AS video_status, c.config->>'kind' AS extra_kind
         FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
         WHERE c.variant_id=%s AND r.source_namespace=ANY(%s) AND r.run_id=ANY(%s)
         ORDER BY p.test_type, condition, r.seed, r.run_id''',
@@ -164,6 +166,9 @@ def frozen_runs(conn, variant_id, namespaces, run_ids):
         # Do not alter snapshots already frozen for legacy rounds.
         if not run['isaac_batch']:
             del run['isaac_batch']
+        kind, video = run.pop('extra_kind', None), run.pop('video_status', None)
+        if run['protocol_version'].startswith('isaac-extra-'):
+            run.update(extra_context(kind, video))
         run['artifacts'] = by_run[run['run_id']]
     return runs
 
@@ -172,7 +177,7 @@ def check_common_protocol(runs):
     # Equal missing fields preserve legacy batches. Compare recorded fields
     # and their presence across every run pinned to the same file.
     stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower(),
-               run.get('isaac_batch'))
+               run.get('isaac_batch'), run.get('extra_kind'))
               for run in runs}
     if len(stamps) > 1:
         raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
@@ -242,7 +247,9 @@ def round_candidates(settings, namespaces):
                jsonb_agg(jsonb_build_object('run_id',r.run_id,'test',p.test_type,'seed',r.seed,
                    'condition',c.config->>'condition','common_version',c.config->>'common_version',
                    'common_hash',c.config->>'common_hash') ||
-                   CASE WHEN r.simulator='Isaac Sim' THEN jsonb_build_object('isaac_batch',r.raw_meta->>'batch')
+                   CASE WHEN starts_with(p.protocol_version,'isaac-extra-') THEN
+                          jsonb_build_object('extra_kind',c.config->>'kind','video_status',r.raw_meta->>'video_status')
+                        WHEN r.simulator='Isaac Sim' THEN jsonb_build_object('isaac_batch',r.raw_meta->>'batch')
                         ELSE '{}'::jsonb END ORDER BY p.test_type,r.seed,r.run_id) AS runs
             FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
             JOIN asset_variants v USING(variant_id) JOIN assets a USING(asset_id)
@@ -462,6 +469,8 @@ def evidence_channel(run, artifact):
     if artifact['artifact_type'] == 'video':
         return 'video'
     if artifact['artifact_type'] == 'trajectory':
+        if artifact['filename'] == 'soft_steps.csv' and run.get('extra_kind') in ('surface', 'volume'):
+            return 'soft'
         channel = TIMESERIES_CHANNELS.get(artifact['filename'])
         if channel in ('asset', run['test_type']):
             return channel
@@ -569,6 +578,8 @@ def shared_evidence(runs, reviews, *, closed=False):
         ],
         'runs': [
             {**{field: run[field] for field in ('run_id', 'test_type', 'condition', 'seed', 'common_hash')},
+             **({k: run[k] for k in ('extra_kind', 'video_status', 'replay_kind', 'source_status', 'execution_status')}
+                if run.get('extra_kind') else {}),
              'artifacts': list(artifacts_for(run))}
             for run in runs
         ],

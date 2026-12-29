@@ -421,7 +421,8 @@ def validate_pick_series(path: Path, common_rows: list, settle_only: bool):
 
 def derived_pose_replay(manifest):
     names = {item['path'] for item in manifest}
-    return {'replay_provenance.json', 'replay.json', 'body_poses.npz', 'clip_visual.mp4'} <= names
+    return ({'replay_provenance.json', 'replay.json', 'body_poses.npz', 'clip_visual.mp4'} <= names
+            or {'result.json', 'poses.npz', 'replay.usdc', 'clip_visual.mp4'} <= names)
 
 
 def validate_pose_replay(path, meta, status, rows, manifest):
@@ -480,6 +481,11 @@ def validate_pose_replay(path, meta, status, rows, manifest):
 
 
 def parse(path: Path, sha256: str, manifest: list) -> Bundle:
+    if (path/'result.json').is_file():
+        from .extra_bundle import parse_extra
+        return parse_extra(path, sha256, manifest)
+    if (path/'error.txt').is_file() and not (path/'meta.json').is_file():
+        fail('physics_error', '실행 오류 기록(error.txt)만 있고 결과가 없습니다.')
     for name in ('meta.json', 'summary.csv'):
         if not (path/name).is_file():
             fail('missing_file', f'{name}이 없습니다. 해당 실행의 파일을 다시 받아주세요.')
@@ -664,6 +670,9 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
 
 
 def media_type(name):
+    if name in ('poses.npz', 'nodes.npz', 'replay.usdc'):
+        kind = {'poses.npz': 'poses', 'nodes.npz': 'nodes', 'replay.usdc': 'replay_scene'}[name]
+        return kind, 'application/octet-stream'
     suffix = Path(name).suffix.lower()
     kind = {'.mp4':'video', '.webm':'video', '.png':'screenshot', '.jpg':'screenshot',
             '.csv':'trajectory', '.json':'config_snapshot'}.get(suffix, 'log')

@@ -120,7 +120,8 @@ def seed_ranges(seeds, rules):
 
 def comparison(anchor, rows, scope):
     rules = {name: unit for name, unit in anchor['metric_rules'].items()
-             if name not in TEXT_METRICS and name != 'none'}
+             if name not in TEXT_METRICS and name != 'none'
+             and not (anchor.get('protocol_version', '').startswith('isaac-extra-') and unit == '')}
     runs = {}
     fields = ('run_id', 'variant_id', 'asset', 'asset_version', 'seed', 'execution_status', 'source_status')
     for row in rows:
@@ -154,7 +155,7 @@ def cohort(settings, run_id):
         if not anchor:
             return None
         meta = anchor['raw_meta']
-        context = run_context(anchor['simulator'], meta, anchor['repeat_index'])
+        context = run_context(anchor['simulator'], meta, anchor['repeat_index'], anchor['protocol_version'])
         scope = {key: anchor[key] for key in ('test_type', 'condition', 'protocol_version', 'common_hash',
                                              'common_version', 'source_namespace', 'seed', 'origin', 'material')}
         scope.update(context, engine_version=anchor['engine_version'])

@@ -3,7 +3,7 @@
     import PATH [--namespace N] [--origin O] [--dry-run]
 
 PATH is relative to the results folder (review/evidence). Every folder below it that holds
-summary.csv or meta.json is one run. The server validates and stores each run, including
+summary.csv, meta.json, result.json or an extra run error is one run. The server validates and stores each run, including
 videos, so nothing has to be imported from the server computer. Under results/<harness>/
 the namespace defaults to <harness>.
 """
@@ -25,7 +25,7 @@ from pathlib import Path
 DATA = Path(os.environ.get('STORAGE_DATA', '/data'))
 SETTINGS = Path(os.environ.get('STORAGE_SETTINGS', '/config/project-settings'))
 KEYS = ('PUBLIC_HOST', 'PUBLIC_REVIEW_PORT', 'REVIEW_AUTH_USER', 'REVIEW_AUTH_PASSWORD')
-MARKERS = {'summary.csv', 'meta.json'}
+MARKERS = {'summary.csv', 'meta.json', 'result.json', 'error.txt', 'soft_steps.csv', 'poses.npz', 'nodes.npz'}
 
 
 def read_settings(path: Path) -> dict:

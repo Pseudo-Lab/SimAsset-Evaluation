@@ -15,6 +15,7 @@ from .case_matches import match_evidence
 TESTS = {
     "settle": ("가만히 두기", "Settle"),
     "drop": ("낙하", "Drop"),
+    "joint": ("관절 검사", "Joint"),
     "incline": ("빗면", "Incline"),
     "probe": ("홈 검사", "Probe"),
     "spin": ("회전", "Spin"),
@@ -209,6 +210,7 @@ CLARIFY_FIELDS = {
     "scope_conditions": {"scope"},
 }
 TEST_PATTERNS = {
+    "joint": r"관절\s*(?:검사|영상|파일|기록|이력|실행)|\bjoint\s+(?:test|clip|video|run)\b",
     "settle": r"(?:가만히 두기|정지|접촉 떨림|침하)\s*검사|\bsettle test\b",
     "drop": r"(?:낙하|떨어뜨리기)\s*(?:검사|영상|파일|기록|이력|실행|완료|기본|30\s*(?:°|도))|기울인\s*낙하|\bdrop\s+(?:test|clip|video|run)\b",
     "incline": r"(?:경사|빗면)\s*검사|\bincline test\b",
@@ -317,7 +319,8 @@ def _channel(artifact):
             return "collision"
         if filename == "clip_visual.mp4":
             return "visual"
-    if kind == "trajectory" and filename.startswith("timeseries"):
+    if kind == "trajectory" and (filename.startswith("timeseries") or
+                                 (filename == "soft_steps.csv" and artifact.get("channel") == "soft")):
         return "timeseries"
     if kind == "screenshot":
         return "image"

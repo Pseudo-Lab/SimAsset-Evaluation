@@ -392,9 +392,12 @@ def create_app(settings: Settings | None = None):
                             content_disposition_type='inline' if inline else 'attachment')
 
     @app.get('/api/runs/{run_id}/series')
-    def series(run_id:UUID, channel:Literal['asset','probe','pick']='asset'):
+    def series(run_id:UUID, channel:Literal['asset','probe','pick','soft']='asset'):
         filename = 'timeseries.csv' if channel == 'asset' else f'timeseries_{channel}.csv'
+        if channel == 'soft':
+            filename = 'soft_steps.csv'
         units = {
+            'soft': {'t':'s','node_speed_rms_mm_s':'mm/s','lowest_node_z_mm':'mm','below_limit_s':'s'},
             'asset': {'t':'s','z':'mm','max_pen':'mm'},
             'probe': {'t':'s','depth_mm':'mm','ball_z_mm':'mm','inside_opening':'bool'},
             'pick': {'t':'s','phase':'index','grip_x_mm':'mm','grip_y_mm':'mm','grip_z_mm':'mm',
@@ -405,14 +408,18 @@ def create_app(settings: Settings | None = None):
             row=conn.execute('''SELECT ar.artifact_id, p.test_type FROM run_artifacts ar
                 JOIN test_runs r USING(run_id) JOIN test_cases c USING(case_id)
                 JOIN test_protocols p USING(protocol_id)
-                WHERE ar.run_id=%s AND ar.filename=%s AND (%s='asset' OR p.test_type=%s)''',
-                (run_id, filename, channel, channel)).fetchone()
+                WHERE ar.run_id=%s AND ar.filename=%s AND
+                    (%s='asset' OR p.test_type=%s OR
+                    (%s='soft' AND p.protocol_version IN ('isaac-extra-v1-surface-none','isaac-extra-v1-volume-none')))''',
+                (run_id, filename, channel, channel, channel)).fetchone()
         if not row: return {'points':[],'units':units}
         _,path=artifact(row['artifact_id'])
         drop = channel == 'asset' and row['test_type'] == 'drop'
         rows = []
         with path.open(encoding='utf-8-sig',newline='') as f:
             for x in csv.DictReader(f):
+                if channel == 'soft':
+                    x['t'] = x['time_s']
                 point = {key:float(x[key]) if x[key].strip() else None for key in units}
                 if drop:
                     point['tilt_deg'] = drop_tilt(x)
