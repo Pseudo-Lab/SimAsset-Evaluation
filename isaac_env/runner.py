@@ -69,6 +69,8 @@ def parse_seeds(s: str | None, n: int) -> list[int]:
     for part in s.split(","):
         if "-" in part:
             a, b = part.split("-")
+            if int(a) > int(b):
+                raise SystemExit(f"--seeds 범위의 앞 숫자가 뒤 숫자보다 큽니다: {part}")
             out += list(range(int(a), int(b) + 1))
         else:
             out.append(int(part))
@@ -118,8 +120,21 @@ def plan_jobs(args, cond, asset):
                     except FileNotFoundError as e:
                         missing.append(str(e))
                         continue
+                    except ValueError as e:              # 기록은 있지만 시작 자세로 쓸 수 없음
+                        raise SystemExit(f"MuJoCo 시작 기록에 문제가 있어 멈춥니다. {e}") from None
                 jobs.append(job)
     return jobs, missing
+
+
+def check_jobs(jobs, missing, writer, asset_id):
+    """실행 목록이 비었거나 같은 결과 폴더를 두 번 쓰면 멈춥니다 (GPU 켜기 전에)."""
+    if not jobs and not missing:                         # 기록이 없어 빈 것은 main 이 어느 기록인지 알려 줌
+        raise SystemExit("실행 목록이 비어 있습니다. --tests 와 --seeds 를 확인해 주세요")
+    paths = [writer.run_dir(j["test"], asset_id, j["condition"], j["seed"], mkdir=False) for j in jobs]
+    repeated = sorted({str(p) for p in paths if paths.count(p) > 1})
+    if repeated:
+        raise SystemExit("같은 결과 경로가 두 번 이상 잡혔습니다. --tests 와 --seeds 의 중복을 확인해 주세요: "
+                         + ", ".join(repeated[:5]))
 
 
 # ---------------------------------------------------------------- 실행 한 번
@@ -290,6 +305,7 @@ def main(argv=None):
         raise SystemExit(f"USD 해시가 assets.csv 와 다릅니다: {usd}")
 
     jobs, missing = plan_jobs(args, cond, asset)
+    check_jobs(jobs, missing, writer, args.asset)
     print(f"PLAN asset={args.asset} batch={writer.batch_name()} jobs={len(jobs)} missing_mujoco={len(missing)}", flush=True)
     for m in missing[:5]:
         print("MISSING", m, flush=True)

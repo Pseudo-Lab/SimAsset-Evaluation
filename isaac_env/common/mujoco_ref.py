@@ -19,6 +19,9 @@ from pathlib import Path
 import numpy as np
 
 
+MIN_QUAT_NORM = 1e-3            # 정상 회전값의 크기는 1
+
+
 @dataclass
 class MujocoStart:
     folder: Path
@@ -42,13 +45,21 @@ def read_start(mujoco_root, test, asset_id, material, condition, seed) -> Mujoco
         raise FileNotFoundError(f"MuJoCo 기록이 없습니다: {ts}")
     with ts.open(encoding="utf-8") as f:
         r = csv.DictReader(f)
-        row = next(r)
-    t0 = float(row["t"])
+        row = next(r, {})
+    names = ("t", "x", "y", "z", "qw", "qx", "qy", "qz")
+    try:
+        t0, *pose = (float(row[k]) for k in names)
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"시작 자세를 숫자로 읽지 못했습니다: {ts}") from None
+    if not np.all(np.isfinite([t0, *pose])):
+        raise ValueError(f"시작 시간·위치·회전값에 유한하지 않은 값이 있습니다: {ts}")
     if abs(t0) > 1e-9:
         raise ValueError(f"MuJoCo timeseries 첫 줄이 t=0 이 아닙니다 ({t0}): {ts}")
-    com_m = np.array([float(row["x"]), float(row["y"]), float(row["z"])]) / 1000.0
-    quat = np.array([float(row["qw"]), float(row["qx"]), float(row["qy"]), float(row["qz"])])
-    quat /= np.linalg.norm(quat)
+    com_m, quat = np.array(pose[:3]) / 1000.0, np.array(pose[3:])
+    size = np.linalg.norm(quat)
+    if size < MIN_QUAT_NORM:
+        raise ValueError(f"시작 회전값의 크기가 0에 가깝습니다 ({size:.3g}): {ts}")
+    quat /= size
 
     summ, status, run_id = {}, None, None
     sp = d / "summary.csv"
