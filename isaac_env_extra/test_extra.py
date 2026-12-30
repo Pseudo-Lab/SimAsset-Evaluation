@@ -194,6 +194,35 @@ class Soft(unittest.TestCase):
         m = measure.soft_metrics(self.CUBE, self.TETS, [0, 1], [self.CUBE, y], None)
         self.assertGreater(m["max_inverted_elements"], 0)
 
+    def test_floor_depth_between_shape_samples(self):
+        cfg = dict(physics_dt=0.002, settle=dict(lin_vel_mm_s=5, hold_s=0.5))
+        ts = np.arange(2, 4001) * cfg["physics_dt"]
+        nodes = [self.CUBE] * len(ts)
+        for index, depth in ((549, 4.925), (550, 5.445), (-1, 1.0)):
+            nodes[index] = self.CUBE.copy()
+            nodes[index][0, 2] = -depth / 1000
+        metrics = measure.soft_metrics(self.CUBE, self.TETS, ts, nodes, None)
+        rows, stats = measure.soft_diagnostics(ts, nodes, cfg)
+        self.assertAlmostEqual(metrics["max_floor_penetration_mm"], 5.445)
+        self.assertEqual(metrics["max_floor_penetration_mm"], -stats["min_node_z_mm"])
+        self.assertEqual(metrics["final_floor_penetration_mm"], -rows[-1]["lowest_node_z_mm"])
+        self.assertEqual(metrics["duration_s"], 8.0)
+
+    def test_invalid_floor_samples(self):
+        cfg = dict(physics_dt=0.002, settle=dict(lin_vel_mm_s=5, hold_s=0.5))
+        ts = [0.004, 0.006, 0.008]
+        nodes = [self.CUBE, self.CUBE.copy(), self.CUBE.copy()]
+        nodes[1][0] = [np.nan, 0, -1]
+        nodes[2][0, 2] = -1e4
+        metrics = measure.soft_metrics(self.CUBE, self.TETS, ts, nodes, None)
+        rows, stats = measure.soft_diagnostics(ts, nodes, cfg)
+        self.assertEqual(metrics["max_floor_penetration_mm"], 0)
+        self.assertNotIn("final_floor_penetration_mm", metrics)
+        self.assertIsNone(rows[1]["lowest_node_z_mm"])
+        self.assertIsNone(stats["final_min_node_z_mm"])
+        with self.assertRaises(ValueError):
+            measure.soft_metrics(self.CUBE, self.TETS, ts[:-1], nodes, None)
+
     def test_surface_is_closed(self):
         from scenes import open_edges
         tris = measure.surface(self.TETS, self.CUBE)

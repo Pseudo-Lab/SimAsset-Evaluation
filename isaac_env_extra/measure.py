@@ -117,8 +117,25 @@ def surface(tets, x):
     return f[idx[n == 1]]
 
 
+def lowest_node_z_mm(nodes):
+    return float(nodes[:, 2].min()) * 1000 if finite(nodes) else None
+
+
+def floor_metrics(heights_mm):
+    """물리 단계별 최저 절점 높이에서 바닥(z=0) 아래 깊이를 계산합니다."""
+    lowest = min((z for z in heights_mm if z is not None), default=None)
+    if lowest is None:
+        return {}
+    result = dict(max_floor_penetration_mm=max(0.0, -lowest))
+    if heights_mm[-1] is not None:
+        result["final_floor_penetration_mm"] = max(0.0, -heights_mm[-1])
+    return result
+
+
 def soft_metrics(rest, elements, t, nodes, settled_at):
     """nodes: [시간, 절점, 3]. 원래 모양(rest) 대비 늘어남, 부피·넓이 변화, 뒤집힌 요소, 바닥 관통."""
+    if len(t) != len(nodes):
+        raise ValueError("시간과 절점 기록의 길이가 다릅니다")
     e = edges(elements)
     l0 = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
     keep = l0 > 1e-9
@@ -126,19 +143,21 @@ def soft_metrics(rest, elements, t, nodes, settled_at):
     volume = elements.shape[1] == 4
     size = tet_volumes if volume else tri_areas
     s0 = size(rest, elements)
-    good = [x for x in nodes if np.isfinite(x).all() and np.abs(x).max() < 1e4]
+    # 짧은 관통도 놓치지 않도록 변형 지표의 표본 추출 전에 모든 유효 단계를 확인합니다.
+    heights = [lowest_node_z_mm(x) for x in nodes]
+    good = [x for x, z in zip(nodes, heights) if z is not None]
     out = dict(duration_s=float(t[-1]), settle_time_s=settled_at, nodes=int(len(rest)), elements=int(len(elements)))
     if not good:
         return out
+    out.update(floor_metrics(heights))
     sample = good[:: max(1, len(good) // 400)] + [good[-1]]
-    stretch, change, bad, low = [], [], [], []
+    stretch, change, bad = [], [], []
     for x in sample:
         r = np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / l0 - 1
         s = size(x, elements)
         stretch.append((np.percentile(r, 99), r.max(), r.min()))
         change.append(s.sum() / s0.sum() - 1)
         bad.append(int((s * np.sign(s0) <= 0).sum()) if volume else 0)
-        low.append(float(x[:, 2].min()))
     st = np.array(stretch) * 100
     name = "volume" if volume else "area"
     h0, h1 = np.ptp(sample[0][:, 2]), np.ptp(sample[-1][:, 2])
@@ -146,9 +165,7 @@ def soft_metrics(rest, elements, t, nodes, settled_at):
                max_compress_pct=float(-st[:, 2].min()), final_stretch_p99_pct=float(st[-1, 0]),
                **{f"{name}_min_change_pct": float(min(change) * 100), f"{name}_max_change_pct": float(max(change) * 100),
                   f"final_{name}_change_pct": float(change[-1] * 100)},
-               start_height_mm=float(h0 * 1000), final_height_mm=float(h1 * 1000),
-               max_floor_penetration_mm=float(max(0.0, -min(low)) * 1000),
-               final_floor_penetration_mm=float(max(0.0, -low[-1]) * 1000))
+               start_height_mm=float(h0 * 1000), final_height_mm=float(h1 * 1000))
     if volume:
         out["max_inverted_elements"] = max(bad)
     return out
@@ -163,8 +180,8 @@ def soft_diagnostics(ts, nodes, common):
     start = prev = None
     longest = 0.0
     for t, x in zip(ts, nodes, strict=True):
-        valid = np.isfinite(x).all()
-        low = float(x[:, 2].min()) * 1000 if valid else None
+        low = lowest_node_z_mm(x)
+        valid = low is not None
         rms = None
         if valid and prev is not None:
             speeds = np.linalg.norm(x - prev, axis=1) / dt
