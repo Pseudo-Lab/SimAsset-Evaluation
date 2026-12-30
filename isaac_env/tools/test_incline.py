@@ -69,6 +69,33 @@ class InclineTest(unittest.TestCase):
         self.assertAlmostEqual(m["mu_k_eff"], 0.25, places=6)
         self.assertAlmostEqual(m["accel_err_pct"], 0, places=6)
 
+    def analyse_still(self, on_ramp, t_contact):
+        """빗면에 놓은 뒤 전혀 움직이지 않은 기록. on_ramp: 빗면 접촉을 읽었는지."""
+        spec = Incline(COND["tests"]["incline"], COND["common"])
+        scene = SimpleNamespace(colliders_without_material=0, surface_values=COND["surface_material"], materials={
+            "m": dict(static_friction=1.0, dynamic_friction=1.0, friction_combine_mode="average")})
+        com, q = np.array([-1.0, 0.0, 1.0]), np.array([1.0, 0, 0, 0])
+        rows, extra = [], []
+        for i in range(400):
+            s = dict(t=i * 0.002, com=com, quat=q, v=np.zeros(3), on_ramp=on_ramp, on_ground=0, v_contact=None)
+            if i == 0:
+                spec.begin(scene, s, {"theta_tip_pred_deg": "60", "body_len_slope_mm": "70"})
+            extra.append(spec.extra_row(s))
+            rows.append([s["t"], *(com * 1000), *q, 0, 0, 0, 0, 0, 0, 1, 0])
+        return {k: v for k, v, _ in spec.analyse(rows, extra, 0.2, t_contact, 0.3, com)}
+
+    def test_static_on_ramp_and_unidentified_surface_are_different(self):
+        still = self.analyse_still(1, 0.0)
+        self.assertEqual((still["motion_mode"], still["left_ramp"], still["mode_match"]), ("static", 0, 1))
+        self.assertNotIn("note", still)
+        # 합력은 있는데 바닥과 빗면의 접촉점이 끝까지 0개인 실행. 같은 정지 기록이라도 운동 모드를 정하지 않음
+        lost = self.analyse_still(0, 0.0)
+        self.assertEqual((lost["motion_mode"], lost["left_ramp"]), ("unknown", "undefined"))
+        self.assertNotIn("mode_match", lost)
+        self.assertIn("surface never identified", lost["note"])
+        self.assertTrue(np.isnan(lost["max_tilt_on_ramp_deg"]))
+        self.assertIn("no contact observed", self.analyse_still(0, None)["note"])
+
     def test_incline_must_run_alone_without_live_video(self):
         for extra in (["--tests", "settle,incline", "--no-video"], ["--tests", "incline"]):
             with self.assertRaisesRegex(SystemExit, "빗면은"):

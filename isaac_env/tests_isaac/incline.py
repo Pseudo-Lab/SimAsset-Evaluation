@@ -203,16 +203,22 @@ class Incline(TestSpec):
         moved = (ramp & (np.abs(v_s) * 1000 > cfg["static_speed_mm_s"])).sum() * self.common["physics_dt"] > 0.1 \
             or t_land is not None
         w = ramp & (t >= (t_ramp or 0) + fit["skip_after_contact_s"])
-        if moved and w.any():
+        unresolved = t_ramp is None and t_land is None   # 어느 면에 닿았는지 끝까지 모름. 멈춘 것(static)과 구분
+        if unresolved:
+            mode, slip = "unknown", nan
+        elif moved and w.any():
             mode, slip = classify(dict(speed=np.linalg.norm(v[w], axis=1), v_contact=E[w, 3] / 1000.0,
                                        max_tilt=float(E[w, 2].max()), h_range_mm=float(np.ptp(E[w, 1])),
                                        diag_mm=diag_m * 1000), rules)
         else:
             mode, slip = ("static" if not moved else "unknown"), nan
         m += [("motion_mode", mode, ""), ("slip_ratio", slip, "")]
-        if pred["mode_pred"] != "unknown":
+        if "unknown" not in (mode, pred["mode_pred"]):   # 모르는 쪽이 있으면 일치 여부를 집계하지 않음
             m += [("mode_match", int(mode == pred["mode_pred"]), "bool")]
-        m += [("left_ramp", int(t_land is not None), "bool")]
+        m += [("left_ramp", "undefined" if unresolved else int(t_land is not None), "bool")]
+        if unresolved:
+            m += [("note", "contact force observed but contact surface never identified; motion mode excluded"
+                   if t_contact is not None else "no contact observed; motion mode excluded", "")]
         if mode == "sliding" and w.sum() >= fit["min_points"]:
             a, r2 = linear_fit_slope(t[w], v_s[w])
             ap = pred["accel_pred"]
@@ -249,6 +255,6 @@ class Incline(TestSpec):
         drift = float(abs(A[-1, 2] - A[0, 2]))
         on = (t >= (t_ramp if t_ramp is not None else t[-1] + 1)) & (t < end)
         m += [("lateral_drift_mm", drift, "mm"), ("lateral_drift_pct_diag", drift / (diag_m * 1000) * 100, "%"),
-              ("max_tilt_on_ramp_deg", float(E[on, 2].max()) if on.any() else 0.0, "deg")]
+              ("max_tilt_on_ramp_deg", float(E[on, 2].max()) if on.any() else nan if unresolved else 0.0, "deg")]
         m += pct_diag(m, ("runout_mm", "max_lift_mm"), diag_m)
         return m
