@@ -12,6 +12,8 @@ API 사용법은 김건동님 낙하 kit(matrix.py, 2026-12-16 Brev L4에서 Isa
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import numpy as np
 
 from common.geometry import angvel_from_quats, com_world, qnorm, rotate
@@ -26,9 +28,9 @@ def start_app(width=640, height=480):
     return _APP
 
 
-def close_app():
+def close_app(*, wait_for_replicator=True, exit_code=0):
     if _APP is not None:
-        _APP.close()
+        _APP.close(wait_for_replicator=wait_for_replicator, exit_code=exit_code)
 
 
 class Scene:
@@ -181,30 +183,57 @@ class Scene:
                 prim_paths_expr=self.body_path, name="asset", track_contact_forces=True,
                 reset_xform_properties=False, contact_filter_prim_paths_expr=["/World/Floor"],
                 max_contact_count=1024))
-            self.pen_source = "contact_force_data"
+            self._filter_configured = True
         except TypeError:
             self.obj = self.world.scene.add(RigidPrim(prim_paths_expr=self.body_path, name="asset",
                                                       track_contact_forces=True, reset_xform_properties=False))
-            self.pen_source = "unavailable"
+            self._filter_configured = False
         return self.obj
 
     def _contacts(self):
-        """(접촉점 수, 최대 관통 깊이 mm). 읽지 못하면 (None, None)."""
-        if self.pen_source != "contact_force_data":
-            return None, None
+        if not self._filter_configured or self._contact["error"] is not None:
+            return None
         try:
-            forces, points, normals, dists, counts, starts = self.obj.get_contact_force_data(dt=self.dt)
-            n = int(np.asarray(counts).reshape(-1)[0])
-            if n == 0:
-                return 0, 0.0
-            s0 = int(np.asarray(starts).reshape(-1)[0])
-            d = np.asarray(dists, float).reshape(-1)[s0:s0 + n]
-            return n, float(max(0.0, -d.min()) * 1000.0)
-        except Exception as e:                           # 첫 실패를 기록하고 이후로는 쓰지 않음
-            self.pen_source = f"unavailable ({type(e).__name__})"
-            return None, None
+            _, _, _, distances, counts, starts = self.obj.get_contact_force_data(dt=self.dt)
+            counts = np.asarray(counts).reshape(-1)
+            starts = np.asarray(starts).reshape(-1)
+            distances = np.asarray(distances, dtype=float).reshape(-1)
+            if counts.size == 0 or starts.size != counts.size or np.any(counts < 0):
+                raise ValueError("Invalid contact count/index buffers")
+            samples = []
+            for count, start in zip(counts, starts):
+                if count == 0:
+                    continue
+                if start < 0 or start + count > distances.size:
+                    raise ValueError("Contact separation index exceeds buffer")
+                samples.append(distances[start:start + count])
+            if not samples:
+                return 0, None, None
+            distances = np.concatenate(samples)
+            if not np.all(np.isfinite(distances)):
+                raise ValueError("Contact separation is not finite")
+            return distances.size, float(distances.min() * 1000), float(distances.max() * 1000)
+        except Exception as exc:
+            self._contact["error"] = f"{type(exc).__name__}: {exc}"
+            return None
+
+    def contact_diagnostics(self):
+        data = self._contact
+        if not data["filter_configured"]:
+            source = "unavailable"
+        elif data["error"] or data["force_without_filtered_contacts"]:
+            source = "incomplete_contact_force_data"
+        elif data["steps_with_filtered_contacts"]:
+            source = "contact_force_data"
+        else:
+            source = "no_contacts_observed"
+        return {"source": source, **data}
 
     def reset(self):
+        self._contact = dict(filter_configured=self._filter_configured, filter_prim="/World/Floor",
+                             steps_with_net_contact_force=0, steps_with_filtered_contacts=0,
+                             force_without_filtered_contacts=0, max_points=0,
+                             first_filtered_contact=None, deepest_filtered_contact=None, error=None)
         self.world.reset()
         self.world.get_physics_context().set_gravity(self.g)
         if abs(self.world.get_physics_dt() - self.dt) > 1e-9:
@@ -248,11 +277,24 @@ class Scene:
             w = angvel_from_quats(self._prev["quat"], q, self.dt)
             force = float(np.linalg.norm(self.obj.get_net_contact_forces(dt=self.dt)[0]))
         on = int(force > 1e-4)
-        ncon, pen = (None, None) if self._prev is None else self._contacts()
-        if ncon is None:
-            # 관통 깊이를 못 읽을 때: 감사 도구가 유한한 값을 요구해서 0 을 넣고, meta.json 의
-            # penetration_source 에 "unavailable" 로 표시합니다. 이 경우 peak_pen 은 summary 에 넣지 않습니다
-            ncon, pen = on, 0.0
+        filtered = None if self._prev is None else self._contacts()
+        ncon, min_dist, max_dist = filtered or (0, None, None)
+        self._contact["steps_with_net_contact_force"] += on
+        if ncon:
+            row = dict(t=t, net_force_N=force, count=ncon, min_separation_mm=min_dist, max_separation_mm=max_dist)
+            self._contact["steps_with_filtered_contacts"] += 1
+            self._contact["max_points"] = max(self._contact["max_points"], ncon)
+            if self._contact["first_filtered_contact"] is None:
+                self._contact["first_filtered_contact"] = row
+            deepest = self._contact["deepest_filtered_contact"]
+            if deepest is None or min_dist < deepest["min_separation_mm"]:
+                self._contact["deepest_filtered_contact"] = row
+        elif on:
+            self._contact["force_without_filtered_contacts"] += 1
+        if filtered is None:
+            ncon = on
+        # Keep the required finite 16-column format. Meta indicates whether the zero is a placeholder.
+        pen = max(0.0, -min_dist) if min_dist is not None else 0.0
         s = dict(t=t, origin=origin, com=com, quat=q, v=v, w=w, contact_N=force,
                  on_floor=on, ncon=ncon, max_pen_mm=pen)
         self._prev = s
@@ -268,9 +310,54 @@ class Scene:
         return ke + self.mass * (-self.g) * float(s["com"][2])
 
     # ------------------------------------------------------------ 영상
+    def _camera_state(self, timeline):
+        pos, quat = self.obj.get_world_poses()
+        # 물리 백엔드가 다음 업데이트에서 버퍼를 재사용할 수 있어 복사합니다.
+        return (
+            self.world.current_time_step_index,
+            timeline.get_current_time(),
+            np.array(pos, copy=True),
+            np.array(quat, copy=True),
+            np.array(self.obj.get_velocities(), copy=True),
+        )
+
+    @contextmanager
+    def _paused_camera_operation(self, operation):
+        import omni.timeline
+
+        timeline = omni.timeline.get_timeline_interface()
+        was_playing = timeline.is_playing()
+        step_before, time_before, pos_before, quat_before, vel_before = self._camera_state(timeline)
+        try:
+            if was_playing:
+                timeline.pause()
+            yield
+        finally:
+            if was_playing:
+                timeline.play()
+            elif timeline.is_playing():
+                timeline.pause()
+
+        step_after, time_after, pos_after, quat_after, vel_after = self._camera_state(timeline)
+        same_clock = step_before == step_after and time_before == time_after
+        same_position = np.array_equal(pos_before, pos_after)
+        same_orientation = np.array_equal(quat_before, quat_after) or np.array_equal(quat_before, -quat_after)
+        same_velocity = np.array_equal(vel_before, vel_after)
+        if not (same_clock and same_position and same_orientation and same_velocity):
+            raise RuntimeError(
+                f"{operation} 중 물리 상태가 바뀌었습니다 "
+                f"(step {step_before}→{step_after}, 시간 {time_before}→{time_after}, "
+                f"위치 일치={same_position}, 자세 일치={same_orientation}, 속도 일치={same_velocity})"
+            )
+
     def start_camera(self, position, look_at, width, height):
         """[미검증 일부] 건동님 kit 의 replicator 방식. 카메라 담당(강민경님 camera.py)이 생기면 바꿉니다."""
+        with self._paused_camera_operation("카메라 준비"):
+            self._setup_camera(position, look_at, width, height)
+
+    def _setup_camera(self, position, look_at, width, height):
         import omni.replicator.core as rep
+
         rep.orchestrator.set_capture_on_play(False)
         if not getattr(self, "_lights", False):
             rep.create.light(light_type="Dome", intensity=450)
@@ -278,30 +365,36 @@ class Scene:
             self._lights = True
         cam = rep.create.camera(position=tuple(map(float, position)), look_at=tuple(map(float, look_at)),
                                 clipping_range=(0.005, 50.0), focal_length=25)
-        product = rep.create.render_product(cam, (width, height))
         rgb = rep.annotators.get("rgb")
-        rgb.attach(product)
+        product = rep.create.render_product(cam, (width, height))
         self._camera = (product, rgb, (height, width))
+        rgb.attach(product)
+
 
     def capture(self, path):
-        import omni.replicator.core as rep
+        with self._paused_camera_operation("프레임 촬영"):
+            img = self._read_frame()
         from PIL import Image
-        product, rgb, shape = self._camera
-        before = self.world.current_time_step_index
-        rep.orchestrator.step(rt_subframes=4, delta_time=0.0, pause_timeline=False)
+        Image.fromarray(img).save(path)
+
+    def _read_frame(self):
+        import omni.replicator.core as rep
+
+        _, rgb, shape = self._camera
+        rep.orchestrator.step(rt_subframes=4, delta_time=0.0, pause_timeline=True)
         img = np.asarray(rgb.get_data())[:, :, :3].copy()
         if img.shape[:2] != shape:
             raise RuntimeError(f"영상 크기가 다릅니다: {img.shape}")
-        if before != self.world.current_time_step_index:
-            raise RuntimeError("렌더가 물리를 진행시켰습니다")
-        Image.fromarray(img).save(path)
+        return img
 
     def stop_camera(self):
         if self._camera:
             product, rgb, _ = self._camera
-            rgb.detach()
-            product.destroy()
             self._camera = None
+            try:
+                rgb.detach()
+            finally:
+                product.destroy()
 
 
 def _quat_to_mat(q):
