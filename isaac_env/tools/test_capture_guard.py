@@ -77,6 +77,32 @@ class CaptureGuardTest(unittest.TestCase):
         self.output = Path(temp)
         self.frame = self.output / "frame.png"
 
+    @patch("common.isaac_scene._APP")
+    @patch("common.isaac_scene.time.sleep")
+    def test_empty_rgb_retries_same_pose(self, sleep, app):
+        self.rgb.get_data.side_effect = [np.array([]), None, np.ones((2, 3, 4), dtype=np.uint8)]
+        self.scene._setup_camera(None, None, 3, 2, camera_path="/World/Camera", replay=True)
+        image = self.scene._read_frame(wait_s=180)
+        self.assertEqual(image.shape, (2, 3, 3))
+        self.assertEqual(app.update.call_count, 14)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(self.rep.orchestrator.step.call_count, 3)
+        for call in self.rep.orchestrator.step.call_args_list:
+            self.assertEqual(call.kwargs["delta_time"], 0.0)
+            self.assertTrue(call.kwargs["pause_timeline"])
+
+    @patch("common.isaac_scene.time.monotonic", side_effect=[0, 180])
+    def test_rgb_timeout(self, clock):
+        self.rgb.get_data.return_value = np.array([])
+        with self.assertRaisesRegex(RuntimeError, "RGB.*180"):
+            self.scene._read_frame(wait_s=180)
+
+    def test_bad_rgb_shape_is_not_retried(self):
+        self.rgb.get_data.return_value = np.ones((2, 3, 1))
+        with self.assertRaisesRegex(RuntimeError, "크기"):
+            self.scene._read_frame(wait_s=180)
+        self.rgb.get_data.assert_called_once()
+
     def test_capture_pauses_and_restores_playing_timeline(self):
         def render(**_):
             self.assertFalse(self.timeline.is_playing())

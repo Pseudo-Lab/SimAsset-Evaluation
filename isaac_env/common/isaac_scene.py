@@ -12,6 +12,7 @@ API 사용법은 김건동님 낙하 kit(matrix.py, 2026-12-16 Brev L4에서 Isa
 """
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 
 import numpy as np
@@ -95,7 +96,7 @@ class Scene:
     # ------------------------------------------------------------ 에셋
     def load_asset(self, usd_path, body_prim: str | None = None, anchor="/World/Asset"):
         from isaacsim.core.utils.stage import add_reference_to_stage
-        from pxr import UsdPhysics
+        from pxr import Usd, UsdPhysics
         add_reference_to_stage(usd_path=str(usd_path), prim_path=anchor)
         st = self.stage
         if body_prim:
@@ -108,7 +109,7 @@ class Scene:
                                    f"{[str(b.GetPath()) for b in bodies]}")
             bpath = str(bodies[0].GetPath())
         self.body_path = bpath
-        self.colliders = [p for p in st.Traverse()
+        self.colliders = [p for p in Usd.PrimRange.Stage(st, Usd.TraverseInstanceProxies())
                           if (str(p.GetPath()) == bpath or str(p.GetPath()).startswith(bpath + "/"))
                           and p.HasAPI(UsdPhysics.CollisionAPI)]
         if not self.colliders:
@@ -410,7 +411,7 @@ class Scene:
         with self._paused_camera_operation("카메라 준비"):
             self._setup_camera(position, look_at, width, height)
 
-    def _setup_camera(self, position, look_at, width, height, camera_path=None):
+    def _setup_camera(self, position, look_at, width, height, camera_path=None, *, replay=False):
         import omni.replicator.core as rep
 
         rep.orchestrator.set_capture_on_play(False)
@@ -425,6 +426,10 @@ class Scene:
         product = rep.create.render_product(cam, (width, height))
         self._camera = (product, rgb, (height, width))
         rgb.attach(product)
+        if replay:
+            # 정적 장면에서만 렌더 제품과 셰이더를 준비합니다.
+            for _ in range(12):
+                _APP.update()
 
 
     def capture(self, path):
@@ -433,15 +438,27 @@ class Scene:
         from PIL import Image
         Image.fromarray(img).save(path)
 
-    def _read_frame(self):
+    def _read_frame(self, *, wait_s=0):
         import omni.replicator.core as rep
 
         _, rgb, shape = self._camera
-        rep.orchestrator.step(rt_subframes=4, delta_time=0.0, pause_timeline=True)
-        img = np.asarray(rgb.get_data())[:, :, :3].copy()
-        if img.shape[:2] != shape:
-            raise RuntimeError(f"영상 크기가 다릅니다: {img.shape}")
-        return img
+        deadline = time.monotonic() + wait_s
+        attempts = 0
+        while True:
+            rep.orchestrator.step(rt_subframes=4, delta_time=0.0, pause_timeline=True)
+            raw = rgb.get_data()
+            data = np.asarray(raw)
+            if raw is not None and data.size:
+                if data.ndim != 3 or data.shape[:2] != shape or data.shape[2] not in (3, 4):
+                    raise RuntimeError(f"영상 크기가 다릅니다: {data.shape}, 예상 {shape} RGB/RGBA")
+                return data[:, :, :3].copy()
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"RGB 프레임이 비었습니다. 대기 한도 {wait_s}초, 마지막 크기 {data.shape}")
+            if attempts % 50 == 0:
+                print("RGB_WAIT", attempts, data.shape, flush=True)
+            attempts += 1
+            _APP.update()
+            time.sleep(0.1)
 
     def stop_camera(self):
         if self._camera:

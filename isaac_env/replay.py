@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import traceback
 from pathlib import Path
 
 import numpy as np
@@ -113,6 +114,8 @@ def static_body(scene):
     body = stage.GetPrimAtPath(scene.body_path)
     UsdPhysics.RigidBodyAPI(body).CreateRigidBodyEnabledAttr(False)
     for collider in scene.colliders:
+        if collider.IsInstanceProxy():
+            continue
         UsdPhysics.CollisionAPI(collider).CreateCollisionEnabledAttr(False)
     transform = UsdGeom.Xformable(body)
     scale = Gf.Transform(transform.GetLocalTransformation()).GetScale()
@@ -167,13 +170,14 @@ def render_run(scene, target, meta, poses, video, place, verify):
     try:
         place(poses[0])
         scene._setup_camera(position, center, video["width"], video["height"],
-                            **({"camera_path": camera_path} if camera_path else {}))
+                            camera_path=camera_path, replay=True)
         for frame, index, pose in frame_samples(poses, video["fps"]):
             place(pose)
             if aim:
                 aim(targets[index] + offset, targets[index])
             verify(pose)
-            image = scene._read_frame()
+            # 첫 프레임은 캐시 준비 시간을 허용합니다. 다음 자세로 넘어가기 전에 다시 검증합니다.
+            image = scene._read_frame(wait_s=180 if frame == 0 else 5)
             verify(pose)
             Image.fromarray(image).save(frames / f"{frame:05d}.png")
             trace.append(dict(frame=frame, sample=index, t_s=float(pose[0])))
@@ -207,6 +211,10 @@ def render_recordings(recordings, writer, asset, usd):
             render_run(scene, target, meta, poses, video, place, verify)
         print("RESULTS", json.dumps({"derived_pose_replay": len(recordings)}), flush=True)
         exit_code = 0
+    except Exception:
+        # 앱 종료 시 Python 예외가 사라지기 전에 원인을 기록합니다.
+        traceback.print_exc()
+        raise
     finally:
         isaac_scene.close_app(wait_for_replicator=False, exit_code=exit_code)
     return exit_code
