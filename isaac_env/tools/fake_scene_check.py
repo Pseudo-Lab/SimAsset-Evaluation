@@ -76,6 +76,10 @@ if __name__ == "__main__":
             mujoco.mj_forward(self.model, self.data)
             return mj_load.bbox_diag(self.model, self.data, self.info)
 
+        def exact_collider_points_body(self):
+            self.place(np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0]))
+            return mj_load.collision_points_world(self.model, self.data, self.info)
+
         def lowest_z(self, origin, q):
             raise NotImplementedError
 
@@ -112,7 +116,7 @@ if __name__ == "__main__":
                     on = 1
             if self._prev is None:
                 on = 0                                   # Isaac 판과 같게 첫 줄 접촉은 0
-            s = dict(t=t, com=com, quat=q, v=v, w=w, contact_N=float(on), on_floor=on, ncon=on, max_pen_mm=0.0)
+            s = dict(t=t, origin=self.data.qpos[i.free_qpos:i.free_qpos + 3].copy(), com=com, quat=q, v=v, w=w, contact_N=float(on), on_floor=on, ncon=on, max_pen_mm=0.0)
             self._prev = s
             return s
 

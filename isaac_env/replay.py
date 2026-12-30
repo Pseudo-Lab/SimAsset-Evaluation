@@ -6,6 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
+from common.geometry import rotate
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -47,6 +49,61 @@ def frame_samples(poses, fps):
     for frame in range(int(np.floor(poses[-1, 0] * fps + 1e-9)) + 1):
         index = np.searchsorted(poses[:, 0], frame / fps - 1e-9)
         yield frame, int(index), poses[index]
+
+
+def static_ramp(stage, tcfg):
+    """영상용 빗면. 움직임이 보이도록 두 색 체커를 메시 두 개로 그립니다 (칸 크기와 색은 conditions.yaml)."""
+    from pxr import Gf, UsdGeom, Vt
+
+    from tests_isaac.incline import ramp_pose, slope_axes
+
+    center, quat, (length, width, thick) = ramp_pose(tcfg)
+    box = UsdGeom.Cube.Define(stage, "/World/ReplayRamp")
+    box.CreateSizeAttr(1.0)
+    box.AddTranslateOp().Set(Gf.Vec3d(*map(float, center)))
+    box.AddOrientOp().Set(Gf.Quatf(float(quat[0]), Gf.Vec3f(*map(float, quat[1:]))))
+    box.AddScaleOp().Set(Gf.Vec3f(float(length), float(width), float(thick)))
+    tex = tcfg["ramp"]["texture"]
+    box.CreateDisplayColorAttr([Gf.Vec3f(*tex["rgb1"])])
+    d, n = slope_axes(np.radians(tcfg["angle_deg"]))
+    y, cell, lift = np.array([0.0, 1.0, 0.0]), tex["cell_m"], 0.0002
+    points = []
+    for i in range(round(length / cell)):
+        for j in range(round(width / cell)):
+            if (i + j) % 2:
+                for a, b in ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)):
+                    points.append(-a * cell * d + (b * cell - width / 2) * y + lift * n)
+    mesh = UsdGeom.Mesh.Define(stage, "/World/ReplayRampChecker")
+    mesh.CreatePointsAttr([Gf.Vec3f(*map(float, p)) for p in points])
+    mesh.CreateFaceVertexCountsAttr(Vt.IntArray([4] * (len(points) // 4)))
+    mesh.CreateFaceVertexIndicesAttr(Vt.IntArray(list(range(len(points)))))
+    mesh.CreateSubdivisionSchemeAttr("none")
+    mesh.CreateDoubleSidedAttr(True)
+    mesh.CreateDisplayColorAttr([Gf.Vec3f(*tex["rgb2"])])
+
+
+def follow_targets(poses, center_body, gain):
+    """따라가는 카메라의 목표점. MuJoCo incline 처럼 물리 표본마다 gain 만큼 다가갑니다."""
+    centers = np.array([p[1:4] + rotate(p[4:], center_body) for p in poses])
+    out = centers.copy()
+    for i in range(1, len(out)):
+        out[i] = out[i - 1] + gain * (centers[i] - out[i - 1])
+    return out
+
+
+def follow_camera(stage, path="/World/ReplayCamera"):
+    from pxr import Gf, UsdGeom
+
+    camera = UsdGeom.Camera.Define(stage, path)
+    camera.CreateFocalLengthAttr(25.0)
+    camera.CreateClippingRangeAttr(Gf.Vec2f(0.005, 50.0))
+    matrix = UsdGeom.Xformable(camera).MakeMatrixXform()
+
+    def aim(position, target):
+        view = Gf.Matrix4d().SetLookAt(Gf.Vec3d(*map(float, position)), Gf.Vec3d(*map(float, target)),
+                                       Gf.Vec3d(0, 0, 1))
+        matrix.Set(view.GetInverse())
+    return path, aim
 
 
 def static_body(scene):
@@ -96,12 +153,25 @@ def render_run(scene, target, meta, poses, video, place, verify):
     center = (origins.min(axis=0) + origins.max(axis=0)) / 2
     radius = np.linalg.norm(origins - center, axis=1).max() + np.linalg.norm(scene.corners_body, axis=1).max()
     position = center + max(4.5 * radius, 0.6) * np.array([0., -0.985, 0.174])
+    follow = video["cameras"][meta["test"]] if meta.get("test") == "incline" else None
+    camera_path = aim = None
+    if follow:
+        corners = scene.corners_body
+        targets = follow_targets(poses, (corners.min(axis=0) + corners.max(axis=0)) / 2, follow["follow_gain"])
+        el = np.radians(follow["elevation_deg"])
+        diag = float(np.linalg.norm(np.ptp(corners, axis=0)))
+        offset = max(diag * follow["dist_factor"], follow["min_dist_m"]) * np.array([0., -np.cos(el), np.sin(el)])
+        camera_path, aim = follow_camera(scene.stage)
+        aim(targets[0] + offset, targets[0])
     trace = []
     try:
         place(poses[0])
-        scene._setup_camera(position, center, video["width"], video["height"])
+        scene._setup_camera(position, center, video["width"], video["height"],
+                            **({"camera_path": camera_path} if camera_path else {}))
         for frame, index, pose in frame_samples(poses, video["fps"]):
             place(pose)
+            if aim:
+                aim(targets[index] + offset, targets[index])
             verify(pose)
             image = scene._read_frame()
             verify(pose)
@@ -129,6 +199,8 @@ def render_recordings(recordings, writer, asset, usd):
         scene = isaac_scene.Scene(writer.cond)
         scene.load_asset(usd, asset.get("body_prim") or None)
         place, verify = static_body(scene)
+        if recordings and recordings[0][1].get("test") == "incline":
+            static_ramp(scene.stage, writer.cond["tests"]["incline"])
         for target, meta, poses in recordings:
             if scene.body_path != meta["body_prim"]:
                 raise ValueError("강체 경로가 기록과 다릅니다.")

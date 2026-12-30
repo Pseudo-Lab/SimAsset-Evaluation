@@ -19,6 +19,7 @@ class TestSpec:
     """runner.py 가 부르는 검사별 정의. 하위 클래스가 아래 세 개를 채웁니다."""
     TEST = ""
     EXTRA_COLS: list[str] = []
+    settle_from_s = 0.0          # 이 시각 이후의 상태만 안착 판정에 넣음
 
     def __init__(self, tcfg: dict, common: dict):
         self.tcfg = tcfg
@@ -26,6 +27,17 @@ class TestSpec:
 
     def max_time_s(self) -> float:
         return float(self.tcfg.get("max_time_s", self.common["max_time_s"]))
+
+    def begin(self, scene, s: dict, start: dict) -> None:
+        """첫 상태를 읽은 직후 한 번 부릅니다."""
+
+    def start_metrics(self) -> list:
+        """발산해도 남길 시작 조건 지표."""
+        return []
+
+    def meta(self) -> dict:
+        """meta.json 에 더할 검사별 값."""
+        return {}
 
     def extra_row(self, s: dict) -> list:
         raise NotImplementedError

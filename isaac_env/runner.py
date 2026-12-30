@@ -35,15 +35,17 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from common.geometry import origin_from_com, qmul, qnorm, ts_row  # noqa: E402
+from common.geometry import origin_from_com, qmul, qnorm, rotate, ts_row  # noqa: E402
 from common.mujoco_ref import read_start  # noqa: E402
 from common.settle_detect import SettleDetector  # noqa: E402
 from result_writer import EXTRA_COLS, TS_COLS, Writer  # noqa: E402
 from tests_isaac._common import pct_diag  # noqa: E402
 from tests_isaac.drop import Drop  # noqa: E402
+from tests_isaac.incline import (FLAT_SPOT, START_DEFAULTS, Incline, ramp_pose, slope_axes,  # noqa: E402
+                                 start_on_ramp)
 from tests_isaac.settle import Settle  # noqa: E402
 
-SPECS = {"settle": Settle, "drop": Drop}            # 빗면(incline)은 강민경님 incline.py 가 붙을 자리
+SPECS = {"settle": Settle, "drop": Drop, "incline": Incline}
 
 
 # ---------------------------------------------------------------- 입력
@@ -101,6 +103,62 @@ def synthetic_start(seed, test, tcfg, ccfg, cond_common):
     return qnorm(q), dxy, float(h), info
 
 
+def perturb_sample(seed, p):
+    """시작 자세 흔들기. synthetic_start 와 같은 규칙 (MuJoCo 와 난수 순서가 달라 값은 다름)."""
+    rng = np.random.default_rng(seed)
+    phi, ang = rng.uniform(0, 2 * np.pi), rng.uniform(-1, 1) * np.radians(p["tilt_deg"])
+    q = np.array([np.cos(ang / 2), np.cos(phi) * np.sin(ang / 2), np.sin(phi) * np.sin(ang / 2), 0.0])
+    dpos = rng.uniform(-1, 1, size=2) * p["pos_mm"] / 1000
+    return q, dpos, dict(tilt_deg=float(np.degrees(ang)), axis_phi_deg=float(np.degrees(phi)),
+                         d_along_mm=float(dpos[0] * 1000), d_lateral_mm=float(dpos[1] * 1000), source="isaac_synthetic")
+
+
+def incline_start_isaac_only(scene, tcfg, ccfg, common, seed):
+    """[미검증] Isaac 단독 에셋의 빗면 시작 자세. 평평한 바닥에서 안착시킨 자세를 빗면에 올립니다 (MuJoCo 와 같은 순서)."""
+    c = {**START_DEFAULTS, **tcfg.get("start", {})}
+    q0 = np.array([1.0, 0.0, 0.0, 0.0])
+    points = scene.collider_points_body()
+    scene.place(np.array([*FLAT_SPOT, c["start_gap_m"] - points[:, 2].min()]), q0)
+    det = SettleDetector.from_cfg(common)
+    s, settled = scene.sample(), None
+    while s["t"] < c["pre_settle_max_s"] and settled is None:
+        scene.step()
+        s = scene.sample()
+        settled = det.update(s["t"], float(np.linalg.norm(s["v"])), float(np.linalg.norm(s["w"])))
+    q_rest = s["quat"].copy()
+    scene.reset()
+    q_pert, dpos, info = perturb_sample(seed, common["perturb"])
+    origin, q, start = start_on_ramp(tcfg, points, q_rest, q_pert, dpos, ccfg.get("yaw_deg", 0.0))
+    return origin, q, start, dict(perturb=info, rest_pose_quat=q_rest.tolist(), rest_settled=settled is not None)
+
+
+START_GAP_TOL_M = 0.0005             # [제안] 이보다 크게 어긋날 때만 높이를 맞춤
+
+
+def match_start_height(scene, test, tcfg, origin, q):
+    """MuJoCo 와 같은 높이(충돌 형상 최저점 기준)에서 시작하게 맞춥니다.
+
+    MuJoCo 기록에는 질량 중심 위치만 있습니다. 두 파일의 질량 중심이 다르면(예: 질량이 다른 Palatial _sim) 질량
+    중심만 맞췄을 때 에셋이 바닥에 박히거나 떠서 시작합니다. 자세와 수평 위치는 그대로 두고 높이만 옮깁니다.
+    반환: (body 원점, 옮긴 벡터, meta 에 남길 값)
+    """
+    get = getattr(scene, "exact_collider_points_body", None)
+    points = get() if get else None
+    none = np.zeros(3)
+    if points is None:
+        return origin, none, dict(checked=False, note="충돌 형상이 메시가 아니라 확인하지 않음")
+    if test == "incline":
+        normal = slope_axes(np.radians(tcfg["angle_deg"]))[1]
+        want = {**START_DEFAULTS, **tcfg.get("start", {})}["start_gap_m"]
+    else:
+        normal, want = np.array([0.0, 0.0, 1.0]), tcfg["drop_height_m" if test == "drop" else "place_height_m"]
+    R = np.column_stack([rotate(q, e) for e in np.eye(3)])
+    gap = float(((points @ R.T + origin) @ normal).min())
+    move = want - gap if abs(want - gap) > START_GAP_TOL_M else 0.0
+    return origin + move * normal, move * normal, dict(checked=True, want_mm=want * 1000, com_matched_gap_mm=gap * 1000,
+                                                       moved_mm=move * 1000)
+
+
 def plan_jobs(args, cond, asset):
     """실행 목록. MuJoCo 기록이 필요한 에셋인데 기록이 없으면 여기서 바로 멈춥니다 (GPU 켜기 전에)."""
     isaac_only = str(asset.get("isaac_only", "0")).strip() in ("1", "true", "yes")
@@ -145,7 +203,12 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
     diag = scene.bbox_diag_m()
 
     # 시작 자세
-    if job["isaac_only"]:
+    start_info, moved = {}, np.zeros(3)
+    if job["isaac_only"] and test == "incline":
+        origin, q, start_info, pre = incline_start_isaac_only(scene, cond["tests"][test], job["ccfg"],
+                                                              cond["common"], seed)
+        meta_extra.update(start_pose_source="isaac_synthetic", **pre)
+    elif job["isaac_only"]:
         q, dxy, h, pert = synthetic_start(seed, test, cond["tests"][test], job["ccfg"], cond["common"])
         origin = np.array([dxy[0], dxy[1], 0.0])         # body 원점 수평 위치 = 흔들기만큼
         origin[2] = h - scene.lowest_z(np.zeros(3), q)   # 충돌 형상 최저점이 높이 h
@@ -153,15 +216,21 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
     else:
         ref = job["ref"]
         q = ref.quat
+        start_info = ref.summary
         origin = origin_from_com(ref.com_m, q, scene.com_local)
+        origin, moved, height = match_start_height(scene, test, cond["tests"][test], origin, q)
+        meta_extra["start_height"] = height
+        if moved.any():
+            print("START_HEIGHT", json.dumps(dict(test=test, condition=condition, seed=seed, **height)), flush=True)
         meta_extra.update(start_pose_source="mujoco", mujoco_run_folder=str(ref.folder),
                           mujoco_run_id=ref.run_id, mujoco_status=ref.status,
                           mujoco_mass_kg=ref.mass_kg, mujoco_bbox_diag_mm=ref.bbox_diag_mm)
     scene.place(origin, q)
     s = scene.sample()
     com_start = s["com"].copy()
+    spec.begin(scene, s, start_info)
     if not job["isaac_only"]:
-        err_mm = float(np.linalg.norm(com_start - job["ref"].com_m) * 1000)
+        err_mm = float(np.linalg.norm(com_start - job["ref"].com_m - moved) * 1000)
         meta_extra["start_com_error_mm"] = err_mm
         if err_mm > 0.01:
             raise RuntimeError(f"시작 질량 중심이 MuJoCo 기록과 {err_mm:.4f} mm 다릅니다")
@@ -227,7 +296,7 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
             if e_max > e_limit:
                 status = "diverged"
                 break
-            if t_contact is not None:
+            if t_contact is not None and s["t"] > spec.settle_from_s:
                 t_settled = det.update(s["t"], float(np.linalg.norm(s["v"])), float(np.linalg.norm(s["w"])))
                 if spec.should_stop(s["t"], t_contact, t_settled):
                     break
@@ -244,6 +313,8 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
                ("energy_increase_pct", (e_max - e0) / abs(e0) * 100 if e0 else float("nan"), "%")]
     if test == "drop":
         metrics.insert(2, ("drop_height_mm", cond["tests"]["drop"]["drop_height_m"] * 1000, "mm"))
+    metrics += spec.start_metrics()
+    meta_extra.update(spec.meta())
     if status != "diverged" and rows:
         metrics += spec.analyse(rows, extra, diag, t_contact, t_settled, com_start)
         if contact["source"] == "contact_force_data":   # 관통 깊이를 실제로 읽었을 때만
@@ -277,7 +348,7 @@ def run_job(scene, spec, job, writer, asset, asset_sha, cond, out_video: bool):
 # ---------------------------------------------------------------- 진입점
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Isaac Sim 공통 실행 (settle, drop)")
+    ap = argparse.ArgumentParser(description="Isaac Sim 공통 실행 (settle, drop, incline)")
     ap.add_argument("--asset", required=True, help="assets.csv 의 asset_id")
     ap.add_argument("--tests", default="settle,drop")
     ap.add_argument("--variant", default=None, help="conditions.yaml variants (기본 native)")
@@ -298,6 +369,11 @@ def main(argv=None):
     for t in args.tests:
         if t not in SPECS:
             raise SystemExit(f"지원하지 않는 검사: {t} (가능: {list(SPECS)})")
+    if "incline" in args.tests:
+        if len(args.tests) > 1:
+            raise SystemExit("빗면은 장면이 달라 따로 돌립니다: --tests incline")
+        if not (args.no_video or args.replay_from):
+            raise SystemExit("빗면은 --no-video 로 계산한 뒤 --replay-from 으로 영상을 만듭니다")
 
     writer = Writer(args.conditions, variant=args.variant, repeat=args.repeat, date=args.date, root=args.out_root)
     cond = writer.cond
@@ -344,7 +420,11 @@ def main(argv=None):
     exit_code = 1
     try:
         scene = isaac_scene.Scene(cond)
-        scene.add_floor()
+        if "incline" in args.tests:
+            scene.add_floor(size_m=40.0)                 # 바닥에서 멀리 미끄러지는 에셋이 떨어지지 않게
+            scene.add_ramp(*ramp_pose(cond["tests"]["incline"]))
+        else:
+            scene.add_floor()
         scene.load_asset(usd, asset.get("body_prim") or None)
         scene.apply_variant(cond["variants"][writer.variant])
         scene.add_rigid()

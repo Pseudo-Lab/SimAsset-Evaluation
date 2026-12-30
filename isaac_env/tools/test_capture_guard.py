@@ -245,7 +245,8 @@ class CaptureGuardTest(unittest.TestCase):
 
         conditions_path = ISAAC_ROOT / "conditions.yaml"
         asset = dict(asset_id="D00048", usd_path="asset.usd")
-        for test, spec_class in SPECS.items():
+        for test in ("settle", "drop"):               # 빗면은 실시간 촬영을 쓰지 않음
+            spec_class = SPECS[test]
             with self.subTest(test=test):
                 outputs = {}
                 for out_video in (False, True):

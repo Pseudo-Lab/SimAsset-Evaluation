@@ -34,6 +34,9 @@ def close_app(*, wait_for_replicator=True, exit_code=0):
 
 
 class Scene:
+    contact_prims = ("/World/Floor",)                    # 접촉을 읽을 상대. 빗면은 add_ramp 가 추가
+    has_ramp = False
+
     def __init__(self, cond: dict):
         from isaacsim.core.api import World
         self.cond = cond
@@ -46,6 +49,7 @@ class Scene:
         self.obj = None
         self.inertia_ok = False
         self._camera = None
+        self.surface_values = cond["surface_material"]
 
     # ------------------------------------------------------------ 바닥
     def add_floor(self, size_m=20.0, thickness_m=0.05):
@@ -56,11 +60,22 @@ class Scene:
                               dynamic_friction=sm["dynamic_friction"], restitution=sm["restitution"])
         self.surface_combine = self.set_combine_modes("/World/FloorMaterial", sm["friction_combine_mode"],
                                                       sm["restitution_combine_mode"])
+        self.floor_material = mat
         # 윗면이 z = 0 (MuJoCo 바닥과 같음)
         self.world.scene.add(FixedCuboid(prim_path="/World/Floor", name="ground", size=1.0,
                                          position=np.array([0.0, 0.0, -thickness_m / 2]),
                                          scale=np.array([size_m, size_m, thickness_m]),
                                          physics_material=mat, color=np.array([0.32, 0.36, 0.39])))
+
+    def add_ramp(self, center, quat, size):
+        """[미검증] 고정 빗면 box. 바닥과 같은 재질을 씁니다. add_floor 뒤, add_rigid 앞에 부릅니다."""
+        from isaacsim.core.api.objects import FixedCuboid
+        self.world.scene.add(FixedCuboid(prim_path="/World/Ramp", name="ramp", size=1.0,
+                                         position=np.asarray(center, float), orientation=np.asarray(quat, float),
+                                         scale=np.asarray(size, float), physics_material=self.floor_material,
+                                         color=np.array([0.40, 0.49, 0.64])))
+        self.contact_prims = (*self.contact_prims, "/World/Ramp")
+        self.has_ramp = True
 
     def set_combine_modes(self, material_path, friction_mode, restitution_mode) -> dict:
         """[미검증] PhysxSchema 로 결합 방식을 씁니다. 쓴 뒤 다시 읽어 확인합니다."""
@@ -166,6 +181,25 @@ class Scene:
             raise RuntimeError("충돌 형상 바운딩박스를 구하지 못했습니다")
         return np.array(pts, dtype=float)
 
+    def exact_collider_points_body(self):
+        """충돌 메시의 꼭짓점 (body 좌표, m). 메시가 아닌 충돌 형상이 섞여 있으면 None."""
+        from pxr import UsdGeom
+        cache = UsdGeom.XformCache()
+        body = self.stage.GetPrimAtPath(self.body_path)
+        meshes = [p for p in self.colliders if p.IsA(UsdGeom.Mesh) and UsdGeom.Mesh(p).GetPointsAttr().Get()]
+        if len(meshes) != len(self.colliders):
+            return None
+        out = []
+        for p in meshes:
+            M = np.array(cache.ComputeRelativeTransform(p, body)[0])       # 행 벡터 규칙
+            out.append(np.array(UsdGeom.Mesh(p).GetPointsAttr().Get(), float) @ M[:3, :3] + M[3, :3])
+        return np.concatenate(out)
+
+    def collider_points_body(self) -> np.ndarray:
+        """충돌 형상의 점들 (body 좌표, m). 메시는 꼭짓점, 기본 도형은 바운딩박스 꼭짓점."""
+        points = self.exact_collider_points_body()
+        return self.corners_body if points is None else points
+
     def bbox_diag_m(self) -> float:
         c = self.corners_body
         return float(np.linalg.norm(c.max(0) - c.min(0)))
@@ -181,7 +215,7 @@ class Scene:
         try:
             self.obj = self.world.scene.add(RigidPrim(
                 prim_paths_expr=self.body_path, name="asset", track_contact_forces=True,
-                reset_xform_properties=False, contact_filter_prim_paths_expr=["/World/Floor"],
+                reset_xform_properties=False, contact_filter_prim_paths_expr=list(self.contact_prims),
                 max_contact_count=1024))
             self._filter_configured = True
         except TypeError:
@@ -191,15 +225,26 @@ class Scene:
         return self.obj
 
     def _contacts(self):
+        self._pairs = None
         if not self._filter_configured or self._contact["error"] is not None:
             return None
         try:
-            _, _, _, distances, counts, starts = self.obj.get_contact_force_data(dt=self.dt)
+            forces, points, _, distances, counts, starts = self.obj.get_contact_force_data(dt=self.dt)
             counts = np.asarray(counts).reshape(-1)
             starts = np.asarray(starts).reshape(-1)
             distances = np.asarray(distances, dtype=float).reshape(-1)
             if counts.size == 0 or starts.size != counts.size or np.any(counts < 0):
                 raise ValueError("Invalid contact count/index buffers")
+            if self.has_ramp:                            # 상대(바닥, 빗면)별로 힘이 실린 접촉점만 모음
+                if counts.size != len(self.contact_prims):
+                    raise ValueError(f"Contact pair count {counts.size} != {len(self.contact_prims)}")
+                f = np.abs(np.asarray(forces, dtype=float).reshape(-1))
+                p = np.asarray(points, dtype=float).reshape(-1, 3)
+                pairs = {}
+                for prim, count, start in zip(self.contact_prims, counts, starts):
+                    fi, pi = f[start:start + count], p[start:start + count]
+                    pairs[prim] = (float(fi.sum()), pi[fi > 0].copy())
+                self._pairs = pairs
             samples = []
             for count, start in zip(counts, starts):
                 if count == 0:
@@ -230,7 +275,7 @@ class Scene:
         return {"source": source, **data}
 
     def reset(self):
-        self._contact = dict(filter_configured=self._filter_configured, filter_prim="/World/Floor",
+        self._contact = dict(filter_configured=self._filter_configured, filter_prim=",".join(self.contact_prims),
                              steps_with_net_contact_force=0, steps_with_filtered_contacts=0,
                              force_without_filtered_contacts=0, max_points=0,
                              first_filtered_contact=None, deepest_filtered_contact=None, error=None)
@@ -297,6 +342,16 @@ class Scene:
         pen = max(0.0, -min_dist) if min_dist is not None else 0.0
         s = dict(t=t, origin=origin, com=com, quat=q, v=v, w=w, contact_N=force,
                  on_floor=on, ncon=ncon, max_pen_mm=pen)
+        if self.has_ramp:
+            s.update(on_ramp=0, on_ground=0, v_contact=None)
+            if self._prev is not None:
+                if self._pairs is None:
+                    raise RuntimeError(f"빗면 접촉을 읽지 못했습니다: {self._contact['error']}")
+                s["on_ground"] = int(self._pairs["/World/Floor"][0] > 1e-4)
+                s["on_ramp"] = int(self._pairs["/World/Ramp"][0] > 1e-4)
+                pts = np.concatenate([p for _, p in self._pairs.values()])
+                if len(pts):
+                    s["v_contact"] = v + np.cross(w, pts.mean(axis=0) - com)
         self._prev = s
         return s
 
@@ -355,7 +410,7 @@ class Scene:
         with self._paused_camera_operation("카메라 준비"):
             self._setup_camera(position, look_at, width, height)
 
-    def _setup_camera(self, position, look_at, width, height):
+    def _setup_camera(self, position, look_at, width, height, camera_path=None):
         import omni.replicator.core as rep
 
         rep.orchestrator.set_capture_on_play(False)
@@ -363,8 +418,9 @@ class Scene:
             rep.create.light(light_type="Dome", intensity=450)
             rep.create.light(light_type="Distant", rotation=(35, -25, 10), intensity=1800)
             self._lights = True
-        cam = rep.create.camera(position=tuple(map(float, position)), look_at=tuple(map(float, look_at)),
-                                clipping_range=(0.005, 50.0), focal_length=25)
+        cam = camera_path or rep.create.camera(
+            position=tuple(map(float, position)), look_at=tuple(map(float, look_at)),
+            clipping_range=(0.005, 50.0), focal_length=25)
         rgb = rep.annotators.get("rgb")
         product = rep.create.render_product(cam, (width, height))
         self._camera = (product, rgb, (height, width))

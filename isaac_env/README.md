@@ -1,4 +1,4 @@
-# isaac_env: Isaac Sim 검사 실행 (가만히 두기, 낙하)
+# isaac_env: Isaac Sim 검사 실행 (가만히 두기, 낙하, 빗면)
 
 MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 결과 형식**으로 Isaac Sim 6.2.0에서 검사를 돌립니다.
 결과는 검토 도구(`simasset-review audit`, `import`)가 그대로 받습니다.
@@ -14,12 +14,14 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 | `run.sh` | 일괄 실행. 에셋마다 Isaac 컨테이너를 한 번 켜고 모든 condition × seed를 돌림 |
 | `runner.py` | 공통 실행 코드. 실행 목록 만들기, 시작 자세 넣기, 기록, 저장 |
 | `tests_isaac/settle.py`, `tests_isaac/drop.py` | 검사별 종료 조건과 지표. MuJoCo `tests/settle.py`, `tests/drop.py`의 `analyse()`를 그대로 옮김 |
+| `tests_isaac/incline.py` | 빗면. 장면 좌표, 운동 모드 판정, 지표. **GPU 실행 전** ([빗면](#빗면)) |
 | `common/isaac_scene.py` | Isaac 전용: 바닥 재질(결합 방식), 에셋 불러오기, 변형 적용, 상태 읽기, 영상 프레임 |
 | `common/geometry.py`, `common/mujoco_ref.py` | 자세 계산, MuJoCo 기록 읽기 (numpy만 씀) |
 | `common/jitter_metric.py`, `common/settle_detect.py` | MuJoCo 쪽 파일 복사본 (그대로) |
 | `conditions.yaml` | 모든 조건 값. 코드에 값을 적지 않고 여기서 읽음 |
 | `result_writer.py` | 결과 저장 (summary 13열, timeseries 16열, meta.json) |
-| `assets.example.csv` | 에셋 목록 양식. `assets.csv`로 복사해서 채움 |
+| `assets.csv` | 12/29 평가용 실행 목록 32개. 출처는 MinIO `usd/index.csv` 40개이고, 강체가 2개 이상인 8개는 뺌. 경로는 버킷 기준 |
+| `assets.example.csv` | 에셋 목록 양식과 열 설명 |
 | `encode_videos.sh` | 영상 프레임을 mp4로 묶음 |
 | `tools/selfcheck.py`, `tools/fake_scene_check.py` | GPU 없이 하는 점검 (아래) |
 
@@ -27,7 +29,7 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 
 | 항목 | 내용 |
 | --- | --- |
-| 시작 자세 | **MuJoCo 기록을 그대로 씀.** 같은 asset·test·condition·seed의 `timeseries.csv` 첫 줄(질량 중심 mm, body 자세). Isaac에서 흔들기를 다시 하지 않음. 넣은 뒤 질량 중심이 MuJoCo와 0.01 mm 넘게 다르면 멈춤 |
+| 시작 자세 | **MuJoCo 기록을 그대로 씀.** 같은 asset·test·condition·seed의 `timeseries.csv` 첫 줄(질량 중심 mm, body 자세). Isaac에서 흔들기를 다시 하지 않음. 넣은 뒤 질량 중심이 MuJoCo와 0.01 mm 넘게 다르면 멈춤. 두 파일의 질량 중심이 달라 시작 높이가 0.5 mm 넘게 어긋나면 충돌 형상 최저점이 MuJoCo와 같은 높이에 오도록 옮기고 `meta.json`의 `start_height`에 남김 |
 | 바닥 재질 | 마찰 1, 반발 0, 결합 방식 마찰 `min` · 반발 `max` → 에셋 USD 재질 값이 그대로 쓰임 (12/19 건동님 확인 결과 반영) |
 | 시간 간격 | 0.002 s (500 Hz) |
 | 종료 조건 | settle 8 s 고정 / drop: 첫 접촉 뒤 안착 + 1.5 s, 상한 8 s (MuJoCo와 같음) |
@@ -41,7 +43,7 @@ MuJoCo 검사(`simasset_env/`)와 **같은 시작 자세, 같은 지표, 같은 
 
 비용 규칙은 `docs/Brev-Isaac-Sim-사용규칙.md`를 따릅니다. **GPU 인스턴스를 켜기 전에 1~3을 노트북에서 끝내 주세요.**
 
-1. **에셋 목록 만들기**: `cp isaac_env/assets.example.csv isaac_env/assets.csv` 후 에셋마다 한 줄. MuJoCo 결과 폴더 이름과 다르면 `mujoco_asset_id`를 적습니다.
+1. **에셋 목록 확인**: `isaac_env/assets.csv`를 그대로 씁니다. 다른 에셋은 `assets.example.csv`를 복사해 새 파일로 만들고 `--assets-csv`로 지정합니다. 에셋마다 한 줄. MuJoCo 결과 폴더 이름과 다르면 `mujoco_asset_id`를 적습니다.
 2. **MuJoCo 결과 준비**: 비교할 MuJoCo 결과 묶음(예: MinIO의 `results/<묶음>/`)을 내려받아 한 폴더에 둡니다. 그 안에 `settle/`, `drop/`이 있어야 합니다.
 3. **계획 확인 (GPU 불필요)**:
    ```bash
@@ -87,7 +89,6 @@ python3 isaac_env/tools/fake_scene_check.py simasset_env <MuJoCo 결과 폴더> 
 
 ## 아직 없는 것
 
-- 빗면(incline): 강민경님 `incline.py`가 `tests_isaac/`에 붙을 자리 (`runner.py`의 `SPECS`)
 - collision 영상, 카메라 모듈 (강민경님)
 - 그리퍼 (선택, 보류)
 
@@ -114,3 +115,23 @@ bash isaac_env/encode_videos.sh results/replay/isaac_sim-6.2.0-native-r1-2026122
 ```
 
 원본은 읽기 전용으로 연결됩니다. 재생은 저장된 강체 원점(m)과 회전(wxyz)을 정적 장면에 적용합니다. `replay.json`에서 프레임별 실제 표본 시각과 원본 자세 해시를 확인하세요. 영상은 **파생 재생**으로 표시하고 별도 보관합니다. 실패하면 부분 PNG와 로그를 보존하고 다른 출력 폴더에서 재시도합니다.
+
+## 빗면
+
+**GPU에서 아직 돌리지 않았습니다.** 실제 에셋 전에 정답을 아는 샘플 4종(block_mu03, block_mu05, block_badcom, sphere)부터 확인해 주세요.
+
+```bash
+args=(--assets-root ./inputs/assets --mujoco-root ./inputs/reference --assets-csv ./inputs/assets_samples.csv
+      --tests incline --seeds 0 --date YYYYMMDD)
+bash isaac_env/run.sh "${args[@]}" --out results/incline-physics --no-video --dry-run
+ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/incline-physics --no-video
+ACCEPT_EULA=Y bash isaac_env/run.sh "${args[@]}" --out results/incline-replay --replay-from results/incline-physics
+```
+
+- 장면이 달라 `settle`, `drop`과 함께 돌릴 수 없습니다. 실시간 촬영도 막아 두었습니다.
+- 시작 자세는 MuJoCo `yaw90` 기록의 첫 줄입니다. Isaac 단독 에셋은 평평한 바닥에서 먼저 안착시킨 뒤 빗면에 올립니다.
+- `on_ramp`, `on_floor`는 상대별 접촉 힘으로 나눕니다. 접촉을 읽지 못하면 그 실행은 `error`로 끝납니다.
+- `mu_applied`는 에셋 USD의 동마찰입니다. 정지마찰은 `meta.json`의 `friction_applied`에 남깁니다. 마찰이 다른 MuJoCo 결과와 미끄러짐을 비교하면 엔진 차이와 재질 차이가 섞입니다.
+- 영상은 에셋을 따라가는 카메라로 만듭니다. 충돌 형상 영상은 없습니다.
+
+GPU 없이 하는 점검: `python3 isaac_env/tools/incline_check.py simasset_env <빈 폴더>` (MuJoCo 4.0.1 필요)
