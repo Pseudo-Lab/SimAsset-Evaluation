@@ -56,7 +56,10 @@ def read_start(mujoco_root, test, asset_id, material, condition, seed) -> Mujoco
     if abs(t0) > 1e-9:
         raise ValueError(f"MuJoCo timeseries 첫 줄이 t=0 이 아닙니다 ({t0}): {ts}")
     com_m, quat = np.array(pose[:3]) / 1000.0, np.array(pose[3:])
-    size = np.linalg.norm(quat)
+    with np.errstate(over="ignore"):
+        size = np.linalg.norm(quat)
+    if not np.isfinite(size):                            # 각 성분은 유한해도 제곱합이 넘칠 수 있음
+        raise ValueError(f"시작 회전값이 너무 커서 크기를 계산할 수 없습니다: {ts}")
     if size < MIN_QUAT_NORM:
         raise ValueError(f"시작 회전값의 크기가 0에 가깝습니다 ({size:.3g}): {ts}")
     quat /= size

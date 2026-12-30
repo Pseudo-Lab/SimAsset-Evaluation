@@ -51,7 +51,8 @@ class PlanTest(unittest.TestCase):
         self.assertFalse((self.root / "out").exists())
 
     def test_bad_start_values_name_the_file(self):
-        cases = {"0,1,2,3,0,0,0,0": "0에 가깝", "0,1,2,3,1e-5,0,0,0": "0에 가깝", "nan,1,2,3,1,0,0,0": "유한하지 않은",
+        cases = {"0,1,2,3,0,0,0,0": "0에 가깝", "0,1,2,3,1e-5,0,0,0": "0에 가깝",
+                 "0,1,2,3,1e200,0,0,0": "너무 커서", "nan,1,2,3,1,0,0,0": "유한하지 않은",
                  "0,1,inf,3,1,0,0,0": "유한하지 않은", "0,1,2,3,1,nan,0,0": "유한하지 않은",
                  "0,1,2,3,1,,0,0": "숫자로 읽지 못", "": "숫자로 읽지 못"}
         for row, message in cases.items():
