@@ -21,7 +21,8 @@ def decision_target(conn, variant_id, round_id, reviewer_id, *, lock=False):
            p.frozen_at,p.review_ids,recorder.name AS recorder_name,recorder.active AS recorder_active,
            d.judgment_id, t.round_id=(
                SELECT newer.round_id FROM asset_review_targets newer JOIN asset_review_rounds rr USING(round_id)
-               WHERE newer.variant_id=t.variant_id ORDER BY rr.opened_at DESC,rr.round_id DESC LIMIT 1
+               WHERE (newer.variant_id=t.variant_id OR newer.runs @> jsonb_build_array(
+                  jsonb_build_object('source_variant_id',t.variant_id))) ORDER BY rr.opened_at DESC,rr.round_id DESC LIMIT 1
            ) AS latest_round
         FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
         JOIN asset_review_assignments a USING(round_id,variant_id)
@@ -31,7 +32,9 @@ def decision_target(conn, variant_id, round_id, reviewer_id, *, lock=False):
         WHERE t.variant_id=%s AND t.round_id=%s AND a.reviewer_id=%s
           AND NOT EXISTS (SELECT 1 FROM asset_review_targets other
               JOIN asset_review_rounds active USING(round_id)
-              WHERE other.variant_id=t.variant_id AND other.round_id<>t.round_id AND active.closed_at IS NULL)"""
+              WHERE (other.variant_id=t.variant_id OR other.runs @> jsonb_build_array(
+                   jsonb_build_object('source_variant_id',t.variant_id)))
+                   AND other.round_id<>t.round_id AND active.closed_at IS NULL)"""
     if lock:
         query += ' FOR SHARE OF r'
     return conn.execute(query, (variant_id, round_id, reviewer_id)).fetchone()

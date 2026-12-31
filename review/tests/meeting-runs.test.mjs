@@ -37,3 +37,14 @@ test('a missing seed, empty condition or contradictory run context cannot select
   for(const seed of [undefined,null,'0',NaN])
     assert.deepEqual(alternatives([{...b,seed}],{...a,seed}),[]);
 });
+
+test('a combined assignment compares the two slope directions with their original batch identities',()=>{
+  const a={run_id:'a',test_type:'incline',condition:'base',seed:0,common_hash:'12345678',
+    source_variant_id:'first',source_namespace:'isaac_sim-6.2.0-native-r1-20261231',
+    isaac_batch:'isaac_sim-6.2.0-native-r1-20261231',protocol_version:'isaac-sim-incline-v4-adapter-1'};
+  const b={...a,run_id:'b',condition:'yaw90',source_variant_id:'second',
+    source_namespace:'isaac_sim-6.2.0-native-r1-20261228',isaac_batch:'isaac_sim-6.2.0-native-r1-20261228'};
+  assert.deepEqual(alternatives([b],a),[b]);
+  assert.deepEqual(alternatives([{...b,common_hash:'other'}],a),[]);
+  assert.deepEqual(alternatives([{...b,source_namespace:'other'}],a),[]);
+});

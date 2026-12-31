@@ -98,7 +98,7 @@ export function matchesCohort(data, run, variantId, hash) {
       (scope.common_hash ?? null) !== (run.common_hash ?? null)) return false;
   return [data.assets, data.seeds].every(axis => {
     const anchors = axis?.filter(row => row.run_id === run.run_id);
-    return anchors?.length === 1 && anchors[0].variant_id === variantId &&
+    return anchors?.length === 1 && anchors[0].variant_id === (run.source_variant_id ?? variantId) &&
       anchors[0].asset_version === hash && anchors[0].seed === run.seed;
   });
 }

@@ -81,3 +81,15 @@ test('rapid selection and teardown invalidate earlier and pending requests',()=>
   assert.equal(newer.aborted,true);
   assert.equal(requests.owns(newer),false);
 });
+
+test('a grouped publication resolves only the original file pinned to that run',()=>{
+  const source={...run,source_variant_id:'second',source_namespace:'batch2',isaac_batch:'batch2'};
+  const grouped={...publication,runs:[source]};
+  const address=sharedSceneAddress(source,visual);
+  const actual={...detail,variant_id:'second',source_namespace:'batch2',batch:'batch2'};
+  const open=(fresh,stored)=>resolveSharedScene(grouped,fresh,address,stored,'variant');
+  assert.equal(open(grouped,actual).artifact,visual);
+  assert.equal(open(grouped,{...actual,variant_id:'variant'}),null);
+  assert.equal(open(grouped,{...actual,source_namespace:'wrong'}),null);
+  assert.equal(open({...grouped,runs:[{...source,source_variant_id:'wrong'}]},actual),null);
+});

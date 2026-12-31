@@ -71,3 +71,13 @@ test('comparison uses a measured zero and does not infer mm from absent or incon
   for(const val of ['',false,null,NaN,undefined])assert.equal(sample(val,'m').value,null);
   for(const unit of [null,'mm','rad'])assert.equal(sample(0,unit).value,null);
 });
+
+test('only pinned Isaac slope runs can compare directions across batches',()=>{
+  const a={...base,engine_variant:'native',repeat:1,physics_dt:.002,extra_kind:null,config:{},
+    test_type:'incline',condition:'base',batch:'pilot',common_hash:'12345678',source_variant_id:'old'};
+  const b={...a,run_id:'b',condition:'yaw90',batch:'new',source_namespace:'new',source_variant_id:'new'};
+  assert.ok(canPair(a,b));
+  assert.ok(!canPair(a,{...b,source_variant_id:undefined}));
+  assert.ok(!canPair(a,{...b,common_hash:'34567890'}));
+  assert.ok(!canPair(a,{...b,asset_version:'changed'}));
+});

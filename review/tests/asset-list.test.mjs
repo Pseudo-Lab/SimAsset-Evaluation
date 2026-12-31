@@ -24,3 +24,14 @@ test('selection fetch is scoped on every page and rejects unrelated results',asy
   assert.deepEqual(queries,['/api/runs?variant_id=drawer&offset=0','/api/runs?variant_id=drawer&offset=1000']);
   await assert.rejects(fetchRuns(async()=>[{variant_id:'other'}],{variant_id:'drawer'}),/Unexpected asset/);
 });
+
+test('a grouped assignment loads only the pinned runs and checks their original variants',async()=>{
+  const {assignmentRuns}=await import('../src/simasset_review/static/asset-list.mjs');
+  const a={variant_id:'old',asset_version:'hash',run_id:'a',source_namespace:'first'};
+  const b={...a,variant_id:'new',source_namespace:'second',run_id:'b'};
+  const assignment={asset_hash:'hash',runs:[a,b].map(r=>({...r,source_variant_id:r.variant_id,artifacts:[]}))};
+  const request=async()=>[b,{...b,run_id:'unassigned'}];
+  const rows=await assignmentRuns(request,assignment,[a],'old');
+  assert.deepEqual(rows.map(r=>[r.run_id,r.variant_id,r.source_variant_id]),[['a','old','old'],['b','old','new']]);
+  await assert.rejects(assignmentRuns(async()=>[{...b,asset_version:'wrong'}],assignment,[a],'old'));
+});

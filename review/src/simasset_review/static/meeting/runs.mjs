@@ -5,12 +5,21 @@ import { isExtra } from '../extra-review.mjs';
 import { sameTestSeed } from '../view-model.mjs';
 import { conditionCaption } from '../execution-labels.mjs';
 const words = (ko, en) => (document.documentElement.lang === 'en' ? en : ko);
+// The server pins one original file per run in a combined Isaac assignment.
+function sameAssignedTest(a, b) {
+  if (!a.source_variant_id || !b.source_variant_id) return sameTestSeed(a, b);
+  return a.test_type === b.test_type && a.protocol_version === b.protocol_version &&
+    Boolean(a.common_hash) && a.common_hash === b.common_hash &&
+    Number.isSafeInteger(a.seed) && a.seed === b.seed &&
+    a.isaac_batch === a.source_namespace && b.isaac_batch === b.source_namespace &&
+    Boolean(a.isaac_batch) && a.isaac_batch.slice(0, -8) === b.isaac_batch?.slice(0, -8);
+}
 export const alternatives = (runs, run) =>
   runs.filter(
     (r) =>
       !isExtra(run) && !isExtra(r) &&
       r.run_id !== run.run_id &&
-      sameTestSeed(r, run) &&
+      sameAssignedTest(r, run) &&
       Boolean(r.condition && run.condition) &&
       r.condition !== run.condition,
   );

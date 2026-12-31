@@ -34,3 +34,17 @@ export async function fetchRuns(request,query,signal){
     if(page.length<1000)return rows;
   }
 }
+
+// Only the assigned runs can enter a cross-batch workspace. Keep source IDs for media checks.
+export async function assignmentRuns(request,assignment,selectedRuns,variant,signal){
+  const variants=new Set(assignment.runs.map(run=>run.source_variant_id??variant));
+  const sources=await Promise.all([...variants].map(id=>id===variant?selectedRuns:fetchRuns(request,{variant_id:id},signal)));
+  const listed=new Map(sources.flat().map(run=>[run.run_id,run]));
+  return assignment.runs.map(run=>{
+    const actual=listed.get(run.run_id);
+    const expected=run.source_variant_id??variant;
+    if(!actual||actual.variant_id!==expected||actual.asset_version!==assignment.asset_hash||
+        actual.source_namespace!==run.source_namespace)throw Error('Unexpected round evidence');
+    return {...actual,...run,variant_id:variant,judgments:0,videos:run.artifacts.some(a=>a.artifact_type==='video')};
+  });
+}

@@ -97,3 +97,89 @@ def test_isaac_plan_checks_repeat_and_engine_and_rejects_bad_contact(tmp_path):
     extra = source/'timeseries_incline.csv'
     extra.write_text(extra.read_text().replace('nan,1,0', 'nan,2,0'))
     assert check()['code'] == 'invalid_boolean'
+
+
+@pytest.fixture
+def isolated_review_db(tmp_path):
+    from conftest import disposable_database
+    from simasset_review.db import initialize
+    with disposable_database(tmp_path/'state') as settings:
+        initialize(settings)
+        yield settings
+
+
+def test_cross_date_assignment_keeps_old_submission_and_pins_each_source(tmp_path, isolated_review_db, namespace):
+    database = isolated_review_db
+    from simasset_review.independent_reviews import close_round, protected_variant_ids
+    from simasset_review.reviewers import configure
+    from test_reviewer_session import A, B, ROSTER, choose
+    configure(database, ROSTER)
+    sources = [write_run(tmp_path, 'drop'), write_run(tmp_path, 'spin', day='20261220')]
+    batches = [p.parents[2].name for p in sources]
+    for p, batch in zip(sources, batches):
+        assert import_bundle(database, p, batch, 'team_shared')['status'] == 'imported'
+    primary, later = [round_candidates(database, name)[0] for name in batches]
+
+    def manifest(key, target, names):
+        return dict(schema_version=1, round_id=key, source_namespace=names, rubric_version='test',
+                    targets=[dict(variant_id=target['variant_id'], asset_hash=target['asset_hash'],
+                                  run_ids=[r['run_id'] for r in target['runs']], reviewers=[A, B])])
+
+    with TestClient(create_app(database)) as client:
+        key = choose(client)
+        path = '/api/variants/' + primary['variant_id'] + '/personal-review'
+        old = manifest(namespace, primary, batches[:1])
+        assert client.post('/api/ops/rounds', json=old).status_code == 200
+        assert client.post(path, headers=key, json=dict(round_id=namespace, outcome='pass')).status_code == 201
+        close_round(database, namespace, hold=True)
+
+        def history():
+            return client.get(path, headers=key, params={'round_id': namespace}).json()['assignment']['history']
+
+        before = history()
+        candidates = round_candidates(database, batches)
+        assert len(candidates) == 1
+        assert len(candidates[0]['runs']) == 2
+        new = manifest(namespace+'-new', candidates[0], batches)
+        assert client.post('/api/ops/rounds?check=true', json=new).status_code == 200
+        assert client.post('/api/ops/rounds', json=new).status_code == 200
+        assignment = client.get(path, headers=key).json()['assignment']
+        assert not assignment['history']
+        assert {r['source_variant_id'] for r in assignment['runs']} == {
+            primary['variant_id'], later['variant_id']}
+        assert history() == before
+        with database.connect() as conn:
+            assert later['variant_id'] in {str(v) for v in protected_variant_ids(conn)}
+        duplicate = manifest(namespace+'-overlap', later, batches[1:])
+        assert client.post('/api/ops/rounds', json=duplicate).status_code == 409
+        assert client.post(path, headers=key, json=dict(round_id=new['round_id'], outcome='fail', reasons=['motion'])).status_code == 201
+        assert history() == before
+        assert client.get('/api/my-review-queue', headers=key).json()['rounds'][0]['files'][0]['submitted']
+
+
+@pytest.mark.parametrize('change', ['hash', 'name', 'image', 'condition'])
+def test_cross_date_assignment_never_combines_mismatched_sources(tmp_path, isolated_review_db, namespace, change):
+    database = isolated_review_db
+    from simasset_review.reviewers import configure
+    from test_reviewer_session import A, B, ROSTER
+    configure(database, ROSTER)
+    first = write_run(tmp_path, 'drop')
+    second = write_run(tmp_path, 'drop' if change == 'condition' else 'spin', day='20261220')
+    if change == 'image':
+        change_meta(second, engine_image='nvcr.io/nvidia/isaac-sim:6.2.0@sha256:'+'e'*64)
+    batches = [p.parents[2].name for p in (first, second)]
+    for p, batch in zip((first, second), batches):
+        assert import_bundle(database, p, batch, 'team_shared')['status'] == 'imported'
+    with database.connect() as conn:
+        if change == 'hash':
+            conn.execute('UPDATE asset_variants SET content_hash=%s WHERE asset_id IN (SELECT asset_id FROM assets WHERE source_namespace=%s)', ('b'*64, batches[1]))
+        if change == 'name':
+            conn.execute("UPDATE assets SET display_name='different' WHERE source_namespace=%s", (batches[1],))
+    rows = round_candidates(database, batches)
+    assert len(rows) == 2
+    target = dict(variant_id=rows[0]['variant_id'], asset_hash=rows[0]['asset_hash'],
+                  run_ids=[r['run_id'] for row in rows for r in row['runs']], reviewers=[A, B])
+    manifest = dict(schema_version=1, round_id=namespace, source_namespace=batches,
+                    rubric_version='test', targets=[target])
+    with TestClient(create_app(database)) as client:
+        assert client.post('/api/ops/rounds?check=true', json=manifest).status_code == 409
