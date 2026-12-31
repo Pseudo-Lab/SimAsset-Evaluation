@@ -95,7 +95,9 @@ ACCEPT_EULA=Y bash isaac_env_extra/run.sh --assets-root ~/extra_samples --assets
 - `bake_failed`나 `render_failed`이면 해당 실행의 `video_error.txt`와 로그를 확인합니다. 나머지 검사를 계속하고 마지막에 오류를 반환합니다.
 - `frames_ready`는 PNG 촬영 완료를 뜻합니다. 인코딩에 실패했다면 FPS와 파일 번호, 개수를 확인하고 저장소 루트에서 `bash isaac_env/encode_videos.sh <결과_폴더>`로 재시도합니다. 기존 MP4는 보존합니다. 기본값은 60 fps입니다.
 
-연체는 `soft_steps.csv`에 물리 단계별 속도와 기준 미만 유지 시간를 남깁니다. 영상 프레임 사이에 발생한 움직임도 확인할 수 있습니다.
+연체는 `soft_steps.csv`에 물리 단계별 속도, 최저 절점 높이와 기준 미만 유지 시간을 남깁니다. 관통 깊이는 첫 기록부터 종료까지 모든 절점 좌표가 유한하고 절댓값이 10,000 m 미만인 단계를 집계합니다. 마지막 단계가 유효하지 않으면 최종 관통 깊이는 생략합니다.
+
+기존 결과는 `soft_steps.csv`의 `lowest_node_z_mm`에서 가장 낮은 유효값을 찾아 최대 관통 깊이를 다시 계산할 수 있습니다. 최저값이 음수면 그 절댓값, 0 이상이면 0 mm입니다. 이전 집계는 변형 지표와 같은 간격으로 표본을 뽑아 표본 사이의 관통을 놓칠 수 있었습니다.
 
 전체 표는 `<out>/summary_*.csv`입니다.
 
@@ -109,6 +111,8 @@ ACCEPT_EULA=Y bash isaac_env_extra/run.sh --assets-root ~/extra_samples --assets
 | `max_gap_mm`, `max_twist_deg` | 이어져 있어야 할 두 부품이 벌어지거나 틀어진 정도 |
 | `loose_part_shift_mm` | 관절 없이 얹힌 부품이 밑판에서 벗어난 거리 |
 | `max_stretch_p99_pct` | 연체가 늘어난 정도. 모서리의 99%가 이 값 이하 |
+| `max_floor_penetration_mm` | 모든 유효 단계에서 최저 절점이 바닥(z=0) 아래로 내려간 최대 깊이 |
+| `final_floor_penetration_mm` | 마지막 단계의 바닥 관통 깊이 |
 | `final_volume_change_pct` | 스펀지류의 부피 변화 |
 | `max_inverted_elements` | 뒤집힌 요소 수. 0이 아니면 계산이 깨진 것 |
 
