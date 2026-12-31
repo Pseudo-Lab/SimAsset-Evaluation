@@ -130,7 +130,7 @@ test('MinIO originals stay in a collapsed text record separate from server downl
   const source=await readFile(new URL('../src/simasset_review/static/app.js',import.meta.url),'utf8');
   const node=(tag,text)=>({tag,text,children:[],append(...items){this.children.push(...items);}});
   const metadata=runInNewContext('('+source.slice(source.indexOf('function metadata(d)'),source.indexOf('function detailTabs(d)'))+')',{
-    node,ui:node,executionMetadata:()=>[],originLabel:{},m:value=>value,date:value=>value,
+    node,ui:node,testLabel,conditionText:conditionCaption,executionMetadata:()=>[],originLabel:{},m:value=>value,date:value=>value,
     extraKind:r=>r.extra_kind,kindLabels:{surface:'표면 연체'},
   });
   const manifest={schema_version:1,source:'results/isaac_extra-1',files:[
@@ -138,6 +138,9 @@ test('MinIO originals stay in a collapsed text record separate from server downl
   ]};
   const d={...soft,config:{extra_manifest:manifest},raw_meta:{},warnings:[],artifacts:[]};
   const details=metadata(d).children;
+  const fields=details[0].children;
+  assert.equal(fields[fields.findIndex(x=>x.text==='시드')+1].text,0);
+  assert.equal(fields[fields.findIndex(x=>x.text==='원본 조건')+1].text,d.condition);
   const record=details.find(item=>item.children[0]?.text==='MinIO 원본 경로와 SHA-256');
   assert.equal(record.tag,'details');
   assert.ok(!record.open);

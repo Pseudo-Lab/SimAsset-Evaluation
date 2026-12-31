@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .asset_index import asset_index, condition_index
 from .case_api import register as register_case_search
 from .case_source import PublishedCases
 from .cohort import cohort
@@ -29,7 +30,7 @@ from .db import Settings, list_runs, list_assets, get_asset_review, get_run, add
 from .decisions import DecisionForbidden, decision_state, record_team_review
 from .independent_reviews import (
     MAX_EVIDENCE_SECONDS, ROUND_ID_PATTERN, ReviewUnavailable, RoundManifest, apply_round, close_round, reopen_round, read_my_review_queue, round_candidates,
-    read_personal_review, read_publication, read_shared_detail, read_shared_queue, save_personal_review,
+    assigned_queues, read_personal_review, read_publication, read_shared_detail, read_shared_queue, save_personal_review,
 )
 from .ops import read_operations
 from .reviewers import InvalidSession, Selection, configure, enabled, parse_roster
@@ -284,6 +285,10 @@ def create_app(settings: Settings | None = None):
         fingerprint.update(path.relative_to(STATIC_DIR).as_posix().encode() + b'\0')
         fingerprint.update(hashlib.sha256(path.read_bytes()).digest())
     static_path = f'/static/v-{fingerprint.hexdigest()[:16]}'
+    from .asset_catalog import register_catalog
+    register_catalog(app, settings, static_path)
+    from .engine_catalog import register_engine_routes
+    register_engine_routes(app, static_path)
     register_case_search(app, PublishedCases(settings, selection), settings.state, static_path=static_path)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','::1','testserver'])
 
@@ -305,7 +310,7 @@ def create_app(settings: Settings | None = None):
         result=await call_next(request)
         path = request.url.path
         if (path.startswith(('/api/reviewer-session','/api/variants/','/api/ops','/api/meeting-position/'))
-                or path in ('/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue','/api/shared-review-queue')
+                or path in ('/api/asset-index','/api/asset-index/search','/api/catalog','/api/runs','/api/assets','/api/review-visibility','/api/my-review-queue','/api/shared-review-queue')
                 or (path.startswith('/api/runs/') and (path.count('/')==3 or path.endswith('/cohort')))):
             result.headers['Cache-Control']='no-store'
         result.headers['X-Content-Type-Options']='nosniff'
@@ -317,7 +322,7 @@ def create_app(settings: Settings | None = None):
         return JSONResponse({'detail':'평가자를 다시 선택해주세요.'}, status_code=403)
 
     @app.get('/api/reviewer-session')
-    def reviewer_session(request: Request):
+    def reviewer_session(request: Request, include_queues: bool = False):
         with settings.connect() as conn:
             if not enabled(conn):
                 return {'enabled': False}
@@ -327,7 +332,10 @@ def create_app(settings: Settings | None = None):
                 session = key.check(conn) if key.token else None
             except InvalidSession:
                 session = None
-            return {'enabled': True, 'reviewers': roster, 'session': session}
+            result = {'enabled': True, 'reviewers': roster, 'session': session}
+            if include_queues and session:
+                result['queues'] = assigned_queues(conn, session['reviewer_id'], include_shared=True)
+            return result
 
     @app.post('/api/reviewer-session')
     def choose_reviewer(request: Request, data: ReviewerChoice):
@@ -356,9 +364,17 @@ def create_app(settings: Settings | None = None):
         except ArtifactIntegrityError as error:
             raise HTTPException(409,str(error)) from error
 
+    @app.get('/api/asset-index')
+    def index_assets(run_id: UUID | None = None):
+        return asset_index(settings, run_id)
+
+    @app.get('/api/asset-index/search')
+    def search_assets(identifier: str = Query(default='', max_length=256)):
+        return condition_index(settings, identifier.strip())
+
     @app.get('/api/runs')
-    def runs(asset:str='',test:str='',version:str='',origin:str='',offset:int=Query(default=0,ge=0)):
-        return list_runs(settings,asset,test,version,origin,offset)
+    def runs(asset:str='',test:str='',version:str='',origin:str='',offset:int=Query(default=0,ge=0),variant_id:UUID|None=None):
+        return list_runs(settings,asset,test,version,origin,offset,variant_id=variant_id)
 
     @app.get('/api/assets')
     def assets():
@@ -448,8 +464,8 @@ def create_app(settings: Settings | None = None):
         except ValueError as e: raise HTTPException(409,str(e)) from e
 
     @app.get('/api/my-review-queue')
-    def my_review_queue(request: Request):
-        return read_my_review_queue(settings, selection(request))
+    def my_review_queue(request: Request, include_shared: bool = False):
+        return read_my_review_queue(settings, selection(request), include_shared=include_shared)
 
     @app.get('/api/shared-review-queue')
     def shared_review_queue(request: Request, offset: int = Query(default=0, ge=0),

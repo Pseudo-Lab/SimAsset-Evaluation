@@ -130,7 +130,7 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
     return {'status':'imported','run_id':str(run),'metrics':len(b.metrics),'warnings':b.warnings}
 
 
-def list_runs(settings, asset='', test='', version='', origin='', offset=0):
+def list_runs(settings, asset='', test='', version='', origin='', offset=0, *, variant_id=None):
     with settings.connect() as conn:
         rows = conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
          r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
@@ -141,6 +141,10 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
            'kind',r.raw_meta->'kind',
            'video_status',r.raw_meta->'video_status','soft_diagnostics',r.raw_meta->'soft_diagnostics') AS timing,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
+         CASE WHEN p.test_type='joint' THEN jsonb_build_object(
+             'joint',c.config->'joint','side',c.config->'side','start',c.config->'start',
+             'goal',c.config->'goal','unit',c.config->'unit','motion',r.raw_meta->'joint_motion')
+         END AS joint_target,
          nullif(lower(c.config->>'common_hash'), '') AS common_hash,
          (SELECT count(*) FROM v_current_judgments j WHERE j.run_id=r.run_id) AS judgments,
          (SELECT count(*) FROM run_artifacts ar WHERE ar.run_id=r.run_id AND ar.artifact_type='video') AS videos
@@ -148,11 +152,13 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
          JOIN assets a USING(asset_id) JOIN test_protocols p USING(protocol_id)
          WHERE (%s='' OR a.display_name=%s) AND (%s='' OR p.test_type=%s)
           AND (%s='' OR av.content_hash=%s OR (%s='__missing__' AND av.content_hash IS NULL))
-          AND (%s='' OR r.origin=%s)
+          AND (%s='' OR r.origin=%s) AND (%s::uuid IS NULL OR c.variant_id=%s)
          ORDER BY a.display_name,r.seed,r.imported_at,r.run_id LIMIT 1000 OFFSET %s''',
-         (asset,asset,test,test,version,version,version,origin,origin,offset)).fetchall()
+         (asset,asset,test,test,version,version,version,origin,origin,variant_id,variant_id,offset)).fetchall()
         protected = protected_variant_ids(conn, {row['variant_id'] for row in rows})
         for row in rows:
+            if not row.get('joint_target'):
+                row.pop('joint_target', None)
             row.update(run_context(row.pop('simulator'), row.pop('timing'), row.pop('repeat_index'),
                                    row.get('protocol_version', '')))
             if row['variant_id'] in protected:

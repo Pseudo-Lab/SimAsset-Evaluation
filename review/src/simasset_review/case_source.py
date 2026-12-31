@@ -146,7 +146,7 @@ class PublishedCases:
             return reviewer, {k: v for k, v in result.items() if v["closed_at"]
                               and not v["publication_held"] and len(v["review_ids"] or []) >= 2}
 
-    def read(self, request, variant=None, *, initial_scope=None):
+    def read(self, request, variant=None, *, initial_scope=None, include_metrics=True):
         # Reuse only the start-of-request check. Always authorize the
         # underlying query independently and check again after reading.
         viewer, permitted = initial_scope if initial_scope is not None else self.scope(request, variant)
@@ -174,16 +174,17 @@ class PublishedCases:
                 runs[r["run_id"]] = r
             rows.append({"id": key, "s": shared, "team": None})
         with self.settings.connect() as conn:
-            for m in conn.execute("""SELECT r.run_id::text AS rid,r.engine_version,d.metric_name,d.unit,
-                      m.metric_value,m.metric_text,m.valid FROM test_runs r
-                      LEFT JOIN run_metrics m USING(run_id) LEFT JOIN metric_definitions d USING(metric_id)
-                      WHERE r.run_id=ANY(%s)""", ([UUID(k) for k in runs],)):
-                run = runs[m["rid"]]
-                run["simulator_version"] = m["engine_version"]
-                if name := m["metric_name"]:
-                    value = m["metric_value"] if m["metric_value"] is not None else m["metric_text"]
-                    run["metrics"][name] = value if m["valid"] else None
-                    run["units"][name] = m["unit"]
+            if include_metrics:
+                for m in conn.execute("""SELECT r.run_id::text AS rid,r.engine_version,d.metric_name,d.unit,
+                          m.metric_value,m.metric_text,m.valid FROM test_runs r
+                          LEFT JOIN run_metrics m USING(run_id) LEFT JOIN metric_definitions d USING(metric_id)
+                          WHERE r.run_id=ANY(%s)""", ([UUID(k) for k in runs],)):
+                    run = runs[m["rid"]]
+                    run["simulator_version"] = m["engine_version"]
+                    if name := m["metric_name"]:
+                        value = m["metric_value"] if m["metric_value"] is not None else m["metric_text"]
+                        run["metrics"][name] = value if m["valid"] else None
+                        run["units"][name] = m["unit"]
             if has_decision_schema(conn):
                 lookup = by_id(rows)
                 for d in conn.execute("""SELECT d.variant_id::text AS id,d.round_id,j.judgment_id,j.outcome,

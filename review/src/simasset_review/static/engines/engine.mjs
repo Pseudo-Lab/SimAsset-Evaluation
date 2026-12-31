@@ -10,9 +10,16 @@ import {
 } from './model.mjs'
 import { mount } from './timeline.mjs'
 
+import { cohortPage, matchesAsset, resolveView } from './catalog.mjs'
+
+const integrated = !!document.querySelector('[data-workspace="engines"]')
+const cohorts = {}
+const filters = { same: {}, adjusted: {} }
+let catalog, registeredName
 const $ = (id) => document.getElementById(id)
 const page = $('page')
-let en = localStorage.getItem('engine-lang') === 'en'
+let en = false
+if (!integrated) en = localStorage.getItem('engine-lang') === 'en'
 const t = (ko, english) => (en ? english : ko)
 const esc = (s) =>
   String(s ?? '–')
@@ -37,11 +44,14 @@ const options = () => [
 ]
 const groupText = (g) => options()[groups.indexOf(g)]
 const title = () => [
-  t('엔진 비교', 'Engine comparison'),
+  integrated ? t('D00048 · 낙하 영상', 'D00048 · Drop video') : t('엔진 비교', 'Engine comparison'),
   t('에셋 품질', 'Asset quality'),
   t('반복 실행', 'Repeat runs'),
+  t('시작 일치', 'Matched start'),
+  t('시작 위치 조정', 'Adjusted start'),
 ]
 const views = ['compare', 'quality', 'repeat']
+if (integrated) views.push('same', 'adjusted')
 let data,
   inventory,
   runs,
@@ -55,7 +65,19 @@ let g = 'native',
   term = '',
   onlyChanged = true
 const chart = { time: 2, metric: 1 }
-const read = async (path) => {
+// Only immutable, public engine exports live here. Retry failed or evicted reads.
+const requests = new Map()
+function read(path) {
+  if (requests.has(path)) return requests.get(path)
+  if (requests.size >= 16) requests.delete(requests.keys().next().value)
+  const job = readExport(path).catch(err => {
+    if (requests.get(path) === job) requests.delete(path)
+    throw err
+  })
+  requests.set(path, job)
+  return job
+}
+async function readExport(path) {
   const response = await fetch(path)
   if (!response.ok) throw Error(path + ' · ' + response.status)
   return response.json()
@@ -70,7 +92,9 @@ function modal(title, body) {
   $('detail').showModal()
 }
 function route(v, reset = true) {
-  const q = new URLSearchParams({ view: v, group: g, seed, pass })
+  const q = new URLSearchParams(location.search)
+  if (v !== view) q.delete('asset')
+  for (const [key, value] of Object.entries({ view: v, group: g, seed, pass })) q.set(key, value)
   history.replaceState(null, '', '?' + q)
   if (reset) chart.time = 2
   render().catch(fail)
@@ -90,16 +114,25 @@ async function render() {
   const seq = ++request
   dispose?.()
   const params = new URLSearchParams(location.search)
-  view = views.includes(params.get('view')) ? params.get('view') : views[0]
+  const asset = params.get('asset')
+  const requested = views.includes(params.get('view')) ? params.get('view') : ''
+  view = integrated ? resolveView(requested, asset, cohorts, inventory) : requested || 'compare'
+  if (integrated) {
+    const link = document.querySelector('.app-header nav a[href^="/catalog"]')
+    const focus = view === 'compare' || view === 'repeat' ? (asset ?? 'D00048') : asset
+    const name = focus && inventory?.assets.find((r) => matchesAsset(r, focus))?.mujoco_result_asset
+    if (link) link.href = name || focus ? '/catalog?source=' + encodeURIComponent(name || focus) : '/catalog'
+  }
+  if (view !== 'compare') document.body.classList.remove('focus')
   g = groups.includes(params.get('group')) ? params.get('group') : 'native'
   seed = /^[0-9]$/.test(params.get('seed')) ? Number(params.get('seed')) : 0
   pass = params.get('pass') === '2' ? 2 : 1
   document.documentElement.lang = en ? 'en' : 'ko'
-  document.title = title()[views.indexOf(view)] + ' | SimAsset'
-  $('nav').innerHTML = views
+  document.title = (title()[views.indexOf(view)] || t('엔진 비교', 'Engine comparison')) + ' | SimAsset'
+  $('nav').innerHTML = (integrated ? ['compare','same','adjusted','repeat','quality'] : views)
     .map(
-      (v, i) =>
-        `<button data-tab="${v}" ${v === view ? 'aria-current="page"' : ''}>${title()[i]}</button>`,
+      (v) =>
+        `<button data-tab="${v}" ${v === view ? 'aria-current="page"' : ''}>${title()[views.indexOf(v)]}${cohorts[v] ? ' · ' + cohorts[v].length : ''}</button>`,
     )
     .join('')
   $('nav').onclick = (e) => {
@@ -107,14 +140,60 @@ async function render() {
       g = 'native'
       pass = 1
     }
-    if (e.target.dataset.tab) route(e.target.dataset.tab)
+    if (e.target.dataset.tab) {
+      if (e.target.dataset.tab !== view) {
+        scope = term = ''
+        if (filters[e.target.dataset.tab]) filters[e.target.dataset.tab] = {}
+      }
+      route(e.target.dataset.tab)
+    }
   }
-  $('language').textContent = en ? 'EN ⌄' : 'KO ⌄'
-  $('language').title = en ? '한국어' : 'English'
-  $('export').textContent = t('자료 내려받기', 'Download data')
-  $('export').href = view === 'quality' ? 'assets.json' : 'runs.json'
-  renderTheme()
-  if (view === 'quality') return quality()
+  const isCohort = view === 'same' || view === 'adjusted'
+  const link = $('export')
+  link.textContent = isCohort ? t('집단 전체 JSON ↓', 'Full cohort JSON ↓') : t('자료 내려받기', 'Download data')
+  link.href = isCohort ? view + '.json' : view === 'quality' ? 'assets.json' : 'runs.json'
+  if (integrated) {
+    link.hidden = true
+    const state = isCohort ? catalog.cohorts[view] : catalog.snapshot
+    const unavailable = (message) => {
+      page.innerHTML = `<div class="sheet" role="status"><h1>${message}</h1>
+        ${asset !== null ? `<p>${esc(asset)}</p>` : ''}
+        <a class="link" href="/engines/">${t('엔진 비교 처음으로', 'Engine comparison home')} ↗</a></div>`
+    }
+    if (view === 'unknown') return unavailable(t('해당 에셋의 비교 자료가 없습니다.', 'No comparison for this asset.'))
+    if (state !== 'ready') return unavailable(state === 'invalid'
+      ? t('비교 자료를 검증하지 못했습니다.', 'Comparison data failed validation.')
+      : t('비교 자료가 연결되지 않았습니다.', 'Comparison data is not configured.'))
+    if (isCohort) {
+      link.hidden = false
+      const key = view
+      const group = await read(key + '.json')
+      if (seq !== request) return
+      cohorts[key] = group
+      return cohortPage({ page, cohorts, view, asset, t, esc, table, row, fmt, inventory,
+        filters: filters[view], name: (id) => en ? '' : registeredName(id) })
+    }
+    if (asset !== null && !inventory.assets.some((r) => matchesAsset(r,asset) &&
+        (view === 'quality' || r.short_id === 'D00048')))
+      return unavailable(t('이 화면에 해당 에셋의 자료가 없습니다.', 'No data for this asset in this view.'))
+    link.hidden = false
+  } else {
+    $('language').textContent = en ? 'EN ⌄' : 'KO ⌄'
+    $('language').title = en ? '한국어' : 'English'
+    renderTheme()
+  }
+  if (view === 'quality') {
+    const full = await read('assets.json')
+    if (seq !== request) return
+    inventory = full
+    return quality(integrated ? asset : null)
+  }
+  if (!data) {
+    const source = await read('runs.json')
+    if (seq !== request) return
+    data = source
+    runs = runMap(data)
+  }
   if (view === 'repeat') return repeats()
   const ids = comparisonKeys(g, seed, pass)
   const pair = ids.map((id) => runs.get(id))
@@ -178,7 +257,8 @@ function compare(pair, media) {
     <section><div class="between"><h2>${t('조건과 측정값', 'Conditions & metrics')}</h2><button class="small" id="zoom" aria-pressed="true">${icon('M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M7 10.5h7M10.5 7v7')} ${t('2초 확대', '2 s detail')}</button></div>
     ${table([t('2초 기준', 'At 2 s'), 'A · ' + left, 'B · ' + right], tableRows.join(''))}
     <p class="note amber">${hint}</p>
-    <button id="condition" class="link">${t('물성·실행 근거 보기', 'Materials & provenance')} ›</button></section>
+    <button id="condition" class="link">${t('물성·실행 근거 보기', 'Materials & provenance')} ›</button>
+    ${cohorts.same?.some((r) => r.ID === 'D00048') ? `<a class="archive" href="?view=same&asset=D00048">${t('시드 0의 다른 검사 · 영상은 집계 제외', 'Other seed 0 tests · video excluded')} ↗</a>` : ''}</section>
     <section><h2>${t('시드 10개 비교', 'Across 10 seeds')}</h2>
     ${seedRow('A', a.group, 1, 'green')}${seedRow('B', g, pass, 'amber')}
     <p class="note">${t('채워진 칸은 2초에 기울기가 45°를 넘은 경우입니다. 숫자를 누르면 해당 시드가 열립니다.', 'Filled cells mark tilt above 45° at 2 s. This describes posture, not a verdict.')}</p></section>
@@ -212,11 +292,11 @@ function compare(pair, media) {
             ) +
             row(
               t('충돌 형상', 'Colliders'),
-              r.group !== 'mj' ? r.settings.colliders : r.settings.asset.n_collision_geoms,
+              esc(r.group !== 'mj' ? r.settings.colliders : r.settings.asset.n_collision_geoms),
             ) +
             row(t('시작 기울기', 'Initial tilt'), fmt(r.initial_deg, 4, '°')) +
             row(t('실행 ID', 'Run ID'), esc(r.source_run_id)) +
-            row(t('에셋 해시', 'Asset SHA-256'), `<span class="hash">${esc(r.asset_sha256)}</span>`) +
+            row(t('에셋 SHA-256', 'Asset SHA-256'), `<span class="hash">${esc(r.asset_sha256)}</span>`) +
             row(
               t('원본 시계열', 'Source series'),
               `<a class="link" download href="${esc(media[i].csv)}">CSV ↓</a>`,
@@ -246,7 +326,7 @@ function compare(pair, media) {
   dispose = mount({ pair, media, chart, t, icon })
 }
 
-function quality() {
+function quality(asset = null) {
   const checks = {
     usd_unbound_physical_material: t('물리 재질 미연결', 'Unbound material'),
     usd_multiple_rigid_bodies: t('다중 강체', 'Multiple bodies'),
@@ -270,6 +350,10 @@ function quality() {
   const shortName = (a) =>
     a.short_id || a.asset_id.match(/^palatial_([0-9]+)/)?.[1] || a.asset_id.split('_')[0].toUpperCase()
   const assetName = (a) => {
+    if (!en && registeredName) {
+      const shared = registeredName(a.mujoco_result_asset || a.asset_id)
+      if (shared) return shared
+    }
     let name = a.name || a.asset_id
     if (a.short_id && name.startsWith(a.short_id)) name = name.slice(a.short_id.length)
     if (en && !a.short_id && name.includes('(')) name = name.split('(')[1].replace(')', '')
@@ -285,6 +369,7 @@ function quality() {
       `MuJoCo 대응 후보 ${paired}종 중 USD 구조가 일치한 에셋은 ${stages}종, 해시가 일치한 에셋은 ${hashes}종입니다. USD 단독 ${only}종은 목록에서만 확인했습니다. 빈 값은 미확인입니다.`,
       `Of ${paired} MuJoCo candidates, ${stages} have matching USD structures and ${hashes} have matching hashes. ${only} USD-only entries are catalogued only. Dashes indicate unknown values.`,
     )}</p>
+    ${asset !== null ? `<a class="link" href="?view=quality">${esc(asset)} ×</a>` : ''}
     <div class="toolbar" id="filters">${Object.entries(labels)
       .map(
         ([id, name]) =>
@@ -294,7 +379,9 @@ function quality() {
     </div><div class="toolbar"><input id="search" type="search" placeholder="${t('이름 또는 ID 검색', 'Name or ID')}" aria-label="${t('에셋 검색', 'Find asset')}" value="${esc(term)}"></div>
     <p class="note" id="count"></p><div class="scroll" id="assets"></div></div>`
   function update() {
-    const found = qualityFilter(inventory.assets, scope, term)
+    const found = qualityFilter(inventory.assets, scope, '')
+      .filter((a) => qualityFilter([a], '', term).length || assetName(a).includes(term.trim()))
+      .filter((r) => asset === null || matchesAsset(r,asset))
     $('count').textContent = t(
       `검색 결과 ${found.length}종. 제작 후보 6종 중 이번 USD 목록에 없는 2종도 MuJoCo 기록이 있습니다. (${outside.join(', ')})`,
       `${found.length} results. ${outside.join(', ')} have MuJoCo runs but are outside this USD inventory.`,
@@ -308,7 +395,7 @@ function quality() {
             esc(assetName(a)),
             mass(a.mjcf_mass_kg),
             mass(a.usd_kg),
-            a.colliders ?? '–',
+            esc(a.colliders),
             checks[scope] || labels[a.comparison_scope],
           ),
         )
@@ -332,7 +419,7 @@ function quality() {
           ) +
           row(
             t('강체 / 충돌 형상', 'Bodies / colliders'),
-            (a.bodies ?? '–') + ' / ' + (a.colliders ?? '–'),
+            esc(a.bodies) + ' / ' + esc(a.colliders),
           ) +
           row(
             t('정지·동마찰·반발', 'Static / dynamic / restitution'),
@@ -340,11 +427,11 @@ function quality() {
           ) +
           row(
             t('미해결 참조 / 미연결 재질', 'Unresolved / unbound'),
-            (a.unresolved ?? '–') + ' / ' + (a.unbound ?? '–'),
+            esc(a.unresolved) + ' / ' + esc(a.unbound),
           ) +
-          row(t('결과 경로 수', 'Result paths'), a.matched_paths ?? '–') +
+          row(t('결과 경로 수', 'Result paths'), esc(a.matched_paths)) +
           row('USD SHA-256', `<span class="hash">${esc(a.usd_sha256)}</span>`) +
-          row('USD file', esc(a.usd_path))
+          (a.usd_path ? row('USD file', esc(a.usd_path)) : '')
         }</table>
         ${a.short_id === 'D00048' ? `<p><button id="bottle" class="link">${t('낙하 비교 열기', 'Open drop comparison')} ›</button></p>` : ''}`,
             )
@@ -369,7 +456,7 @@ function quality() {
       (b) =>
         (b.onclick = () => {
           scope = b.dataset.id
-          quality()
+          quality(asset)
         }),
     )
   update()
@@ -432,25 +519,42 @@ function repeats() {
       }),
   )
 }
-$('theme').onclick = () => {
-  localStorage.setItem(
-    'engine-theme',
-    document.documentElement.dataset.theme === 'light' ? 'dark' : 'light',
-  )
-  renderTheme()
-}
-$('language').onclick = () => {
-  en = !en
-  localStorage.setItem('engine-lang', en ? 'en' : 'ko')
-  route(view, false)
+if (integrated) {
+  const [{ initializeLanguage }, ui] = await Promise.all([import('../i18n.mjs'), import('../meeting/ui.mjs')])
+  registeredName = ui.registeredName
+  initializeLanguage()
+  en = document.documentElement.lang === 'en'
+  window.addEventListener('simasset-language-change', () => {
+    en = document.documentElement.lang === 'en'
+    if ($('detail').open) $('detail').close()
+    if (view) render().catch(fail)
+  })
+  $('refresh').onclick = () => location.reload()
+} else {
+  $('theme').onclick = () => {
+    localStorage.setItem(
+      'engine-theme',
+      document.documentElement.dataset.theme === 'light' ? 'dark' : 'light',
+    )
+    renderTheme()
+  }
+  $('language').onclick = () => {
+    en = !en
+    localStorage.setItem('engine-lang', en ? 'en' : 'ko')
+    route(view, false)
+  }
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('detail').open && document.body.classList.contains('focus'))
     $('focus').click()
 })
 try {
-  ;[data, inventory] = await Promise.all([read('runs.json'), read('assets.json')])
-  runs = runMap(data)
+  if (integrated) {
+    const index = JSON.parse($('engine-index').textContent)
+    catalog = index.catalog
+    Object.assign(cohorts, index.cohorts)
+    if (catalog.snapshot === 'ready') inventory = {assets: index.assets}
+  }
   await render()
 } catch (err) {
   fail(err)

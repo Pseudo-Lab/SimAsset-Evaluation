@@ -4,8 +4,10 @@
   const page = header.dataset.workspace;
   const offline = page === 'cases' && document.querySelector('meta[name="case-source"]')?.content !== 'database';
   const links = [
+    ['catalog', '/catalog', '에셋 도감'],
     ['review', '/', '결과 검토'],
     ['cases', '/case-search', '사례 검색'],
+    ['engines', '/engines/', '엔진 비교'],
     ['ops', '/ops', '평가 운영'],
   ];
   const refresh = page === 'ops' ? '운영 정보 새로고침' : '결과 새로고침';

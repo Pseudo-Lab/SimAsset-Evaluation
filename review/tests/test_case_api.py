@@ -37,6 +37,10 @@ def test_case_access_tracks_publication_and_files(database, client, selected, ca
     assert client.get(detail, headers=b).status_code == 404
     close_round(database, manifest["round_id"])
     assert not listing(outsider)
+    assert not client.post(root, headers=outsider, json={'compact': True}).json()['results']
+    compact = client.post(root, headers=b, json={'compact': True}).json()['results']
+    assert [record['id'] for record in compact] == [run['variant_id']]
+    assert all('metrics' not in record for record in compact)
     assert client.get(link, headers=outsider).status_code == 404
     assert [hit["id"] for hit in listing(b)] == [run["variant_id"]]
     assert client.get(link, headers=b).status_code == 200

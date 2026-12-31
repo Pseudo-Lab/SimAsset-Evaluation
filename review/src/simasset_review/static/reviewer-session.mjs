@@ -23,7 +23,8 @@ export class ReviewerSession {
   deadline=Infinity;
   lastTouch=0;
   pendingSaves=new Set();
-  constructor(request,{changed,warn,failed},host=window){
+  constructor(request,{changed,warn,failed,includeQueues=false},host=window){
+    this.includeQueues=includeQueues;
     this.request=request;
     this.changed=changed;
     this.warn=warn;
@@ -48,7 +49,8 @@ export class ReviewerSession {
       host.sessionStorage.removeItem(TOKEN);
       if(host.opener && host.performance?.getEntriesByType('navigation')[0]?.type!=='reload')token=null;
     }catch{/* The legacy form still works with storage blocked. */}
-    const info=await this.request(ROOT,{headers:this.browser&&token?this.headers({token}):{}});
+    const url=this.includeQueues&&this.browser&&token?ROOT+'?include_queues=true':ROOT;
+    const info=await this.request(url,{headers:this.browser&&token?this.headers({token}):{}});
     if(info.enabled===false){this.writer=manual;return;}
     this.reviewers=info.reviewers;
     try{
@@ -57,7 +59,10 @@ export class ReviewerSession {
       this.browser=host.localStorage.getItem(BROWSER);
       if(!this.browser)throw Error();
     }catch{throw Error('브라우저 저장소를 사용할 수 없어 조회만 가능합니다.');}
-    if(info.session && token && previousBrowser===this.browser)this.use(info.session,token);
+    if(info.session && token && previousBrowser===this.browser){
+      this.use(info.session,token);
+      if(this.includeQueues && info.queues)this.initialQueues={writer:this.writer,data:info.queues};
+    }
     else if(token)this.failed('평가자를 다시 선택해주세요.');
     host.addEventListener('pagehide',()=>{
       try{

@@ -73,12 +73,19 @@ export function renderDecisionMemo(host, memo, shared) {
 }
 
 export function teamCitations(shared, decision, runLabel) {
-  return (decision?.details?.evidence ?? []).flatMap((point) => {
-    const run = shared.runs.find((r) => r.artifacts.some((a) => a.artifact_id === point.artifact_id));
+  const source = decision?.details;
+  if ((source?.round_id != null && source.round_id !== shared.round_id) ||
+      (source?.asset_hash != null && source.asset_hash !== shared.asset_hash)) return [];
+  return (source?.evidence ?? []).flatMap((point) => {
+    const owners = shared.runs.filter(r => r.artifacts.some(a => a.artifact_id === point.artifact_id));
+    if (owners.length !== 1) return [];
+    const [run] = owners;
     if (!run || (point.run_id && point.run_id !== run.run_id)) return [];
     if (point.seconds !== null && (!Number.isFinite(point.seconds) || point.seconds < 0 || !point.channel))
       return [];
     const file = run.artifacts.find((a) => a.artifact_id === point.artifact_id);
+    if (['test_type','condition','seed','common_hash'].some(k => point[k] !== undefined && run[k] !== point[k]) ||
+        ['channel','artifact_type','filename'].some(k => point[k] !== undefined && file[k] !== point[k])) return [];
     const description = describe(decision.reviewer, run, file, point.seconds, words('팀 기록', 'Team citation'), runLabel);
     return [{ ...description, point, run }];
   });

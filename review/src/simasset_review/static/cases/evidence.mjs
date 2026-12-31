@@ -1,3 +1,4 @@
+import {sameTestSeed} from '../view-model.mjs';
 import {videoView} from '../video-view.mjs';
 import { esc, icon } from '../meeting/ui.mjs';
 import { tracePath } from '../meeting/metrics.mjs';
@@ -23,13 +24,29 @@ export function evidenceFor(detail, points) {
   return (points ?? []).map((point) => {
     const run = detail.s.runs.find((item) => item.run_id === point.run_id);
     const file = run?.artifacts.find((item) => item.artifact_id === point.artifact_id);
-    const matches = file && ['filename', 'channel', 'artifact_type'].every(
+    const matches = file && (point.seconds == null || isTime(point.seconds)) &&
+      (!run.asset_version || run.asset_version === detail.s.asset_hash) && ['filename', 'channel', 'artifact_type'].every(
       (key) => point[key] === undefined || point[key] === file[key]
     ) && ['condition', 'seed', 'test_type', 'common_hash'].every(
       (key) => point[key] === undefined || point[key] === run[key]
     );
     return { point, run, file: matches ? file : null, kind: matches ? artifactKind(file) : null };
   });
+}
+
+// Evidence stays within one authorized publication. Missing seeds do not define a pair.
+export function comparableEvidence(a, b) {
+  if (!a?.kind || !b?.kind || !sameTestSeed(a.run, b.run)) return false;
+  if (a.run.run_id === b.run.run_id) return true;
+  const ready = run => (run.status ?? run.execution_status) === 'completed' &&
+    run.source_status !== 'diverged' && run.condition;
+  if (!ready(a.run) || !ready(b.run) || a.run.condition === b.run.condition) return false;
+  if (a.run.test_type !== 'joint') return true;
+  const [x, y] = [a.run.joint_target, b.run.joint_target];
+  return Boolean(x?.joint && y && ['low','high'].includes(x.side) && ['mm','deg'].includes(x.unit) &&
+    Number.isFinite(x.start) && Number.isFinite(x.goal) &&
+    ['joint','side','unit','start','goal'].every(key => x[key] === y[key]) &&
+    [a,b].every(item => item.run.condition.replace(/_contact$/, '') === x.joint + '_' + x.side));
 }
 
 export function videoTime(seconds, duration) {
@@ -53,7 +70,8 @@ export function matchesEvidence(item, matching, channel, timed, citedOnly = fals
 
 export function sampleAt(rows, time) {
   if (!isTime(time)) return null;
-  return rows.find((row) => Math.abs(row[0] - time) < 1e-8) ?? null;
+  const samples = rows.filter((row) => Math.abs(row[0] - time) < 1e-8);
+  return samples.length === 1 ? samples[0] : null;
 }
 
 export function parseTimeseries(csv) {
@@ -171,6 +189,7 @@ function mountVideo(host, url, { point, file }, { text, time, signal, failure })
     shown.textContent = isTime(frame) ? text('displayed', { time: time(frame) }) : '';
     const invalid = ['edge', 'outside'].includes(status);
     warning.hidden = !invalid;
+    actions.hidden = !invalid;
     if (!invalid) return status;
     warning.textContent = text(status === 'edge' ? 'nearEnd' : 'outOfRange') +
       ' ' + text('duration', { time: time(duration, 6) });
@@ -189,7 +208,6 @@ function mountVideo(host, url, { point, file }, { text, time, signal, failure })
     } else {
       actions.append(text('lastFrameUnavailable'));
     }
-    actions.hidden = false;
     return status;
   };
 
@@ -203,8 +221,9 @@ function mountVideo(host, url, { point, file }, { text, time, signal, failure })
   for (const event of ['timeupdate', 'seeked', 'play', 'pause']) handle(video, event, controls);
   handle(video, 'error', failure, true);
   handle(video, 'loadedmetadata', () => {
-    if (!isTime(duration)) duration = video.duration;
-    slider.max = Math.min(video.duration, duration);
+    if (!isTime(video.duration) || video.duration === 0) return failure();
+    duration = isTime(duration) ? Math.min(video.duration, duration) : video.duration;
+    slider.max = duration;
     if (describe() === 'valid' && point.seconds < video.duration) video.currentTime = point.seconds;
     controls();
   }, true);

@@ -65,3 +65,17 @@ test('video scope includes video channels and a direct search requires the match
   assert.equal(matchesEvidence(visual, match, 'video', false), true);
   assert.equal(matchesEvidence(image, match, 'video', false), false);
 });
+
+test('case comparison never pairs different tests, missing seeds or a different joint target',async()=>{
+  const {comparableEvidence}=await import('../src/simasset_review/static/cases/evidence.mjs');
+  const run={test_type:'joint',run_id:'a',condition:'rail_low',seed:0,status:'completed',
+    joint_target:{joint:'rail',side:'low',unit:'mm',start:0,goal:-200}};
+  const a={kind:'visual',run};
+  const b={kind:'visual',run:{...run,run_id:'b',condition:'rail_low_contact'}};
+  assert.equal(comparableEvidence(a,b),true);
+  for(const change of [{seed:1},{test_type:'drop'},{status:'skipped'},{source_status:'diverged'},
+    {condition:'rail_high'},{joint_target:{...run.joint_target,goal:-100}}])
+    assert.equal(comparableEvidence(a,{...b,run:{...b.run,...change}}),false);
+  assert.equal(comparableEvidence({kind:'visual',run:{...run,seed:null}},{kind:'collision',run:{...run,seed:null}}),false);
+  assert.equal(sampleAt([[0,1],[0,2]],0),null);
+});

@@ -44,6 +44,14 @@ export function sharedQuery(text){
   if(code&&ids.every(id=>id===code||id==='trinix_'+code||id==='trinix_'+code+'_before'))return code;
   return text;
 }
+// Resolve exact, unique local aliases before a case query leaves the browser.
+export function exactAlias(text){
+  const normalized=s=>s.normalize('NFC').replace(/\s+/gu,'').toLowerCase();
+  const term=normalized(text);
+  if(!term)return null;
+  const matches=[...names].filter(([,name])=>normalized(name)===term);
+  return matches.length===1 ? matches[0][0] : null;
+}
 export function customName(raw){return names.get(raw);}
 export function displayName(raw){return customName(raw)||shortName(raw);}
 export function editName(raw,changed){

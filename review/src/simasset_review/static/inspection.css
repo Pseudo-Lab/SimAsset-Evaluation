@@ -124,5 +124,54 @@ main:has(.workspace) .workspace {background:var(--surface);border-radius:0;borde
 
 .inspection-actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-left:auto;}
 .inspection-choice .inspection-actions button {margin-left:0;}
-#view-switch:not(:has([data-view="mine"]:not([hidden]),[data-view="shared"]:not([hidden]))) {display:none;}
 .asset-verdict > .text-button,.history > .text-button {display:block;text-align:left;margin-block:4px;line-height:1.45;}
+
+.inspection-purpose,.condition-note {font-size:12px;line-height:1.5;color:var(--muted);margin:2px 0 5px}
+.condition-note:empty {display:none}
+.inspection-purpose {margin:0}
+.condition-plot {border-top:1px solid var(--border);margin-top:10px;padding:9px 0 0;}
+.condition-plot-head,.condition-bar {display:flex;align-items:center;gap:12px;justify-content:space-between;font-size:12px}
+.condition-plot-head {margin-bottom:5px}
+.condition-plot-head span {color:var(--muted);font-variant-numeric:tabular-nums}
+.condition-plot-head select {width:auto;padding:3px 6px;font-size:12px}
+.condition-bar {min-height:22px;font-variant-numeric:tabular-nums}
+.condition-name {width:24%;max-width:165px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.condition-scale {height:6px;flex:1;min-width:24px;background:var(--border);border-radius:2px}
+.condition-scale span {display:block;height:100%;background:var(--accent);border-radius:inherit}
+.condition-bar b {text-align:end;min-width:100px;font-weight:550}
+.condition-bar.target {color:var(--muted)}
+.condition-bar.target .condition-scale span {background:var(--muted)}
+.condition-plot .condition-note {margin-top:6px}
+.condition-note.clock {font-size:11px;margin-top:3px}
+.inspection-actions .pair-toggle[aria-pressed=true] {color:var(--accent);background:var(--selected);border-color:var(--accent-border)}
+.inspection-actions .pair-choice {width:auto;max-width:150px;font-size:12px;padding:5px}
+.inspection-actions .pair-choice[hidden] {display:none}
+.inspection-view:has(.condition-plot) .key-metrics {margin-block:0}
+@media (min-width:1024px) {
+ .inspection-view .media-panel video {height:var(--video-height,clamp(150px,calc(100cqh - 233px),490px))}
+ .inspection-view:has(.condition-plot) .media-panel video {height:var(--video-height,clamp(150px,calc(100cqh - 340px),420px))}
+}
+
+#view-switch .view-task .queue-filter {margin-bottom:5px;}
+#view-switch .queue-filter button {font-size:12px;white-space:normal;line-height:1.3;}
+#view-switch button:disabled {opacity:1;color:var(--muted);cursor:not-allowed;background:none;}
+#review-access {margin:0 0 7px;font-size:11px;line-height:1.45;overflow-wrap:anywhere;}
+#detail .identity-title .asset-info-button {font-size:12px;padding:4px 9px;color:var(--accent);border-color:var(--accent-border);}
+.detail-context {display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin-bottom:12px;font-size:13px;overflow-wrap:anywhere;}
+.detail-context select {max-width:100%;width:auto;margin:0;padding-block:6px;}
+.details-dialog .metric-table {font-size:12px;}
+.details-dialog .metric-table :is(th,td:last-child) {font-size:11px;}
+.details-dialog .metric-table td {overflow-wrap:anywhere;white-space:normal;}
+.condition-scale.missing {background:none;border-block-end:1px dashed var(--muted);}
+.condition-bar:has(.missing) b {color:var(--muted);}
+
+@media(min-width:1024px){
+  /* Leave room for the measurements on short screens, without cropping the clips. */
+  .condition-duo .paired-clip .video-viewport video {height:clamp(124px,min(28cqw,100cqh - 314px),282px);}
+  .condition-duo .condition-plot {margin-top:6px;padding-top:6px;}
+  .condition-duo .condition-plot-head {margin-bottom:2px;}
+  .condition-duo .condition-bar {min-height:20px;}
+  .condition-duo .condition-note {margin-block:3px 0;}
+}
+
+#run-list .search-scope {padding:0 12px;color:var(--amber);}

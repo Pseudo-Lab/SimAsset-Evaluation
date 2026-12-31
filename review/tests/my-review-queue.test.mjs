@@ -94,3 +94,23 @@ test('a tab can restore its view only once and only after the same writer is res
     assert.equal(takeMyReviewPreference(storage,'key',a),undefined);
   }
 });
+
+test('session queue is consumed once and never reused by another selection',async()=>{
+  const queue=new MyReviewQueue(), session=mockSession();
+  const initial={writer:a,data:{rounds:[round],shared_available:true}};
+  session.initialQueues=initial;
+  let calls=0;
+  const request=async()=>{calls++;return {rounds:[bRound],shared_available:false};};
+  await queue.refresh(session,request,true);
+  assert.deepEqual(queue.rounds,[round]);
+  assert.equal(queue.sharedAvailable,true);
+  assert.equal(calls,0);
+  await queue.refresh(session,request,true);
+  assert.equal(calls,1);
+  session.initialQueues=initial;
+  session.writer=b;
+  await queue.refresh(session,request,true);
+  assert.equal(calls,2);
+  assert.deepEqual(queue.rounds,[bRound]);
+  assert.equal(queue.sharedAvailable,false);
+});

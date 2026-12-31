@@ -22,7 +22,7 @@ export function videoMarks(shared, run) {
       files: artifacts
         .filter(
           (a) =>
-            a.channel === 'video' &&
+            a.channel === 'video' && a.artifact_type === 'video' &&
             ['clip_visual.mp4', 'clip_collision.mp4'].includes(a.filename) &&
             a.references.some((r) => r.seconds === reference.seconds)
         )
@@ -53,6 +53,9 @@ export function checkedRun(original, latest, variantId, run, detail) {
   if (
     !samePublication(original, latest) ||
     !run.artifacts.length ||
+    new Set(run.artifacts.map(file => file.artifact_id)).size !== run.artifacts.length ||
+    ['clip_visual.mp4','clip_collision.mp4'].some(name =>
+      run.artifacts.filter(file => file.filename === name).length > 1) ||
     detail?.run_id !== run.run_id ||
     !run.artifacts.every((file) =>
       resolveSharedScene(original, latest, sharedSceneAddress(run, file), detail, variantId)
@@ -61,7 +64,7 @@ export function checkedRun(original, latest, variantId, run, detail) {
     throw Error('실행 또는 공개 상태가 달라졌습니다.');
   if (detail.execution_status !== 'completed') return null;
   const clips = ['clip_visual.mp4', 'clip_collision.mp4'].map((filename) =>
-    run.artifacts.find((a) => a.filename === filename && a.channel === 'video')
+    run.artifacts.find((a) => a.filename === filename && a.channel === 'video' && a.artifact_type === 'video')
   );
   const rates = clips.map((file) => detail.artifacts.find((a) => a.artifact_id === file?.artifact_id)?.fps);
   return {
@@ -77,5 +80,25 @@ export function checkedRun(original, latest, variantId, run, detail) {
 export function preferredRun(shared) {
   const runs = shared.runs;
   const count = (run) => new Set(videoMarks(shared, run).map((m) => m.seconds)).size;
-  return runs.find((r) => count(r) > 1) ?? runs.find((r) => count(r) > 0) ?? runs[0];
+  const ready = runs.filter(r => !r.execution_status || r.execution_status === 'completed');
+  const clip = (r, filename) => r.artifacts?.some(file => file.artifact_id &&
+    file.artifact_type === 'video' && file.channel === 'video' && file.filename === filename);
+  const playable = ready.filter(r => clip(r, 'clip_visual.mp4') &&
+    (r.replay_kind || clip(r, 'clip_collision.mp4')));
+  return ready.find((r) => count(r) > 1) ?? ready.find((r) => count(r) > 0) ??
+    playable.find(r => r.seed === 0) ?? playable[0] ?? ready[0] ?? runs[0];
+}
+
+// An aggregate and its anchor must match the selected frozen run before driving
+// playback or displaying distribution values. Check the anchor in both axes.
+export function matchesCohort(data, run, variantId, hash) {
+  const scope = data?.scope;
+  if (data?.run_id !== run.run_id || !scope || scope.test_type !== run.test_type ||
+      scope.condition !== run.condition || !Number.isSafeInteger(run.seed) || scope.seed !== run.seed ||
+      (scope.common_hash ?? null) !== (run.common_hash ?? null)) return false;
+  return [data.assets, data.seeds].every(axis => {
+    const anchors = axis?.filter(row => row.run_id === run.run_id);
+    return anchors?.length === 1 && anchors[0].variant_id === variantId &&
+      anchors[0].asset_version === hash && anchors[0].seed === run.seed;
+  });
 }
