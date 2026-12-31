@@ -1,4 +1,4 @@
-import {summarize,fetchRuns} from './asset-list.mjs';
+import {assignmentRuns,summarize,fetchRuns} from './asset-list.mjs';
 import {matchesAsset} from './meeting/ui.mjs';
 import {parseScene} from './meeting/scene-link.mjs';
 let pendingScene=parseScene(location.hash);
@@ -2130,7 +2130,10 @@ function inspectionWorkspace(runs,hidden,personal,side,requested,scene){
         toggle.disabled=true;
         const other=await request('/api/runs/'+otherId);
         if(!active())return;
-        if(other.run_id!==otherId||!canPair(d,other))throw new Error('Not comparable');
+        const peerRun=peers.find(item=>item.run_id===otherId);
+        if(other.run_id!==otherId||!peerRun||other.variant_id!==(peerRun.source_variant_id??activeVariant)||
+            !canPair({...d,source_variant_id:run.source_variant_id,variant_id:run.variant_id},
+                     {...other,source_variant_id:peerRun.source_variant_id,variant_id:peerRun.variant_id}))throw new Error('Not comparable');
         const video=viewer.querySelector('video');
         const when=disposePair?.currentTime()??(video?.currentSrc.endsWith('/'+d.artifacts.find(a=>a.filename==='clip_visual.mp4').artifact_id)?video.currentTime:0);
         video?.pause();resetPair();
@@ -2176,7 +2179,8 @@ function inspectionWorkspace(runs,hidden,personal,side,requested,scene){
     try{
       const {d,series,auxiliary}=await runBundle(run.run_id);
       if(sequence!==token||!box.isConnected)return;
-      if(d.run_id!==run.run_id||d.variant_id!==activeVariant)throw new Error('Run mismatch');
+      if(d.run_id!==run.run_id||d.variant_id!==(run.source_variant_id??activeVariant)||
+          (run.source_variant_id&&d.asset_version!==run.asset_version))throw new Error('Run mismatch');
       const picker=sceneTarget(side,personal,d);
       if(hidden||protectedVariants.has(d.variant_id)){d.judgments_hidden=true;d.judgments=[];}
       const state=cellState(d),kind=extraKind(d);
@@ -2294,10 +2298,11 @@ async function showAsset(id,requested,scene){
     const hidden=protectedVariants.has(id);
     let runs=allRuns.filter(r=>r.variant_id===id);
     if(hidden){
-      const listed=new Map(runs.map(run=>[run.run_id,run]));
       runs=assignment
-        ?assignment.runs.map(run=>({...listed.get(run.run_id),...run,variant_id:id,judgments:0,videos:run.artifacts.some(a=>a.artifact_type==='video')}))
+        ?await assignmentRuns(request,assignment,runs,id,signal)
         :runs.map(run=>({...run,judgments:0}));
+      if(ticket!==loading||writer!==session.writer||(writer?.reviewer_id&&!session.checkWriter(writer)))return;
+      allRuns=runs;
     }
     const namespaces=[...new Set(runs.map(r=>r.source_namespace))];
     activeAsset=id;active=null;activeVariant=id;history.replaceState(null,'','#asset-'+id);renderList();const root=$('#detail');root.replaceChildren();

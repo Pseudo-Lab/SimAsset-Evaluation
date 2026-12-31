@@ -30,8 +30,14 @@ function comparable(r){
 // Only compare different conditions within the current assignment and a single run family.
 export function pairOptions(run,rows){
   if(!comparable(run))return [];
-  const family=r=>JSON.stringify([r.variant_id,r.asset_version,r.source_namespace,r.test_type,r.seed,
-    r.protocol_version,r.common_hash??r.config?.common_hash??null,extraKind(r),...executionSettings(r)]);
+  const family=r=>{
+    const pinned=r.source_variant_id&&r.engine==='isaac_sim'&&r.engine_variant==='native'&&r.repeat===1&&
+      (r.common_hash??r.config?.common_hash)&&r.batch===r.source_namespace;
+    const settings=executionSettings(r);
+    if(pinned)settings.pop();
+    return JSON.stringify([r.variant_id,r.asset_version,pinned?'assigned':r.source_namespace,r.test_type,r.seed,
+      r.protocol_version,r.common_hash??r.config?.common_hash??null,extraKind(r),...settings]);
+  };
   const ref=family(run);
   return rows.filter(r=>comparable(r)&&r.run_id!==run.run_id&&family(r)===ref&&condition(r)!==condition(run)
     && (run.test_type!=='joint'||condition(r).replace(/_contact$/,'')===condition(run).replace(/_contact$/,'')));

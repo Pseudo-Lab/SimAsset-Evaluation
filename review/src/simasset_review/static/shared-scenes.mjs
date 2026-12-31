@@ -27,11 +27,16 @@ function sameArtifact(fixed, stored) {
 
 export function resolveSharedScene(previous, publication, address, detail, variantId) {
   if (!publication?.outcomes || publication.round_id!==previous.round_id ||
-      publication.asset_hash!==previous.asset_hash || detail?.variant_id!==variantId ||
+      publication.asset_hash!==previous.asset_hash || !detail ||
       detail.asset_version!==publication.asset_hash) return null;
   const fixed = publication.runs.find(run=>run.run_id===address.runId);
   const original = previous.runs.find(run=>run.run_id===address.runId);
   if (!fixed || !original || detail.run_id!==fixed.run_id ||
+      fixed.source_variant_id!==original.source_variant_id ||
+      detail.variant_id!==(fixed.source_variant_id??variantId) ||
+      (fixed.source_variant_id && (fixed.source_namespace!==original.source_namespace ||
+        detail.source_namespace!==fixed.source_namespace || detail.batch!==fixed.isaac_batch ||
+        fixed.isaac_batch!==original.isaac_batch)) ||
       fixed.test_type!==original.test_type || fixed.condition!==original.condition || fixed.seed!==original.seed ||
       hash(fixed.common_hash)!==hash(original.common_hash) || detail.test_type!==fixed.test_type ||
       (detail.config?.condition??null)!==(fixed.condition??null) || detail.seed!==fixed.seed ||

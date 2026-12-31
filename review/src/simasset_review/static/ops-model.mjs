@@ -43,7 +43,8 @@ export function buildRound({roundId,namespaces,rubric,candidates,selected,tests,
     const runs=c.runs.filter(r=>testSet.has(r.test)&&seedSet.has(Number(r.seed)));
     if(!runs.length){empty.push(c.asset);return;}
     if(new Set(runs.map(r=>`${r.common_version||''}|${(r.common_hash||'').toLowerCase()}`)).size>1)mixed.push(c.asset);
-    targets.push({variant_id:c.variant_id,asset_hash:c.asset_hash,run_ids:runs.map(r=>r.run_id),
+    const variant_id=runs.some(r=>r.source_variant_id===c.variant_id)?c.variant_id:(runs[0]?.source_variant_id??c.variant_id);
+    targets.push({variant_id,asset_hash:c.asset_hash,run_ids:runs.map(r=>r.run_id),
       reviewers:people[i],recorder_id:people[i][0]??null,asset:c.asset});
   });
   if(empty.length)problems.push(['고른 검사·seed에 해당하는 실행이 없는 에셋: {assets}',{assets:empty.join(', ')}]);

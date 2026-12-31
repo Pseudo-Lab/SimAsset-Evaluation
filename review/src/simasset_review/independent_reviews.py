@@ -131,7 +131,13 @@ def protected_variant_ids(conn, variant_ids=None):
     """Any assigned file stays masked, including after the round closes."""
     if not has_round_schema(conn) or (variant_ids is not None and not variant_ids):
         return set()
-    query = 'SELECT DISTINCT variant_id FROM asset_review_targets'
+    query = """SELECT DISTINCT variant_id FROM (
+        SELECT variant_id FROM asset_review_targets
+        UNION ALL
+        SELECT (run->>'source_variant_id')::uuid FROM asset_review_targets t
+        CROSS JOIN LATERAL jsonb_array_elements(t.runs) run
+        WHERE run ? 'source_variant_id'
+    ) protected"""
     if variant_ids is None:
         rows = conn.execute(query)
     else:
@@ -194,7 +200,7 @@ def frozen_batch(conn, variants, namespaces, run_ids, *, file_index=None):
 
 
 def queue_metadata(conn, targets):
-    variants = {t['variant_id'] for t in targets}
+    variants = {v for t in targets for v in source_variants(t['variant_id'], t['runs'])}
     ids = {UUID(run['run_id']) for t in targets for run in t['runs']}
     batches = {ns for t in targets for ns in frozen_namespaces(t)}
     versions = {r['variant_id']: r['content_hash'] for r in conn.execute(
@@ -208,14 +214,66 @@ def frozen_namespaces(target):
     return {run.get('source_namespace') for run in target['runs']} - {None} or {target['source_namespace']}
 
 
+def source_variants(variant_id, runs):
+    return {variant_id} | {UUID(run['source_variant_id']) for run in runs if 'source_variant_id' in run}
+
+
+def selected_runs(grouped, variants, ids):
+    selected = []
+    for variant in variants:
+        for run in grouped[variant]:
+            if run['run_id'] in ids:
+                selected.append({**run, 'source_variant_id': str(variant)} if len(variants) > 1 else run)
+    return sorted(selected, key=lambda r: (r['test_type'], r['condition'] is None,
+                                           r['condition'] or '', r['seed'], r['run_id']))
+
+
 def check_common_protocol(runs):
     # Equal missing fields preserve legacy batches. Compare recorded fields
     # and their presence across every run pinned to the same file.
     stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower(),
                run.get('isaac_batch'), run.get('extra_kind'))
               for run in runs}
-    if len(stamps) > 1:
+    if (len(stamps) > 1 or any('source_variant_id' in r for r in runs)) and not compatible_batches(runs):
         raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
+
+
+def compatible_batches(runs):
+    """Only distinct conditions from stamped, native Isaac runs may span dates."""
+    if not runs or any(not r.get('source_variant_id') or not r.get('isaac_batch')
+                       or r.get('extra_kind') or not r.get('common_version') or not r.get('common_hash')
+                       for r in runs):
+        return False
+    stamps = {(r['common_version'], r['common_hash'], r['isaac_batch'].rsplit('-', 1)[0]) for r in runs}
+    conditions = {(r.get('test_type', r.get('test')), r['condition'], r['seed']) for r in runs}
+    variants = {r['source_variant_id'] for r in runs}
+    return len(stamps) == 1 and len(conditions) == len(runs) and len(variants) > 1
+
+
+def resolve_variants(conn, namespaces, target):
+    """Resolve the exact selection, including the source file of each run."""
+    rows = conn.execute("""SELECT DISTINCT c.variant_id, a.source_object_id, a.display_name,
+            v.content_hash, r.simulator, r.raw_meta->>'batch' AS batch, r.source_namespace,
+            r.engine_version, r.repeat_index, r.raw_meta->>'variant' AS variant,
+            r.raw_meta->>'engine_image' AS image, r.raw_meta->>'physics_dt' AS dt,
+            r.origin, p.protocol_version
+        FROM test_runs r JOIN test_cases c USING(case_id) JOIN asset_variants v USING(variant_id)
+        JOIN assets a USING(asset_id) JOIN test_protocols p USING(protocol_id)
+        WHERE r.source_namespace=ANY(%s) AND r.run_id=ANY(%b)""",
+        (namespaces, target.run_ids)).fetchall()
+    variants = {r['variant_id'] for r in rows}
+    if target.variant_id not in variants:
+        raise ValueError('실행이 지정한 에셋 파일 또는 실행 묶음에 속하지 않습니다.')
+    if any(r['content_hash'] != target.asset_hash for r in rows):
+        raise ValueError('에셋 파일 ID 또는 해시를 확인해주세요.')
+    if len(variants) > 1:
+        identity = {(r['source_object_id'], r['display_name'], r['engine_version'], r['repeat_index'],
+                     r['variant'], r['image'], r['dt'], r['origin']) for r in rows}
+        if len(identity) != 1 or any(r['simulator'] != 'Isaac Sim' or r['batch'] != r['source_namespace']
+                or not r['batch'] or r['variant'] != 'native' or r['repeat_index'] != 1
+                or not r['image'] or not r['dt'] or r['protocol_version'].startswith('isaac-extra-') for r in rows):
+            raise ValueError('같은 원본과 실행 설정의 Isaac Sim 결과만 한 대상으로 묶을 수 있습니다.')
+    return variants
 
 
 def apply_round(settings, manifest, *, check_only=False):
@@ -226,10 +284,17 @@ def apply_round(settings, manifest, *, check_only=False):
             raise ValueError('먼저 simasset-review init-db를 실행해주세요.')
         if not enabled(conn):
             raise ValueError('먼저 평가자 선택 명단을 적용해주세요.')
+        sources = {}
+        used = set()
+        for target in manifest.targets:
+            variants = resolve_variants(conn, manifest.namespaces, target)
+            if variants & used:
+                raise ValueError('같은 에셋 파일이 여러 대상에 배정되었습니다.')
+            used.update(variants)
+            sources[target.variant_id] = variants
         if not check_only:
-            # A fixed lock order serializes operators with overlapping manifests.
-            for target in sorted(manifest.targets, key=lambda target: target.variant_id):
-                lock_asset(conn, target.variant_id)
+            for variant in sorted(used):
+                lock_asset(conn, variant)
         if conn.execute('SELECT 1 FROM asset_review_rounds WHERE round_id=%s', (manifest.round_id,)).fetchone():
             raise ValueError('이미 사용한 회차 ID입니다. 새 회차 ID를 지정해주세요.')
         if not check_only:
@@ -239,7 +304,8 @@ def apply_round(settings, manifest, *, check_only=False):
             if not created:
                 raise ValueError('이미 사용한 회차 ID입니다. 새 회차 ID를 지정해주세요.')
         for target in manifest.targets:
-            runs = validate_round_target(conn, settings, manifest.namespaces, target, check_only=check_only)
+            runs = validate_round_target(conn, settings, manifest.namespaces, target,
+                                         sources[target.variant_id], check_only=check_only)
             if check_only:
                 continue
             conn.execute("""INSERT INTO asset_review_targets(round_id,variant_id,asset_hash,runs,recorder_id)
@@ -250,14 +316,14 @@ def apply_round(settings, manifest, *, check_only=False):
                              (manifest.round_id, target.variant_id, reviewer_id))
 
 
-def validate_round_target(conn, settings, namespaces, target, *, check_only):
-    if active_round(conn, target.variant_id):
+def validate_round_target(conn, settings, namespaces, target, variants, *, check_only):
+    if conn.execute("""SELECT 1 FROM asset_review_targets t JOIN asset_review_rounds r USING(round_id)
+        WHERE r.closed_at IS NULL AND (t.variant_id=ANY(%s) OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements(t.runs) run
+          WHERE (run->>'source_variant_id')::uuid=ANY(%s)))""", (list(variants), list(variants))).fetchone():
         raise ValueError(f'이미 진행 중인 에셋 파일입니다 ({target.variant_id}).')
-    variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
-                           (target.variant_id,)).fetchone()
-    if not variant or variant['content_hash'] != target.asset_hash:
-        raise ValueError(f'에셋 파일 ID 또는 해시를 확인해주세요 ({target.variant_id}).')
-    runs = frozen_runs(conn, target.variant_id, namespaces, target.run_ids)
+    grouped = frozen_batch(conn, variants, namespaces, target.run_ids)
+    runs = selected_runs(grouped, variants, {str(v) for v in target.run_ids})
     if len(runs) != len(target.run_ids):
         raise ValueError(f'실행이 지정한 에셋 파일 또는 실행 묶음에 속하지 않습니다 ({target.variant_id}).')
     try:
@@ -277,8 +343,14 @@ def round_candidates(settings, namespaces):
     """List imported files and run IDs to copy into an operator-reviewed manifest."""
     namespaces = [namespaces] if isinstance(namespaces, str) else list(namespaces)
     with settings.connect() as conn:
-        return conn.execute("""SELECT v.variant_id::text, v.content_hash AS asset_hash, a.display_name AS asset,
-               min(r.source_namespace) AS namespace,
+        rows = conn.execute("""SELECT v.variant_id::text, v.content_hash AS asset_hash, a.display_name AS asset,
+               a.source_object_id, min(r.source_namespace) AS namespace,
+               bool_and(r.simulator='Isaac Sim' AND r.raw_meta->>'batch'=r.source_namespace
+                   AND r.raw_meta->>'physics_dt' IS NOT NULL AND r.raw_meta->>'engine_image' IS NOT NULL
+                   AND r.raw_meta->>'variant'='native' AND r.repeat_index=1
+                   AND NOT starts_with(p.protocol_version,'isaac-extra-')) AS mergeable,
+               array_agg(DISTINCT jsonb_build_array(r.engine_version,r.raw_meta->>'engine_image',
+                   r.raw_meta->>'physics_dt',r.origin)::text) AS settings,
                jsonb_agg(jsonb_build_object('run_id',r.run_id,'test',p.test_type,'seed',r.seed,
                    'condition',c.config->>'condition','common_version',c.config->>'common_version',
                    'common_hash',c.config->>'common_hash') ||
@@ -289,8 +361,27 @@ def round_candidates(settings, namespaces):
             FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
             JOIN asset_variants v USING(variant_id) JOIN assets a USING(asset_id)
             WHERE r.source_namespace=ANY(%s) AND v.content_hash IS NOT NULL
-            GROUP BY v.variant_id,a.display_name ORDER BY a.display_name,min(r.source_namespace),v.variant_id""",
+            GROUP BY v.variant_id,a.display_name,a.source_object_id ORDER BY a.display_name,min(r.source_namespace),v.variant_id""",
             (namespaces,)).fetchall()
+    groups = {}
+    for row in rows:
+        settings = row.pop('settings')
+        name = row.pop('source_object_id')
+        eligible = row.pop('mergeable') and len(settings) == 1
+        key = (name, row['asset'], row['asset_hash'], settings[0]) if eligible else row['variant_id']
+        groups.setdefault(key, []).append(row)
+    output = []
+    for group in groups.values():
+        if len(group) == 1:
+            output.extend(group)
+            continue
+        runs = [{**r, 'source_variant_id': row['variant_id']}
+                for row in group for r in row['runs']]
+        if not compatible_batches(runs):
+            output.extend(group)
+            continue
+        output.append({**group[0], 'namespace': ', '.join(row['namespace'] for row in group), 'runs': runs})
+    return output
 
 
 def freeze_publication(conn, round_id, variant_id, *, allow_partial=False):
@@ -355,7 +446,13 @@ def reopen_round(settings, round_id):
             raise ValueError('팀 결론이나 논의가 저장된 회차는 다시 열 수 없습니다.')
         if conn.execute('''SELECT 1 FROM asset_review_targets t
             JOIN asset_review_rounds r USING(round_id)
-            JOIN asset_review_targets other ON other.variant_id=t.variant_id AND other.round_id<>t.round_id
+            JOIN asset_review_targets other ON other.round_id<>t.round_id
+                AND (other.variant_id=t.variant_id
+                    OR other.runs @> jsonb_build_array(jsonb_build_object('source_variant_id',t.variant_id))
+                    OR t.runs @> jsonb_build_array(jsonb_build_object('source_variant_id',other.variant_id))
+                    OR EXISTS (SELECT 1 FROM jsonb_array_elements(t.runs) source
+                        WHERE source ? 'source_variant_id' AND other.runs @> jsonb_build_array(
+                            jsonb_build_object('source_variant_id',source->>'source_variant_id'))))
             JOIN asset_review_rounds o ON o.round_id=other.round_id
             WHERE t.round_id=%s AND (o.closed_at IS NULL OR o.opened_at>r.opened_at) LIMIT 1''',
             (round_id,)).fetchone():
@@ -478,18 +575,14 @@ def check_frozen_run_metadata(conn, variant_id, target, preloaded=None):
     runs = target['runs']
     check_common_protocol(runs)
     batches = frozen_namespaces(target)
+    variants = source_variants(variant_id, runs)
+    ids = {run['run_id'] for run in runs}
     if preloaded is None:
-        variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
-                               (variant_id,)).fetchone()
-        same_version = variant and variant['content_hash'] == target['asset_hash']
-        current = frozen_runs(conn, variant_id, batches, [UUID(run['run_id']) for run in runs])
+        versions, grouped, _ = queue_metadata(conn, [{**target, 'variant_id': variant_id}])
     else:
         versions, grouped, _ = preloaded
-        same_version = variant_id in versions and versions[variant_id] == target['asset_hash']
-        # One page may include different rounds for the same variant.
-        ids = {run['run_id'] for run in runs}
-        current = [run for run in grouped[variant_id]
-                   if run['run_id'] in ids and run['source_namespace'] in batches]
+    same_version = all(versions.get(v) == target['asset_hash'] for v in variants)
+    current = [run for run in selected_runs(grouped, variants, ids) if run['source_namespace'] in batches]
     if not same_version or current != runs:
         raise ArtifactIntegrityError('고정된 근거가 변경되었거나 누락되었습니다. 회차를 확인해주세요.')
 
@@ -501,7 +594,9 @@ SHARED_TARGETS = """FROM asset_review_targets t JOIN asset_review_rounds r USING
     LEFT JOIN asset_review_publications p USING(round_id,variant_id)
     WHERE a.reviewer_id=%s AND NOT EXISTS (
         SELECT 1 FROM asset_review_targets newer JOIN asset_review_rounds open_round USING(round_id)
-        WHERE newer.variant_id=t.variant_id AND newer.round_id<>t.round_id AND open_round.closed_at IS NULL)"""
+        WHERE (newer.variant_id=t.variant_id OR newer.runs @> jsonb_build_array(
+              jsonb_build_object('source_variant_id',t.variant_id)))
+            AND newer.round_id<>t.round_id AND open_round.closed_at IS NULL)"""
 SHARED_FIELDS = """t.variant_id,t.round_id,r.source_namespace,r.rubric_version,r.closed_at,
     r.publication_held,t.asset_hash,p.review_ids,asset.display_name AS asset,
     t.tableoid AS target_table,t.xmin::text AS target_xid,t.ctid::text AS target_slot"""
@@ -659,6 +754,8 @@ def shared_evidence(runs, reviews, *, closed=False):
         ],
         'runs': [
             {**{field: run[field] for field in ('run_id', 'test_type', 'condition', 'seed', 'common_hash')},
+             **({k: run[k] for k in ('source_variant_id', 'source_namespace', 'isaac_batch', 'protocol_version')}
+                if run.get('source_variant_id') else {}),
              **({k: run[k] for k in ('extra_kind', 'video_status', 'replay_kind', 'source_status', 'execution_status')}
                 if run.get('extra_kind') else {}),
              'artifacts': list(artifacts_for(run))}
