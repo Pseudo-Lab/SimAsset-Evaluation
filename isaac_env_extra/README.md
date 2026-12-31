@@ -99,6 +99,8 @@ ACCEPT_EULA=Y bash isaac_env_extra/run.sh --assets-root ~/extra_samples --assets
 
 전체 표는 `<out>/summary_*.csv`입니다.
 
+여러 부품 에셋의 바닥 관통 깊이는 모든 물리 단계의 부품 자세로 계산합니다. 이전 결과는 단계가 1,600개 이상이면 일부만 골라 계산했으므로, `poses.npz`와 원본 에셋으로 다시 계산해야 합니다.
+
 | 측정값 | 뜻 |
 | --- | --- |
 | `start_jump_mm`, `start_jump_part` | 첫 순간에 가장 많이 튄 부품과 거리. 정상은 약 0.02 mm. 크면 부품끼리 겹친 채 시작한 것 |

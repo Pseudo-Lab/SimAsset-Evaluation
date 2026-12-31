@@ -178,6 +178,20 @@ class Physics(unittest.TestCase):
             run("physics")
 
 
+class Parts(unittest.TestCase):
+    def test_floor_depth_at_every_step(self):
+        """몇 단계짜리 짧은 관통도 놓치지 않는지. 반지름 10 mm 공 하나로 봅니다."""
+        rows = np.zeros((4000, 1, 7))
+        rows[:, 0, 2], rows[:, 0, 3] = 0.010, 1.0
+        rows[1001, 0, 2] = 0.010 - 0.0077                # 5 단계마다 보면 1000 과 1005 만 보고 지나침
+        rows[-1, 0, 2] = 0.010 - 0.001
+        scene = types.SimpleNamespace(bodies=["/a"], root="/a", joints=[], colliders={"/a": [(np.zeros((1, 3)), 0.010)]},
+                                      start={"/a": (np.array([0, 0, 0.010]), np.eye(3))}, upright=np.eye(3))
+        out, _ = measure.parts_metrics(scene, np.arange(1, 4001) * 0.002, list(rows), None, "ok")
+        self.assertAlmostEqual(out["max_floor_penetration_mm"], 7.7)
+        self.assertAlmostEqual(out["final_floor_penetration_mm"], 1.0)
+
+
 class Soft(unittest.TestCase):
     CUBE = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float) * 0.1 + [0, 0, .5]
     TETS = np.array([[0, 4, 6, 7], [0, 6, 2, 7], [0, 2, 3, 7], [0, 3, 1, 7], [0, 1, 5, 7], [0, 5, 4, 7]])

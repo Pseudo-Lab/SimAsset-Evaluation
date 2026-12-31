@@ -34,7 +34,7 @@ def parts_metrics(scene, t, rows, settled_at, status):
     if not ok:
         return out, []
     poses = [unpack(r, scene.bodies) for r in ok]
-    low = [lowest_z(scene.colliders, p) for p in poses[:: max(1, len(ok) // 800)] + [poses[-1]]]
+    low = [lowest_z(scene.colliders, p) for p in poses]      # 부딪히는 순간은 짧아서 표본을 뽑지 않고 모든 단계를 봄
     first, last = scene.start, poses[-1]
     r0, r1 = first[scene.root][1], last[scene.root][1]
     out["root_tilt_deg"] = float(np.degrees(np.arccos(np.clip((r1 @ scene.upright.T)[2, 2], -1, 1))))
