@@ -124,13 +124,17 @@ V4_PROFILES = {'incline': (INCLINE_V4_PROFILE, INCLINE_V4_METRICS),
 ISAAC_ENGINE = 'isaac_sim'
 ISAAC_PROFILES = {'incline': ('isaac-sim-incline-v4-adapter-1', INCLINE_V4_METRICS),
                   'settle': ('isaac-sim-settle-v4-adapter-1', SETTLE_METRICS),
-                  'drop': ('isaac-sim-drop-v4-adapter-1', DROP_METRICS)}
+                  'drop': ('isaac-sim-drop-v4-adapter-1', DROP_METRICS),
+                  'spin': ('isaac-sim-spin-v4-adapter-1', SPIN_METRICS)}
 ISAAC_VARIANTS = ('native', 'r0', 'f1', 'f1r0')
 ISAAC_EXTRA_FIELDS = {
     'settle': ['t', 'speed_mm_s', 'ang_speed_deg_s', 'tilt_deg', 'on_floor'],
     'drop': ['t', 'speed_mm_s', 'tilt_deg', 'on_floor', 'height_mm'],
     'incline': ['t', 's_along_mm', 'h_normal_mm', 'tilt_deg', 'v_contact_mm_s', 'on_ramp', 'on_floor'],
+    'spin': ['t', 'axis_dev_deg', 'omega_deg_s', 'energy_rel_pct', 'angmom_rel_pct'],
 }
+# Blank or nan means unavailable: no contact, or a spin asset whose file has no inertia.
+ISAAC_OPTIONAL_FIELDS = {'v_contact_mm_s', 'energy_rel_pct', 'angmom_rel_pct'}
 # v4 spin writes expected_stable=undefined when two principal moments are equal.
 V4_UNDEFINED = {'undefined'}
 UNITS = {'mm': ('m', .001), 'mm/s': ('m/s', .001), 'deg': ('rad', math.pi/180),
@@ -369,7 +373,7 @@ def validate_isaac_series(path: Path, test: str, common_rows: list):
             fail('timeseries_alignment', f'{i}번 관측에서 공통 시계열과 검사별 시계열의 시각이 다릅니다.')
         for field in fields[1:]:
             raw = row[field]
-            if field == 'v_contact_mm_s' and raw.strip().lower() in ('', 'nan'):
+            if field in ISAAC_OPTIONAL_FIELDS and raw.strip().lower() in ('', 'nan'):
                 continue
             value = finite(raw, f'{extra.name}.{field}[{i}]')
             if field in ('on_floor', 'on_ramp') and value not in (0, 1):
@@ -509,7 +513,7 @@ def parse(path: Path, sha256: str, manifest: list) -> Bundle:
     profiles = ISAAC_PROFILES if isaac else (V4_PROFILES if v4 else PROFILES)
     if base['test'] not in profiles:
         if isaac:
-            fail('unsupported_profile', f"{base['test']}: Isaac Sim은 incline·settle·drop을 지원합니다.")
+            fail('unsupported_profile', f"{base['test']}: Isaac Sim은 incline·settle·drop·spin을 지원합니다.")
         fail('unsupported_profile', f"{base['test']}: 검사별 지표 명세가 필요한 출력입니다. 현재 검증 프로필은 "
              "v3 incline·probe, v4 incline·settle·drop·spin·pick입니다.")
     profile, metric_rules = profiles[base['test']]

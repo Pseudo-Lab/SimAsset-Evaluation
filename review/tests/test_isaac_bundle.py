@@ -13,12 +13,13 @@ EXTRA_ROWS = {
     'incline': ('t,s_along_mm,h_normal_mm,tilt_deg,v_contact_mm_s,on_ramp,on_floor',
                 '0,0,0,0,nan,1,0\n0.002,1,0,1,1,1,0\n'),
     'settle': ('t,speed_mm_s,ang_speed_deg_s,tilt_deg,on_floor', '0,0,0,0,0\n0.002,1,0,0,1\n'),
+    'spin': ('t,axis_dev_deg,omega_deg_s,energy_rel_pct,angmom_rel_pct', '0,0,720,0,0\n0.002,0.1,720,nan,nan\n'),
 }
 
 
 def write_run(root, test='drop', variant='native', repeat=1, day='20261219', status='ok'):
     batch = f'isaac_sim-6.2.0-{variant}-r{repeat}-{day}'
-    condition = 'yaw90' if test == 'incline' else 'base'
+    condition = {'incline': 'yaw90', 'spin': 'geom_axis_min'}.get(test, 'base')
     source = root/batch/test/'cube'/f'file_{condition}_seed0'
     source.mkdir(parents=True)
     run_id = f'isaac-{test}-cube-file-{condition}-s0-{variant}-r{repeat}'
@@ -144,8 +145,39 @@ def test_isaac_requires_stamped_summary_and_supported_test(tmp_path):
         read_bundle(source, store)
     assert error.value.code == 'csv_columns'
     with pytest.raises(InvalidBundle) as error:
-        read_bundle(write_run(tmp_path/'results', test='spin'), store)
+        read_bundle(write_run(tmp_path/'results', test='pick'), store)
     assert error.value.code == 'unsupported_profile'
+
+
+def add_metrics(source, *metrics):
+    path = source/'summary.csv'
+    with path.open(newline='', encoding='utf-8') as stream:
+        base = next(csv.DictReader(stream))
+    with path.open('a', newline='', encoding='utf-8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=STAMPED_SUMMARY_FIELDS)
+        writer.writerows(base | {'metric': metric, 'value': value, 'unit': unit} for metric, value, unit in metrics)
+
+
+def test_isaac_spin_keeps_undefined_axis_and_missing_inertia(tmp_path):
+    source = write_run(tmp_path/'results', 'spin')
+    note = 'inertia not authored in USD; PhysX derived it from the colliders'
+    add_metrics(source, ('axis_role', 'min=mid', ''), ('expected_stable', 'undefined', 'bool'),
+                ('inertia_ratio', 'nan', ''), ('axis_dev_max_deg', 180, 'deg'), ('note', note, ''))
+    metrics = {m['name']: m for m in read_bundle(source, tmp_path/'store').metrics}
+    assert metrics['axis_role']['text'] == 'min=mid'
+    assert metrics['note']['text'] == note
+    assert metrics['expected_stable']['value'] is None
+    assert metrics['inertia_ratio']['value'] is None
+    assert metrics['axis_dev_max_deg']['value'] == pytest.approx(3.14159265)
+
+
+def test_isaac_spin_rejects_missing_axis_deviation(tmp_path):
+    source = write_run(tmp_path/'results', 'spin')
+    path = source/'timeseries_spin.csv'
+    path.write_text(path.read_text(encoding='utf-8').replace('0.002,0.1', '0.002,nan'), encoding='utf-8')
+    with pytest.raises(InvalidBundle) as error:
+        read_bundle(source, tmp_path/'store')
+    assert error.value.code == 'invalid_number'
 
 
 @pytest.mark.parametrize(('content', 'code'), [
