@@ -11,6 +11,7 @@
 | v3 | 빗면(`incline`), 홈(`probe`) |
 | v4 | 빗면(`incline`), 가만히 두기(`settle`), 낙하(`drop`), 스핀(`spin`), 집어 옮기기(`pick`) |
 | Isaac Sim 6.2.0 (13열) | 가만히 두기(`settle`), 낙하(`drop`), 빗면(`incline`) |
+| [Isaac Sim 추가 검사](docs/결과_묶음_점검.md#isaac-sim-관절과-연체-검사) (`result.json`) | 관절(`joint`), 복수 강체·천·스펀지의 가만히 두기와 낙하, 복수 강체 빗면(`incline`)과 본체만 회전(`spin`). 복수 강체의 CPU PhysX 예비 실행은 별도 묶음으로 구분합니다. |
 
 MuJoCo는 `meta.json`의 `git_dirty` 필드가 있으면 v4 출력으로 처리합니다. 검사별 출력 기준은 [공통규약 v4](../docs/검사환경-공통규약-전체본_v4.md)에서 확인하세요.
 

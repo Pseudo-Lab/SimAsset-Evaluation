@@ -527,7 +527,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
         const display = Number.isFinite(value)
           ? unit === 'count'
             ? value + label('개', '')
-            : value.toFixed(1) + (unit ? ' ' + unit : '')
+            : Number(value.toPrecision(4)) + (unit ? ' ' + unit : '')
           : '—';
         return '<div><span>' + esc(metricLabel) + '</span> <strong>' + esc(display) + '</strong></div>';
       })
@@ -718,7 +718,7 @@ export function createComparison(host, { urls, run, scenes, selected, initialTim
           '" text-anchor="middle">' +
           order[i] +
           ' ' +
-          sample[0].toFixed(2) +
+          sample[0].toFixed(3) +
           label('초', ' s') +
           '</text>'
         );

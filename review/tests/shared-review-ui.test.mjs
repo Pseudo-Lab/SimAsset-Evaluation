@@ -20,8 +20,9 @@ test('shared view gives the detail pane one scrollbar and preserves every sectio
   const classes=new Set();
   const detail={classList:{toggle(name,enabled){if(enabled)classes.add(name);else classes.delete(name);}},
     replaceChildren(){},setAttribute(){}};
-  const controls={};
-  const context={view:'assets',generalView:'assets',loading:0,activeDialog:null,sharedSelection:null,
+  const pageRequest=new AbortController();
+  const controls={setAttribute(){}};
+  const context={pageRequest,detailAbort:new AbortController(),sharedTicket:0,view:'assets',generalView:'assets',loading:0,activeDialog:null,sharedSelection:null,
     sharedAvailable:true,clearSharedEvidence(){},localStorage:{setItem(){}},document:{querySelectorAll:()=>[]},
     $:selector=>selector==='#detail'?detail:controls,m:text=>text,setText(){},renderStats(){},renderList(){}};
   const setView=loadFunction('setView',context);
@@ -31,6 +32,8 @@ test('shared view gives the detail pane one scrollbar and preserves every sectio
   assert.match(stylesheet,/#detail\.shared-detail\s*\{[^}]*overflow-y:\s*auto\b/);
   assert.match(stylesheet,/#detail\.shared-detail\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0\b/);
   setView('assets');
+  assert.equal(pageRequest.signal.aborted,true);
+  assert.equal(context.detailAbort.signal.aborted,true);
   assert.equal(classes.size,0);
 });
 
@@ -569,4 +572,111 @@ test('polling removes an untimed opinion link whose public reference disappeared
   pending.shift().resolve(fresh);
   await check;
   assert.equal(workspace.isConnected,false);
+});
+
+test('catalog refresh never replaces a shared scene with the first asset',async()=>{
+  const opened=[],requests=[],groups=[{variant_id:'variant',source_namespace:'sample',runs:10}];
+  const control={setAttribute(){},removeAttribute(){},value:'',open:false};
+  const context={
+    view:'shared',loading:0,refreshTicket:0,indexReady:false,activeAsset:null,active:null,runGroups:[],protectedVariants:new Set(),
+    $:selector=>selector==='#search'?{value:''}:control,request:async path=>{requests.push(path);return {groups,assets:[],target:{variant_id:'variant'}};},
+    optionFilter(){},renderStats(){},renderList(){},showEmpty(){},
+    showAsset:(...args)=>opened.push(args),notice:message=>assert.fail(message),
+  };
+  const refresh=loadFunction('refresh',context);
+  await refresh();
+  assert.deepEqual(opened,[]);
+  assert.equal(context.runGroups[0],groups[0]);
+  context.view='assets';
+  await refresh();
+  assert.deepEqual(opened,[]);
+  assert.deepEqual(requests,['/api/asset-index','/api/asset-index']);
+  context.active='first';
+  await refresh();
+  assert.deepEqual(opened,[['variant','first']]);
+});
+
+test('team evidence keeps timestamps visible and removable across tests and collapsed files',()=>{
+  const node=(tag,text,cls)=>{
+    const el=mockNode(tag,cls,text);
+    el.dataset={};
+    if(tag==='select')el.options=el.children;
+    if(tag==='input')Object.defineProperty(el,'valueAsNumber',{get:()=>Number(el.value)});
+    return el;
+  };
+  const pickerFor=loadFunction('teamEvidencePicker',{
+    node,ui:node,userText:node,option:(label,value)=>Object.assign(node('option',label),{value}),
+    button:(text,invoke)=>Object.assign(node('button',text),{invoke}),
+    attribute(){},setText:(el,text)=>{el.text=text;},m:t,join:(...parts)=>parts.join(''),
+    testLabel,conditionText:run=>run.condition,
+  });
+  const runs=['drop','settle'].map(test_type=>({
+    test_type,condition:'base',seed:0,artifacts:[{artifact_id:test_type,filename:'clip.mp4',channel:'video'}],
+  }));
+  const draft={evidence_ids:['drop'],evidence_points:[{artifact_id:'drop',seconds:0}]};
+  const controls=pickerFor(runs,draft),{picker,selected,filter}=controls;
+  controls.update('fail');
+  const [title,,list]=picker.children,[drop,settle]=picker.querySelectorAll('input');
+  const [clip,next]=selected.querySelectorAll('input');
+  const snapshot=()=>JSON.parse(JSON.stringify(controls.read()));
+  assert.ok(!picker.open);
+  assert.match(title.text,/2개 중 1개/);
+  assert.equal(clip.disabled,false);
+  assert.equal(next.disabled,true);
+  assert.deepEqual(snapshot(),draft);
+  controls.reveal();
+  assert.ok(picker.open&&title.focused);
+  filter.value='settle';filter.onchange();
+  assert.deepEqual(list.children.map(el=>el.hidden),[true,false]);
+  assert.deepEqual(snapshot(),draft);
+  settle.checked=true;controls.update('fail');
+  next.value='0.125';picker.open=false;
+  assert.deepEqual(snapshot().evidence_points,[...draft.evidence_points,{artifact_id:'settle',seconds:0.125}]);
+  drop.click=()=>{drop.checked=false;controls.update('fail');};
+  selected.querySelector=()=>null;
+  selected.querySelectorAll('button')[0].invoke();
+  assert.equal(clip.disabled,true);
+  assert.equal(selected.children[0].hidden,true);
+  assert.deepEqual(snapshot(),{evidence_ids:['settle'],evidence_points:[{artifact_id:'settle',seconds:0.125}]});
+});
+
+test('the metrics table mounts every row and keeps zero, invalid and text readings distinct',()=>{
+  const node=(tag,text,cls)=>mockNode(tag,cls,text);
+  const render=loadFunction('metricsTable',{node,ui:node,m:key=>key,attribute(){}});
+  const table=render({metrics:[
+    {metric_name:'start',metric_value:0,unit:'m',raw_value:'0.0',raw_unit:'mm',valid:true},
+    {metric_name:'gap',metric_value:null,unit:'m',raw_value:'',raw_unit:'mm',valid:false,invalid_reason:'source_missing_or_undefined'},
+    {metric_name:'joint',metric_text:'rail',unit:'1',raw_value:'rail',valid:true},
+    {metric_name:'empty',metric_value:null,metric_text:null,valid:true},
+  ]});
+  const body=table.querySelectorAll('tbody')[0];
+  const content=el=>el.text??el.children.map(content).join('');
+  assert.deepEqual(body.children.map(row=>row.children.map(content)),[
+    ['start','0 m','0.0 mm','유효'],['gap','—','—','미측정'],
+    ['joint','rail','rail','유효'],['empty','—','—','미측정'],
+  ]);
+});
+
+test('review queues explain disabled states without revealing a different reviewer’s assignment',()=>{
+  const mine=mockNode('button'),shared=mockNode('button'),note=mockNode('p');
+  const session={enabled:false,reviewers:[]};
+  const context={session,myQueue:{rounds:[]},sharedAvailable:false,reviewAccess:{mine:'unassigned',shared:'locked'},
+    $:s=>s==='#review-access'?note:s.includes('mine')?mine:shared,m:v=>()=>v,
+    attribute(){},setText:(e,v)=>{e.text=v();}};
+  const update=loadFunction('showReviewAccess',context);
+  update();
+  assert.ok(!mine.hidden&&!shared.hidden&&mine.disabled&&shared.disabled);
+  assert.equal(note.text,'평가자별 작업이 꺼져 있습니다.');
+  Object.assign(session,{enabled:true,browser:'browser',reviewers:[{name:'Other reviewer'}]});
+  update();
+  assert.equal(note.text,'평가자를 선택하면 배정된 작업을 확인할 수 있습니다.');
+  session.writer={reviewer_id:'owner'};
+  context.myQueue.rounds=[{round_id:'private'}];
+  update();
+  assert.equal(mine.disabled,false);
+  assert.equal(shared.disabled,true);
+  assert.equal(note.text,'locked');
+  context.sharedAvailable=true;
+  update();
+  assert.ok(!shared.disabled&&note.hidden);
 });

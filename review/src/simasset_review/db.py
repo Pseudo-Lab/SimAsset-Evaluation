@@ -63,8 +63,16 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
     # An uploaded run is read from a temporary folder; keep the sender's path in the record.
     recorded = label or source
     try:
+        extra_source = None
+        if label and label.startswith('upload:'):
+            from .extra_transfer import upload_source
+            extra_source = upload_source(source, label, namespace)
         path, sha, manifest = snapshot(source, settings.state/'objects')
-        b = parse(path, sha, manifest)
+        if extra_source:
+            from .extra_bundle import parse_extra
+            b = parse_extra(path, sha, manifest, extra_source)
+        else:
+            b = parse(path, sha, manifest)
         check_batch_path(b, recorded)
     except (InvalidBundle, OSError) as e:
         diagnostic = {'code': e.code if isinstance(e, InvalidBundle) else 'file_io', 'message': str(e)}
@@ -122,15 +130,21 @@ def import_bundle(settings: Settings, source: Path, namespace: str, origin: str,
     return {'status':'imported','run_id':str(run),'metrics':len(b.metrics),'warnings':b.warnings}
 
 
-def list_runs(settings, asset='', test='', version='', origin='', offset=0):
+def list_runs(settings, asset='', test='', version='', origin='', offset=0, *, variant_id=None):
     with settings.connect() as conn:
         rows = conn.execute('''SELECT r.run_id,r.source_run_id,r.source_namespace,r.origin,r.seed,r.source_status,c.variant_id,
          r.execution_status,r.engine_version,r.imported_at,av.content_hash AS asset_version,
          r.simulator,r.repeat_index,
          CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'mujoco_run_id' END AS mujoco_run_id,
          jsonb_build_object('variant',r.raw_meta->'variant','batch',r.raw_meta->'batch',
-           'physics_dt',r.raw_meta->'physics_dt','timestep',r.raw_meta->'timestep') AS timing,
+           'physics_dt',r.raw_meta->'physics_dt','timestep',r.raw_meta->'timestep',
+           'kind',r.raw_meta->'kind',
+           'video_status',r.raw_meta->'video_status','soft_diagnostics',r.raw_meta->'soft_diagnostics') AS timing,
          a.display_name AS asset,p.test_type,p.protocol_version,c.config->>'condition' AS condition,
+         CASE WHEN p.test_type='joint' THEN jsonb_build_object(
+             'joint',c.config->'joint','side',c.config->'side','start',c.config->'start',
+             'goal',c.config->'goal','unit',c.config->'unit','motion',r.raw_meta->'joint_motion')
+         END AS joint_target,
          nullif(lower(c.config->>'common_hash'), '') AS common_hash,
          (SELECT count(*) FROM v_current_judgments j WHERE j.run_id=r.run_id) AS judgments,
          (SELECT count(*) FROM run_artifacts ar WHERE ar.run_id=r.run_id AND ar.artifact_type='video') AS videos
@@ -138,12 +152,15 @@ def list_runs(settings, asset='', test='', version='', origin='', offset=0):
          JOIN assets a USING(asset_id) JOIN test_protocols p USING(protocol_id)
          WHERE (%s='' OR a.display_name=%s) AND (%s='' OR p.test_type=%s)
           AND (%s='' OR av.content_hash=%s OR (%s='__missing__' AND av.content_hash IS NULL))
-          AND (%s='' OR r.origin=%s)
+          AND (%s='' OR r.origin=%s) AND (%s::uuid IS NULL OR c.variant_id=%s)
          ORDER BY a.display_name,r.seed,r.imported_at,r.run_id LIMIT 1000 OFFSET %s''',
-         (asset,asset,test,test,version,version,version,origin,origin,offset)).fetchall()
+         (asset,asset,test,test,version,version,version,origin,origin,variant_id,variant_id,offset)).fetchall()
         protected = protected_variant_ids(conn, {row['variant_id'] for row in rows})
         for row in rows:
-            row.update(run_context(row.pop('simulator'), row.pop('timing'), row.pop('repeat_index')))
+            if not row.get('joint_target'):
+                row.pop('joint_target', None)
+            row.update(run_context(row.pop('simulator'), row.pop('timing'), row.pop('repeat_index'),
+                                   row.get('protocol_version', '')))
             if row['variant_id'] in protected:
                 row.update(judgments=None, judgments_hidden=True)
         return rows
@@ -203,7 +220,8 @@ def get_run(settings, run_id):
           JOIN asset_variants av USING(variant_id) JOIN assets a USING(asset_id)
           JOIN test_protocols p USING(protocol_id) WHERE run_id=%s''',(run_id,)).fetchone()
         if not run: return None
-        run.update(run_context(run['simulator'], run['raw_meta'], run['repeat_index']))
+        run.update(run_context(run['simulator'], run['raw_meta'], run['repeat_index'],
+                               run.get('protocol_version', '')))
         run['derived_pose_replay'] = derived_pose_replay(run['source_manifest'])
         run['metrics'] = conn.execute('''SELECT d.metric_id,d.metric_name,d.unit,m.metric_value,m.metric_text,
           m.valid,m.invalid_reason,m.raw_value,m.raw_unit FROM run_metrics m

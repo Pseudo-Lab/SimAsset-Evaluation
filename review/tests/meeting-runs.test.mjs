@@ -28,3 +28,12 @@ test('align event IDs across unequal timestamps without making up missing phases
     [[a, b]],
   );
 });
+
+test('a missing seed, empty condition or contradictory run context cannot select an alternative',()=>{
+  const a={test_type:'drop',run_id:'a',seed:0,condition:'base',common_hash:'p',engine:'mujoco'};
+  const b={...a,run_id:'b',condition:'tilt30'};
+  for(const change of [{condition:null},{common_hash:'q'},{engine:'isaac_sim'},{variant_id:'other'}])
+    assert.deepEqual(alternatives([{...b,...change}],a),[]);
+  for(const seed of [undefined,null,'0',NaN])
+    assert.deepEqual(alternatives([{...b,seed}],{...a,seed}),[]);
+});

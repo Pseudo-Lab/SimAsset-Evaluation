@@ -7,22 +7,27 @@ let linkCohort, cohortTopic;
 import {topicGuide} from './topic.mjs';
 import {installMeetingTools} from './tools.mjs';
 import { setLanguage, t } from '../i18n.mjs';
-import {customName,pane,divider} from '../review-layout.mjs';
+import {displayName,onAliasChange,pane,divider} from '../review-layout.mjs';
 import { reasonName, useRubrics } from '../personal-review-reasons.mjs';
 import { observationCounts, linkedReasons } from '../observation-filter.mjs';
 import { checkFiles } from './side.mjs';
 import { createDecisionDrawer, togglePin, noteKey } from './discussion.mjs';
 import { teamCitations, renderDecisionMemo, renderTeamCitations, words } from './decision-evidence.mjs';
-import { $, esc, icon, fact, name as standardName } from './ui.mjs';
-import { checkedRun, namedMark, preferredRun, samePublication } from './evidence.mjs';
+import { $, esc, icon, fact, matchesAsset } from './ui.mjs';
+import { checkedRun, matchesCohort, namedMark, preferredRun, samePublication } from './evidence.mjs';
 import { chartData, displayMetrics, mergePickHeights } from './metrics.mjs';
 import { mountPlot } from './plot.mjs';
 import { player } from './player.mjs';
 import { createComparison } from './comparison.mjs';
-import { testLabel, conditionLabel } from '../view-model.mjs';
+import { publishedCondition } from '../execution-labels.mjs';
+import { testLabel, format } from '../view-model.mjs';
+import { extraKind, isExtra, extraMetrics, replayLabels, spinNotes, videoMessage } from '../extra-review.mjs';
+import { citedClipTime } from '../comparison.mjs';
+import { replayClock } from './scene-link.mjs';
+import { seekSharedScene } from '../shared-scenes.mjs';
 import { topicEvidence, mountIssueRecord, groupOpinions, highlightMemo, mountOpinionGroups, relatedSentences, uniqueTopicRun } from './opinions.mjs';
 
-const name = row => customName(row.asset)||standardName(row);
+const name = row => displayName(row.asset);
 const label = { pass: '통과', fail: '불통과', inconclusive: '보류' };
 let bridge,
   rows = [],
@@ -34,6 +39,7 @@ let bridge,
   verified,
   plot,
   pair,
+  replay,
   comparison;
 let meeting = false,
   collapsed = matchMedia('(max-width:1050px)').matches;
@@ -72,7 +78,7 @@ function rail(hide) {
 function list() {
   const q = $('query').value.trim().toLowerCase();
   const entries = rows
-    .filter((r) => (r.asset + ' ' + name(r)).toLowerCase().includes(q))
+    .filter((r) => matchesAsset(r.asset, q, name(r)))
     .sort((a, b) => order * (ratio(a) - ratio(b)));
   const progress = $('progress');
   const en = document.documentElement.lang === 'en';
@@ -93,7 +99,7 @@ function list() {
   total.title = en ? 'Published assets in this round' : '현재 회차의 공개 에셋 기준';
   progress.replaceChildren(step(-1,en?'Previous asset':'이전 에셋'),
     (position < 0 ? '–' : position + 1) + ' / ' + entries.length,step(1,en?'Next asset':'다음 에셋'));
-  $('count').textContent = entries.length + '종';
+  $('count').textContent = entries.length + words('종',' assets');
   $('list').replaceChildren(
     ...entries.map((row) => {
       const entry = control('', () => choose(row), 'entry');
@@ -104,7 +110,7 @@ function list() {
       return entry;
     })
   );
-  if (!entries.length) $('list').textContent = '일치하는 에셋이 없습니다.';
+  if (!entries.length) $('list').textContent = words('일치하는 에셋이 없습니다.', 'No matching assets.');
 }
 async function queue() {
   const all = new Map();
@@ -138,11 +144,12 @@ function resetRun() {
   comparison?.destroy();
   if (verified?.sideURL) URL.revokeObjectURL(verified.sideURL);
   pair?.destroy();
+  if (run?.replay_kind) $('stage').querySelector('video')?.pause();
   if (plot) {
     plot.disposed = true;
     plot.observer?.disconnect();
   }
-  comparison = pair = verified = plot = null;
+  comparison = pair = replay = verified = plot = null;
   $('comparison').hidden = true;
   $('single').hidden = false;
   for (const id of ['stage', 'chart', 'cues', 'resultText']) $(id).replaceChildren();
@@ -298,13 +305,14 @@ function focusTopic(group, mode, enabled) {
   }
 }
 function updatePlaybackMode() {
+  tools?.refresh();
   const menu = $('compareMenu');
   const active = crossTask ? 'cross' : comparison ? 'dual' : 'same';
   for (const id of ['same','dual','cross']) $(id).setAttribute('aria-pressed', String(id === active));
   $('same').textContent = words('동기 재생', 'Sync');
   $('same').title = words('외형과 충돌 영상을 같은 시점에 재생', 'Play visual and collision videos in sync');
   $('dual').querySelector('span').textContent = words('시점 비교', 'Compare moments');
-  $('cross').querySelector('span').textContent = words('실험 비교', 'Compare runs');
+  $('cross').querySelector('span').textContent = words('조건 비교', 'Compare conditions');
   $('dual').disabled = !pair;
   const other = pair && alternatives(shared.runs,run).length > 0;
   $('cross').disabled = !other || !verified?.cohort;
@@ -329,7 +337,7 @@ async function fetchAlternative(next,signal){
   const [detail,data,raw]=await Promise.all([json(path,signal),json(path+'/cohort',signal),
     next.artifacts.some(a=>a.channel===channel)?json(path+'/series?channel='+channel,signal).catch(()=>null):null]);
   const fresh=await bridge.read(selected,signal);
-  if(signal.aborted||data.run_id!==next.run_id)throw Error();
+  if(signal.aborted || !matchesCohort(data,next,selected.variant_id,shared.asset_hash) || isExtra(detail))throw Error();
   if(!samePublication(shared,fresh.shared)){unavailable();throw Error()}
   const checked=checkedRun(shared,fresh.shared,selected.variant_id,next,detail);
   return {...checked,id:next.run_id,run:next,data,skipped:detail.execution_status==='skipped',
@@ -419,7 +427,7 @@ function sideLoader(current, view) {
   host.after(error);
 }
 function runLabel(r) {
-  return t(testLabel(r.test_type)) + ' · ' + t(conditionLabel(r.condition));
+  return t(testLabel(r.test_type)) + ' · ' + publishedCondition(r,shared);
 }
 async function json(path, signal) {
   const response = await fetch(path, { signal, cache: 'no-store' });
@@ -437,8 +445,37 @@ function openMark(point, slot) {
   }
 }
 function highlight(time) {
-  for (const item of $('cues').querySelectorAll('button'))
+  for (const item of $('cues').querySelectorAll('button[data-seconds]'))
     item.setAttribute('aria-pressed', time != null && Math.abs(Number(item.dataset.seconds) - time) < 0.00051);
+}
+// Extra runs have a single replay. Its clock must never drive the physics trace.
+function renderReplay(detail, seconds) {
+  const stage = $('stage');
+  if (!verified.v) {
+    stage.textContent = t(videoMessage(detail));
+    return;
+  }
+  const group = document.createElement('div');
+  group.className = 'stage single';
+  const frame = document.createElement('figure');
+  const video = document.createElement('video');
+  const caption = document.createElement('figcaption');
+  caption.textContent = t(replayLabels[detail.replay_kind]);
+  video.setAttribute('aria-label', caption.textContent);
+  video.controls = video.playsInline = true;
+  video.preload = 'auto';
+  replay = replayClock(video);
+  const message = document.createElement('p');
+  message.className = 'minor';
+  video.onloadedmetadata = () => {
+    if (seekSharedScene(video, seconds) === 'unavailable')
+      message.textContent = t('기록 시점이 이 영상 범위를 벗어납니다. 영상은 시작 위치에서 열립니다.');
+  };
+  video.onerror = () => { message.textContent = t('영상을 재생하지 못했습니다. 원본 영상을 확인해주세요.'); };
+  video.src = '/api/artifacts/' + encodeURIComponent(verified.v);
+  frame.append(video, caption);
+  group.append(frame);
+  stage.replaceChildren(group, message);
 }
 function renderMedia(teamPoint) {
   const { v, c, marks } = verified;
@@ -464,17 +501,18 @@ function renderMedia(teamPoint) {
     $('cues').append(item);
   }
   for (const mark of marks) {
-    const kind = mark.files.map((file) => (file.id === v ? '외형' : '충돌')).join(' · ');
+    const kind = mark.files.map((file) => t(file.id === v ? '외형' : '충돌 형상')).join(' · ');
     const authors = [...new Set(mark.files.flatMap(file => file.authors ?? []))].join(', ');
-    const item = control((authors ? authors + ' · ' : '') + kind + ' ' + mark.seconds.toFixed(3) + '초', () => openMark(mark));
+    const item = control((authors ? authors + ' · ' : '') + kind + ' ' + mark.seconds.toFixed(3) + words('초',' s'), () => openMark(mark));
     item.dataset.seconds = mark.seconds;
     $('cues').append(item);
   }
-  highlight(teamPoint ? null : marks[0]?.seconds);
+  highlight(teamPoint ? teamPoint.seconds : marks[0]?.seconds);
 }
 async function select(next, teamPoint, resumeCross) {
   resetRun();
   run = next;
+  $('same').hidden = $('compareMenu').hidden = isExtra(next);
   const task = (runTask = new AbortController());
   $('center').scrollTop = 0;
   $('runs').value = run.run_id;
@@ -486,7 +524,9 @@ async function select(next, teamPoint, resumeCross) {
   try {
     const detail = await json(path, task.signal);
     if (task.signal.aborted) return;
-    const channel = ['pick', 'probe'].includes(next.test_type) ? next.test_type : 'asset';
+    const extra = extraKind(detail);
+    const channel = ['surface', 'volume'].includes(extra) ? 'soft' :
+      ['pick', 'probe'].includes(next.test_type) ? next.test_type : 'asset';
     let rawSeries, series = null,
       seriesError = false;
     if (detail.execution_status === 'completed' && next.artifacts.some((a) => a.channel === channel)) {
@@ -523,8 +563,9 @@ async function select(next, teamPoint, resumeCross) {
     canRecord = !!fresh.canRecord;
     verified = checkedRun(shared, fresh.shared, selected.variant_id, next, detail);
     if(verified)verified.events=runEvents(next.test_type,rawSeries,detail.metrics);
-    json(path + '/cohort', task.signal).then(data => {
-      if (task.signal.aborted || data.run_id !== next.run_id) return;
+    if (!isExtra(detail)) json(path + '/cohort', task.signal).then(data => {
+      if (task.signal.aborted) return;
+      if (!matchesCohort(data,next,selected.variant_id,shared.asset_hash)) throw Error();
       physicsInfo($('physics'),[{label:runLabel(next),data}]);
       if(verified){
         verified.cohort=data;
@@ -544,25 +585,33 @@ async function select(next, teamPoint, resumeCross) {
         (detail.status_reason ? ' · ' + detail.status_reason : '');
       return;
     }
-    plot = { test: next.test_type, time: teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0 };
+    const seriesPoint = Number.isFinite(teamPoint?.seconds) && next.artifacts.some(a => a.channel === 'soft' && a.artifact_id === teamPoint.artifact_id);
+    plot = { test: next.test_type,
+      time: extra ? (seriesPoint ? teamPoint.seconds : 0) : teamPoint ? teamPoint.seconds ?? 0 : verified.marks[0]?.seconds ?? 0,
+      seriesMark: seriesPoint ? teamPoint.seconds : null };
     if (series) mountPlot(plot, series);
     else
       $('chart').textContent = seriesError
-        ? '시계열을 불러오지 못했습니다.'
-        : '이 실행에는 기록된 시계열이 없습니다.';
-    const metrics = displayMetrics(next.test_type, detail.metrics);
+        ? words('시계열을 불러오지 못했습니다.', 'Could not load the time series.')
+        : extra && detail.config?.extra_manifest ? t('원본 기록은 MinIO에 보관됩니다.')
+        : extra === 'parts' ? t('부품별 자세는 상세 자료의 poses.npz에 있습니다.')
+        : t(extra ? '물리 단계별 연체 시계열이 기록되지 않았습니다.' : '시계열이 기록되지 않았습니다.');
+    const metrics = extra
+      ? extraMetrics(detail).map(m => ({...m, title: t(m.label), value: m.value === null ? null : format(m.value,6)}))
+      : displayMetrics(next.test_type, detail.metrics);
     const get = (k) => metrics.find((m) => m.key === k)?.value;
     const status = get('success');
     const phase = get('fail_phase');
-    const result = [
-      status === 1 ? '파지 성공' : status === 0 ? '파지 실패' : '',
+    const result = extra ? t(({diverged:'발산', unsettled:'미정지'})[detail.source_status] ?? '실행 완료') : [
+      status === 1 ? words('파지 성공','Grasp succeeded') : status === 0 ? words('파지 실패','Grasp failed') : '',
       get('fail_code'),
-      phase === 'lift' ? '들어 올리기' : phase,
+      phase === 'lift' ? words('들어 올리기','Lift') : phase,
     ]
-      .filter(Boolean)
+      .filter(value => value != null && value !== '')
       .join(' · ');
+    for (const [key, params] of spinNotes(detail)) $('chart').append(' ', t(key, params));
     $('resultText').textContent = result;
-    $('resultText').className = status === 0 ? 'failed' : '';
+    $('resultText').className = status === 0 || detail.source_status === 'diverged' ? 'failed' : '';
     const facts = document.createElement('div');
     facts.className = 'metric-strip';
     if (result) {
@@ -578,8 +627,8 @@ async function select(next, teamPoint, resumeCross) {
       facts.insertAdjacentHTML(
         'beforeend',
         fact(
-          m.title,
-          m.value == null ? '미산출' : word ? word + ' (' + m.value + ')' : m.value + ' ' + m.unit
+          t(m.title),
+          m.value == null ? t('미측정') : word ? t(word) + ' (' + m.value + ')' : m.value + ' ' + m.unit
         )
       );
     }
@@ -587,7 +636,9 @@ async function select(next, teamPoint, resumeCross) {
     verified.teamMarks = teamCitations(shared,decision,runLabel)
       .filter(({point,run:r}) => r.run_id===run.run_id && point.channel==='video' && Number.isFinite(point.seconds))
       .map(({point}) => ({...point,run_id:run.run_id,author:decision.reviewer}));
-    renderMedia(teamPoint);
+    if (extra) {
+      renderReplay(detail, teamPoint ? citedClipTime(teamPoint,verified.v) : verified.marks[0]?.seconds);
+    } else renderMedia(teamPoint);
     renderOpinions();
   } catch {
     if (task.signal.aborted) return;
@@ -651,7 +702,10 @@ function opinion(item, topic) {
     if (compact) measure();
   }
   const {runs:cited,points,reasons:scopedReasons} = topicEvidence(item,topic,shared.runs);
-  const scenes = points.filter((point) => namedMark(shared, item, point));
+  const scenes = points.filter((point) => namedMark(shared, item, point) ||
+    (Number.isFinite(point.seconds) && shared.runs.some(r => r.run_id === point.run_id &&
+      r.artifacts.some(a => a.artifact_id === point.artifact_id && a.channel === 'soft' &&
+        a.references.some(ref => ref.seconds === point.seconds)))));
   if (!item.memo?.trim() && scenes.length) {
     row.querySelector('p').textContent = words('근거 장면 ' + scenes.length + '개', 'Scenes ' + scenes.length);
   }
@@ -665,11 +719,13 @@ function opinion(item, topic) {
 
   for (const r of shared.runs) {
     if (!cited.includes(r) && (topic || !scopedReasons.includes(r.test_type + ':' + r.condition))) continue;
-    const heading = [t(testLabel(r.test_type)), t(conditionLabel(r.condition)), t('시드 {seed}', { seed: r.seed })];
+    const heading = [t(testLabel(r.test_type)), publishedCondition(r,shared), t('시드 {seed}', { seed: r.seed })];
     const marks = scenes.filter((point) => point.run_id === r.run_id);
     if (r === run && marks.length && pair) continue;
     for (const point of marks.length ? marks : [undefined]) {
-      const stamp = point ? ' · ' + point.seconds + words('초',' s') : '';
+      const file = point && r.artifacts.find(a => a.artifact_id === point.artifact_id);
+      const stamp = point ? ' · ' + (file?.channel === 'soft' ? t('연체 시계열') + ' ' : '') +
+        point.seconds + words('초',' s') : '';
       const b = control(heading.join(' · ') + stamp + ' ›', () => select(r,point));
       b.setAttribute('aria-pressed', run === r);
       links.append(b);
@@ -748,7 +804,8 @@ function renderOpinions() {
     '<div class="summary-top"><div class="line"><h2>' + words('에셋 전체 판정','Asset verdict') + '</h2><span id="decision"></span></div><div class="vote-line"></div><div class="bar"></div></div>' +
     '<div class="read-switch"><div class="tabs"></div><select aria-label="의견 필터" id="opFilter"></select></div>' +
     '<div id="opinionList"></div>';
-  $('decision').textContent = decision ? '팀 ' + label[decision.outcome] : '팀 미확정';
+  $('decision').textContent = decision
+    ? words('팀 ', 'Team · ') + t(label[decision.outcome]) : words('팀 미확정','Undecided');
   const notes = (shared.opinions ?? []).filter(o => o.memo?.trim()).length;
   if (shared.opinions?.length && ['all','pins'].includes(panel)) {
     const toggle = control('', () => {
@@ -776,10 +833,10 @@ function renderOpinions() {
     ['fail', 'red'],
     ['inconclusive', 'amber'],
   ]) {
-    const n = Number(votes[code] ?? 0);
+    const n = Number.isInteger(votes[code]) && votes[code] >= 0 ? votes[code] : null;
     host
       .querySelector('.vote-line')
-      .insertAdjacentHTML('beforeend', '<span>' + t(label[code]) + ' <b>' + n + '</b></span>');
+      .insertAdjacentHTML('beforeend', '<span>' + t(label[code]) + ' <b>' + (n ?? '—') + '</b></span>');
     if (n)
       host
         .querySelector('.bar')
@@ -910,9 +967,18 @@ function renderOpinions() {
     }
     renderTeamCitations(box, shared, decision, runLabel, select);
     for (const reason of shared.reasons) {
-      const r = shared.runs.find((r) => r.test_type + ':' + r.condition === reason.reason);
-      if (r) box.append(control(runLabel(r) + ' · ' + reason.count + '명', () => select(r), 'reason'));
-      else box.insertAdjacentHTML('beforeend', fact(reasonName(reason.reason) ?? reason.reason, reason.count + '명'));
+      const targets = shared.runs.filter(r => r.test_type + ':' + r.condition === reason.reason);
+      const count = reason.count + words('명',' reviewers');
+      if (targets.length === 1) {
+        const [r] = targets;
+        box.append(control(runLabel(r) + ' · ' + count, () => select(r), 'reason'));
+      } else {
+        // A condition-level reason carries no seed. Let the reviewer choose explicitly.
+        const title = targets.length ? runLabel(targets[0]) : reasonName(reason.reason) ?? reason.reason;
+        box.insertAdjacentHTML('beforeend', fact(title, count));
+        for (const r of targets) box.append(control(
+          t('시드 {seed}', {seed:r.seed}) + ' · ' + r.run_id.slice(0,8), () => select(r), 'reason'));
+      }
     }
     box.insertAdjacentHTML(
       'beforeend',
@@ -977,9 +1043,13 @@ window.startDesk = (options) => {
   $('collapse').innerHTML = icon('rail');
   $('collapse').onclick = $('shade').onclick = () => rail(true);
   $('query').oninput = list;
+  onAliasChange(() => {
+    list();
+    if (selected) $('heading').querySelector('h1').textContent = name(selected);
+  });
   $('order').onclick = () => {
     order *= -1;
-    $('order').textContent = '불통과 / 제출 ' + (order === 1 ? '↑' : '↓');
+    $('order').textContent = words('불통과 / 제출 ', 'Rejected / submitted ') + (order === 1 ? '↑' : '↓');
     list();
   };
   $('exit').onclick = options.close;
@@ -995,7 +1065,12 @@ window.startDesk = (options) => {
   mode.title = mode.ariaLabel = words('보기 방식','View mode');
   if (options.lang === 'en') {
     ['Basic','Meeting','Present'].forEach((text,i) => mode.options[i].text = text);
-    ['Review','Cases','Operations'].forEach((text,i) => document.querySelectorAll('header nav a')[i].textContent = text);
+    for (const link of document.querySelectorAll('header nav a:not([data-theme-link])'))
+      link.textContent = t(link.textContent);
+    $('query').placeholder = $('query').ariaLabel = 'Search assets';
+    $('rail').querySelector('h2').textContent = 'Review list';
+    $('rail').querySelector('.order span').textContent = 'Published';
+    $('order').textContent = 'Rejected / submitted ↑';
   }
   mode.onchange = () => {
     const value = mode.value;
@@ -1032,7 +1107,8 @@ window.startDesk = (options) => {
           dual: !!comparison,
           cross: snapshotRuns?.(),
           topic: opinionGroups.get(shared),
-          point: !crossTask && !comparison && pair?.ready() ? {seconds: pair.time(), artifact_id: verified.v} : null,
+          point: !crossTask && !comparison && (pair ?? replay)?.ready()
+            ? {seconds: (pair ?? replay).time(), artifact_id: verified.v} : null,
           times: comparison?.getTimes() ?? [],
           ids: pins.map((o) => o.reviewer_id).filter(Boolean),
         };
@@ -1047,7 +1123,7 @@ window.startDesk = (options) => {
   window.addEventListener('focus', recheck);
   tools = installMeetingTools({
     bridge, choose, select, setMeeting,
-    state: () => ({rows,selected,shared,run,pair,comparison:comparison||crossTask,meeting,verified}),
+    state: () => ({rows,selected,shared,run,clock:pair ?? replay,comparison:comparison||crossTask,meeting}),
   });
   choose(options.row).then(() => tools.start(options.scene));
   queue().catch(() => {

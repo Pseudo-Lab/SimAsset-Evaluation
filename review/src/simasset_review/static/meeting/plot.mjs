@@ -1,4 +1,6 @@
 import { $, esc } from './ui.mjs';
+import { softFields } from '../extra-review.mjs';
+import { t } from '../i18n.mjs';
 import { tracePath } from './metrics.mjs';
 import { words } from './decision-evidence.mjs';
 import { evidenceOffsets, sampleLabel } from './sample-summary.mjs';
@@ -13,14 +15,14 @@ export const metricName = (key) =>
     ball_z_mm: words('공 높이', 'Ball height'),
     z: words('물체 질량중심 높이', 'Object center height'),
     max_pen: words('최대 관통', 'Max penetration'),
-  })[key] ?? key;
+  })[key] ?? t(softFields[key]?.title ?? key);
 
 export function metricCues(series, indices) {
   const cues = [];
   for (const index of indices) {
     const key = series.columns[index],
       unit = series.units[index];
-    if (series.units[0] !== 's' || !['mm', 'count'].includes(unit)) continue;
+    if (series.units[0] !== 's' || (!['mm', 'count'].includes(unit) && !(key in softFields && unit === softFields[key].unit))) continue;
     let low, high;
     for (const row of series.values) {
       if (!Number.isFinite(row[index]) || !Number.isFinite(row[0]) || row[0] < 0) continue;

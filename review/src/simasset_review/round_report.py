@@ -50,7 +50,7 @@ class Artifact(BaseModel):
     artifact_id: UUID
     filename: Nonempty
     artifact_type: Nonempty
-    channel: Literal['video', 'asset', 'probe', 'pick'] | None
+    channel: Literal['video', 'asset', 'probe', 'pick', 'soft'] | None
     cited: Count
     references: list[Reference]
 

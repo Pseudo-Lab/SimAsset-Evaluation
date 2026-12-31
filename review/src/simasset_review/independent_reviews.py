@@ -1,5 +1,6 @@
 """Round administration and private append-only asset assessments."""
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import ArtifactIntegrityError, recheck_verified_artifacts, verify_frozen_artifacts
 from .bundle import uid
 from .reviewers import InvalidSession, enabled
+from .run_context import extra_context
 from .rubrics import OTHER_REASON, round_rubrics
 
 ROUND_ID_PATTERN = r'^[a-z0-9][a-z0-9_-]{0,63}$'
@@ -144,35 +146,73 @@ def guard_legacy_judgments(conn, variant_id):
 
 def frozen_runs(conn, variant_id, namespaces, run_ids):
     """The exact imported results and artifact hashes that constitute the assignment."""
-    runs = conn.execute('''SELECT r.run_id::text, r.source_run_id, r.source_namespace,
+    if isinstance(variant_id, str):
+        variant_id = UUID(variant_id)
+    return frozen_batch(conn, [variant_id], namespaces, run_ids)[variant_id]
+
+
+def frozen_batch(conn, variants, namespaces, run_ids, *, file_index=None):
+    # Resolve metadata for a bounded queue page together, retaining each file's identity.
+    # Binary UUID arrays need a consistent type even for string IDs from manifests.
+    run_ids = [v if isinstance(v, UUID) else UUID(v) for v in run_ids]
+    grouped = {key: [] for key in variants}
+    runs = conn.execute('''SELECT c.variant_id, r.run_id::text, r.source_run_id, r.source_namespace,
            r.seed, r.bundle_sha256, r.source_status, r.execution_status, r.harness_commit,
            p.test_type, p.protocol_version, c.config_sha256, c.config->>'condition' AS condition,
            c.config->>'common_version' AS common_version,
            nullif(lower(c.config->>'common_hash'), '') AS common_hash,
-           CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'batch' END AS isaac_batch
+           CASE WHEN r.simulator='Isaac Sim' THEN r.raw_meta->>'batch' END AS isaac_batch,
+           r.raw_meta->>'video_status' AS video_status, c.config->>'kind' AS extra_kind
         FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
-        WHERE c.variant_id=%s AND r.source_namespace=ANY(%s) AND r.run_id=ANY(%s)
+        WHERE c.variant_id=ANY(%s) AND r.source_namespace=ANY(%s) AND r.run_id=ANY(%b)
         ORDER BY p.test_type, condition, r.seed, r.run_id''',
-        (variant_id, list(namespaces), run_ids)).fetchall()
-    artifacts = conn.execute('''SELECT run_id::text, artifact_id::text, filename, artifact_type, sha256
-        FROM run_artifacts WHERE run_id=ANY(%s) ORDER BY run_id, filename''', (run_ids,)).fetchall()
+        (list(variants), list(namespaces), run_ids)).fetchall()
+    # A queue page already reads every file's metadata. Keep storage paths
+    # outside the frozen payload and avoid a separate lookup per asset.
+    location = ', storage_uri' if file_index is not None else ''
+    artifacts = conn.execute(f'''SELECT run_id::text, artifact_id::text, filename, artifact_type, sha256{location}
+        FROM run_artifacts WHERE run_id=ANY(%b) ORDER BY run_id, filename''', (run_ids,)).fetchall()
+    bundles = {run['run_id']: run['bundle_sha256'] for run in runs}
     by_run = {run['run_id']: [] for run in runs}
     for artifact in artifacts:
         if artifact['run_id'] in by_run:
+            if file_index is not None:
+                uri = artifact.pop('storage_uri')
+                file_index[artifact['artifact_id']] = {**artifact, 'storage_uri': uri,
+                                                      'bundle_sha256': bundles[artifact['run_id']]}
             by_run[artifact['run_id']].append(artifact)
     for run in runs:
         # Do not alter snapshots already frozen for legacy rounds.
         if not run['isaac_batch']:
             del run['isaac_batch']
+        kind, video = run.pop('extra_kind', None), run.pop('video_status', None)
+        if run['protocol_version'].startswith('isaac-extra-'):
+            run.update(extra_context(kind, video))
         run['artifacts'] = by_run[run['run_id']]
-    return runs
+        grouped[run.pop('variant_id')].append(run)
+    return grouped
+
+
+def queue_metadata(conn, targets):
+    variants = {t['variant_id'] for t in targets}
+    ids = {UUID(run['run_id']) for t in targets for run in t['runs']}
+    batches = {ns for t in targets for ns in frozen_namespaces(t)}
+    versions = {r['variant_id']: r['content_hash'] for r in conn.execute(
+        'SELECT variant_id,content_hash FROM asset_variants WHERE variant_id=ANY(%s)', (list(variants),))}
+    files = {}
+    grouped = frozen_batch(conn, variants, batches, list(ids), file_index=files)
+    return versions, grouped, files
+
+
+def frozen_namespaces(target):
+    return {run.get('source_namespace') for run in target['runs']} - {None} or {target['source_namespace']}
 
 
 def check_common_protocol(runs):
     # Equal missing fields preserve legacy batches. Compare recorded fields
     # and their presence across every run pinned to the same file.
     stamps = {((run.get('common_version') or '').strip(), (run.get('common_hash') or '').strip().lower(),
-               run.get('isaac_batch'))
+               run.get('isaac_batch'), run.get('extra_kind'))
               for run in runs}
     if len(stamps) > 1:
         raise MixedCommonProtocol('공통규약 기록이 섞여 있습니다. 같은 규약의 근거로 새 회차를 배정해주세요.')
@@ -242,7 +282,9 @@ def round_candidates(settings, namespaces):
                jsonb_agg(jsonb_build_object('run_id',r.run_id,'test',p.test_type,'seed',r.seed,
                    'condition',c.config->>'condition','common_version',c.config->>'common_version',
                    'common_hash',c.config->>'common_hash') ||
-                   CASE WHEN r.simulator='Isaac Sim' THEN jsonb_build_object('isaac_batch',r.raw_meta->>'batch')
+                   CASE WHEN starts_with(p.protocol_version,'isaac-extra-') THEN
+                          jsonb_build_object('extra_kind',c.config->>'kind','video_status',r.raw_meta->>'video_status')
+                        WHEN r.simulator='Isaac Sim' THEN jsonb_build_object('isaac_batch',r.raw_meta->>'batch')
                         ELSE '{}'::jsonb END ORDER BY p.test_type,r.seed,r.run_id) AS runs
             FROM test_runs r JOIN test_cases c USING(case_id) JOIN test_protocols p USING(protocol_id)
             JOIN asset_variants v USING(variant_id) JOIN assets a USING(asset_id)
@@ -331,37 +373,71 @@ def assigned(conn, variant_id, round_id, reviewer_id):
         (round_id, variant_id, reviewer_id)).fetchone() is not None
 
 
-def read_my_review_queue(settings, selection):
+def read_my_review_queue(settings, selection, *, include_shared=False):
     """Return all open rounds assigned to this reviewer in one read."""
     with settings.connect() as conn:
         if not enabled(conn):
             raise InvalidSession
         reviewer = selection.check(conn)['reviewer_id']
-        if not has_round_schema(conn):
-            return {'rounds': []}
-        rows = conn.execute('''SELECT a.round_id, r.source_namespace, r.rubric_version,
-                   a.variant_id, asset.display_name AS asset, t.asset_hash,
-                   EXISTS (SELECT 1 FROM personal_asset_reviews p
-                           WHERE p.round_id=a.round_id AND p.variant_id=a.variant_id
-                             AND p.reviewer_id=a.reviewer_id) AS submitted
-            FROM asset_review_assignments a
-            JOIN asset_review_rounds r USING(round_id)
-            JOIN asset_review_targets t USING(round_id, variant_id)
-            JOIN asset_variants v USING(variant_id)
-            JOIN assets asset USING(asset_id)
-            WHERE a.reviewer_id=%s AND r.closed_at IS NULL
-            ORDER BY r.opened_at DESC, a.round_id, asset.display_name, t.asset_hash, a.variant_id''',
-            (reviewer,)).fetchall()
-        rounds = {}
-        for row in rows:
-            round_id = row.pop('round_id')
-            namespace = row.pop('source_namespace')
-            rubric = row.pop('rubric_version')
-            round_info = rounds.setdefault(round_id, {
-                'round_id': round_id, 'source_namespace': namespace, 'rubric_version': rubric, 'files': [],
-            })
-            round_info['files'].append(row)
-        return {'rounds': list(rounds.values())}
+        return assigned_queues(conn, reviewer, include_shared=include_shared)
+
+
+def assigned_queues(conn, reviewer, *, include_shared):
+    """Use the reviewer authenticated within this transaction."""
+    if not has_round_schema(conn):
+        return {'rounds': [], **({'shared_available': False} if include_shared else {})}
+    rows = conn.execute('''SELECT a.round_id, r.source_namespace, r.rubric_version,
+               a.variant_id, asset.display_name AS asset, t.asset_hash,
+               EXISTS (SELECT 1 FROM personal_asset_reviews p
+                       WHERE p.round_id=a.round_id AND p.variant_id=a.variant_id
+                         AND p.reviewer_id=a.reviewer_id) AS submitted
+        FROM asset_review_assignments a
+        JOIN asset_review_rounds r USING(round_id)
+        JOIN asset_review_targets t USING(round_id, variant_id)
+        JOIN asset_variants v USING(variant_id)
+        JOIN assets asset USING(asset_id)
+        WHERE a.reviewer_id=%s AND r.closed_at IS NULL
+        ORDER BY r.opened_at DESC, a.round_id, asset.display_name, t.asset_hash, a.variant_id''',
+        (reviewer,)).fetchall()
+    rounds = {}
+    for row in rows:
+        round_id = row.pop('round_id')
+        namespace = row.pop('source_namespace')
+        rubric = row.pop('rubric_version')
+        round_info = rounds.setdefault(round_id, {
+            'round_id': round_id, 'source_namespace': namespace, 'rubric_version': rubric, 'files': [],
+        })
+        round_info['files'].append(row)
+    result = {'rounds': list(rounds.values())}
+    if include_shared:
+        result['shared_available'] = shared_available(conn, reviewer)
+    return result
+
+
+def attach_joint_labels(conn, cases):
+    """Enrich response copies only. Keep the serialized assignment and integrity checks unchanged."""
+    joints = {}
+    for target, display in cases:
+        fixed = {r['run_id']: r for r in target['runs'] if r['test_type'] == 'joint'}
+        for run in display.get('runs', ()):
+            if run['run_id'] in fixed:
+                joints.setdefault(run['run_id'], []).append((target, fixed[run['run_id']], run))
+    if not joints:
+        return
+    for row in conn.execute("""SELECT r.run_id::text, c.variant_id, v.content_hash, c.config_sha256,
+            r.bundle_sha256, r.raw_meta->>'usd_sha256' AS usd_hash,
+            jsonb_build_object('joint',c.config->'joint','side',c.config->'side','start',c.config->'start',
+                'goal',c.config->'goal','unit',c.config->'unit','motion',r.raw_meta->'joint_motion') AS joint_target
+        FROM test_runs r JOIN test_cases c USING(case_id) JOIN asset_variants v USING(variant_id)
+        JOIN test_protocols p USING(protocol_id) WHERE p.test_type='joint' AND r.run_id=ANY(%s)""",
+                            ([UUID(key) for key in joints],)):
+        for target, frozen, run in joints[row['run_id']]:
+            if (str(row['variant_id']) == str(target['variant_id'])
+                    and row['content_hash'] == target['asset_hash']
+                    and row['usd_hash'] in (None, target['asset_hash'])
+                    and row['config_sha256'] == frozen['config_sha256']
+                    and row['bundle_sha256'] == frozen['bundle_sha256']):
+                run.update(asset_version=target['asset_hash'], joint_target=row['joint_target'])
 
 
 def read_personal_review(settings, variant_id, selection, round_id=None):
@@ -389,22 +465,32 @@ def read_personal_review(settings, variant_id, selection, round_id=None):
                        coalesce(to_jsonb(p)->'reason_evidence', '[]') AS reason_evidence, supersedes_review_id, submitted_at
                     FROM personal_asset_reviews p WHERE round_id=%s AND variant_id=%s AND reviewer_id=%s
                     ORDER BY revision DESC''', (info['round_id'], variant_id, reviewer)).fetchall()
-                assignment = {**info, 'history': history, 'rubrics': round_rubrics(conn, info['rubric_version'])}
+                assignment = {**info, 'runs': [dict(run) for run in info['runs']],
+                              'history': history, 'rubrics': round_rubrics(conn, info['rubric_version'])}
+                attach_joint_labels(conn, [({**info, 'variant_id': variant_id}, assignment)])
         if round_id and not assignment:
             raise ReviewUnavailable
         return {'active': bool(active), 'assignment': assignment}
 
 
-def check_frozen_run_metadata(conn, variant_id, target):
+def check_frozen_run_metadata(conn, variant_id, target, preloaded=None):
     """Require a single common-protocol stamp and unchanged frozen metadata."""
     runs = target['runs']
     check_common_protocol(runs)
-    variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
-                           (variant_id,)).fetchone()
-    # Each pinned run records its own batch, so rounds over several batches check the same way.
-    batches = {run.get('source_namespace') for run in runs} - {None} or {target['source_namespace']}
-    current = frozen_runs(conn, variant_id, batches, [UUID(run['run_id']) for run in runs])
-    if not variant or variant['content_hash'] != target['asset_hash'] or current != runs:
+    batches = frozen_namespaces(target)
+    if preloaded is None:
+        variant = conn.execute('SELECT content_hash FROM asset_variants WHERE variant_id=%s',
+                               (variant_id,)).fetchone()
+        same_version = variant and variant['content_hash'] == target['asset_hash']
+        current = frozen_runs(conn, variant_id, batches, [UUID(run['run_id']) for run in runs])
+    else:
+        versions, grouped, _ = preloaded
+        same_version = variant_id in versions and versions[variant_id] == target['asset_hash']
+        # One page may include different rounds for the same variant.
+        ids = {run['run_id'] for run in runs}
+        current = [run for run in grouped[variant_id]
+                   if run['run_id'] in ids and run['source_namespace'] in batches]
+    if not same_version or current != runs:
         raise ArtifactIntegrityError('고정된 근거가 변경되었거나 누락되었습니다. 회차를 확인해주세요.')
 
 
@@ -417,13 +503,15 @@ SHARED_TARGETS = """FROM asset_review_targets t JOIN asset_review_rounds r USING
         SELECT 1 FROM asset_review_targets newer JOIN asset_review_rounds open_round USING(round_id)
         WHERE newer.variant_id=t.variant_id AND newer.round_id<>t.round_id AND open_round.closed_at IS NULL)"""
 SHARED_FIELDS = """t.variant_id,t.round_id,r.source_namespace,r.rubric_version,r.closed_at,
-    r.publication_held,t.asset_hash,t.runs,p.review_ids,asset.display_name AS asset"""
+    r.publication_held,t.asset_hash,p.review_ids,asset.display_name AS asset,
+    t.tableoid AS target_table,t.xmin::text AS target_xid,t.ctid::text AS target_slot"""
 
 
-def check_shared_evidence(conn, settings, target, *, cached, recheck=False):
+def check_shared_evidence(conn, settings, target, *, cached, recheck=False, preloaded=None):
     try:
-        check_frozen_run_metadata(conn, target['variant_id'], target)
-        files = verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=cached)
+        check_frozen_run_metadata(conn, target['variant_id'], target, preloaded)
+        files = verify_frozen_artifacts(conn, settings.state/'objects', target['runs'], cached=cached,
+                                        file_index=preloaded[2] if preloaded is not None else None)
         if recheck:
             # Files or their associations can change while the other fixed files are hashed.
             check_frozen_run_metadata(conn, target['variant_id'], target)
@@ -462,6 +550,8 @@ def evidence_channel(run, artifact):
     if artifact['artifact_type'] == 'video':
         return 'video'
     if artifact['artifact_type'] == 'trajectory':
+        if artifact['filename'] == 'soft_steps.csv' and run.get('extra_kind') in ('surface', 'volume'):
+            return 'soft'
         channel = TIMESERIES_CHANNELS.get(artifact['filename'])
         if channel in ('asset', run['test_type']):
             return channel
@@ -569,6 +659,8 @@ def shared_evidence(runs, reviews, *, closed=False):
         ],
         'runs': [
             {**{field: run[field] for field in ('run_id', 'test_type', 'condition', 'seed', 'common_hash')},
+             **({k: run[k] for k in ('extra_kind', 'video_status', 'replay_kind', 'source_status', 'execution_status')}
+                if run.get('extra_kind') else {}),
              'artifacts': list(artifacts_for(run))}
             for run in runs
         ],
@@ -585,7 +677,7 @@ def frozen_evidence(target):
     return target['source_namespace'], target['asset_hash'], target['runs']
 
 
-def read_shared_cases(settings, selection, scope, params, *, limit, cached=False, include_evidence=False):
+def read_shared_cases(settings, selection, scope, params, *, limit, cached=False, include_evidence=False, connection=None):
     # Read publication state and its immutable opinions in the same final SQL snapshot.
     opinion_fields = "'outcome',opinion.outcome,'reasons',opinion.reasons"
     opinion_join, opinion_order = '', ''
@@ -608,42 +700,61 @@ def read_shared_cases(settings, selection, scope, params, *, limit, cached=False
           AND opinion.review_id=ANY(p.review_ids)) END AS reviews """
     query = SHARED_TARGETS + scope
 
-    with settings.connect() as conn:
+    with (nullcontext(connection) if connection is not None else settings.connect()) as conn:
         # File checks run between short authorization transactions; their SELECTs
         # do not leave session, asset, or round locks open while reading bytes.
-        conn.autocommit = True
+        if not conn.autocommit:
+            conn.autocommit = True
         with conn.transaction():
             reviewer = shared_reviewer(conn, selection)
             if not has_publication_schema(conn):
                 return [], False, False
-            rows = conn.execute('SELECT ' + SHARED_FIELDS + ' ' + query, (reviewer, *params)).fetchall()
+            rows = conn.execute('SELECT ' + SHARED_FIELDS + ',t.runs ' + query, (reviewer, *params)).fetchall()
         if not rows:
             return [], False, False
 
         checked = {}
 
+        # Compare PostgreSQL tuple versions only within this request. An update,
+        # replacement or table rewrite forces a fresh read of the frozen JSONB.
+        # Publication, assignments and reviewer access are always read again.
+        def version(target):
+            return (target['target_table'], target['target_xid'], target['target_slot'],
+                    target['source_namespace'], target['asset_hash'])
+
         def verified(target):
             key = target['round_id'], target['variant_id']
-            return key in checked and checked[key][0] == frozen_evidence(target)
+            return key in checked and checked[key][0] == version(target)
 
         # A new round or a shifted page can introduce new evidence during a check.
         # Retry once on the current page and omit any still-unverified cases.
-        for _ in range(2):
-            for target in rows[:limit]:
-                if not verified(target):
-                    issue = check_shared_evidence(conn, settings, target, cached=cached, recheck=include_evidence)
-                    checked[target['round_id'], target['variant_id']] = frozen_evidence(target), issue
+        for attempt in range(2):
+            pending = [target for target in rows[:limit] if not verified(target)]
+            metadata = queue_metadata(conn, pending) if not include_evidence and len(pending) > 1 else None
+            for target in pending:
+                issue = check_shared_evidence(conn, settings, target, cached=cached,
+                                              recheck=include_evidence, preloaded=metadata)
+                checked[target['round_id'], target['variant_id']] = version(target), issue, target['runs']
             with conn.transaction():
                 if shared_reviewer(conn, selection) != reviewer:
                     raise InvalidSession
                 rows = conn.execute('SELECT ' + SHARED_FIELDS + publication + query,
                                     (reviewer, *params)).fetchall()
-            if all(verified(target) for target in rows[:limit]):
-                break
+                if all(verified(target) for target in rows[:limit]):
+                    break
+                if not attempt:
+                    rows = conn.execute('SELECT ' + SHARED_FIELDS + ',t.runs ' + query,
+                                        (reviewer, *params)).fetchall()
 
-    cases = [(target, shared_result(target, checked[target['round_id'], target['variant_id']][1],
-                                   include_evidence=include_evidence))
-             for target in rows[:limit] if verified(target)]
+        if include_evidence:
+            for target in rows[:limit]:
+                if verified(target):
+                    target['runs'] = checked[target['round_id'], target['variant_id']][2]
+        cases = [(target, shared_result(target, checked[target['round_id'], target['variant_id']][1],
+                                       include_evidence=include_evidence))
+                 for target in rows[:limit] if verified(target)]
+        if include_evidence:
+            attach_joint_labels(conn, cases)
     return cases, bool(rows), len(rows) > limit
 
 
@@ -671,33 +782,37 @@ SHARED_DECIDED_AS = f'''{SHARED_PUBLIC} AND EXISTS (SELECT 1 FROM asset_review_d
     WHERE decided.round_id=t.round_id AND decided.variant_id=t.variant_id AND judgment.outcome=%s)'''
 
 
+def shared_available(conn, reviewer):
+    return has_publication_schema(conn) and bool(conn.execute(
+        'SELECT 1 ' + SHARED_TARGETS + ' LIMIT 1', (reviewer,)).fetchone())
+
+
 def read_shared_queue(settings, selection, offset, limit, sort='default', search='', decision='all'):
     if not limit:
         with settings.connect() as conn:
             reviewer = shared_reviewer(conn, selection)
-            available = has_publication_schema(conn) and conn.execute(
-                'SELECT 1 ' + SHARED_TARGETS + ' LIMIT 1', (reviewer,)).fetchone()
+            available = shared_available(conn, reviewer)
         return {'available': bool(available), 'files': [], 'has_more': False}
     with settings.connect() as conn:
+        conn.autocommit = True
         decisions = has_decision_schema(conn)
-    where, params = '', []
-    if decision != 'all':
-        if not decisions:
-            where = '' if decision == 'undecided' else ' AND false'
-        elif decision in ('decided', 'undecided'):
-            where = (' AND ' if decision == 'decided' else ' AND NOT ') + SHARED_DECIDED
-        else:
-            where = ' AND ' + SHARED_DECIDED_AS
-            params.append(decision)
-    if search:
-        where += ' AND strpos(lower(asset.display_name), lower(%s))>0'
-        params.append(search)
-    scope = where + SHARED_SORTS[sort] + ' OFFSET %s LIMIT %s'
-    cases, available, has_more = read_shared_cases(
-        settings, selection, scope, (*params, offset, limit+1), limit=limit, cached=True)
-    decided = {}
-    if decisions and cases:
-        with settings.connect() as conn:
+        where, params = '', []
+        if decision != 'all':
+            if not decisions:
+                where = '' if decision == 'undecided' else ' AND false'
+            elif decision in ('decided', 'undecided'):
+                where = (' AND ' if decision == 'decided' else ' AND NOT ') + SHARED_DECIDED
+            else:
+                where = ' AND ' + SHARED_DECIDED_AS
+                params.append(decision)
+        if search:
+            where += ' AND strpos(lower(asset.display_name), lower(%s))>0'
+            params.append(search)
+        scope = where + SHARED_SORTS[sort] + ' OFFSET %s LIMIT %s'
+        cases, available, has_more = read_shared_cases(
+            settings, selection, scope, (*params, offset, limit+1), limit=limit, cached=True, connection=conn)
+        decided = {}
+        if decisions and cases:
             decided = {(row['round_id'], row['variant_id']): row['outcome'] for row in conn.execute(
                 '''SELECT d.round_id,d.variant_id,j.outcome FROM asset_review_decisions d
                 JOIN asset_judgments j USING(judgment_id) WHERE d.variant_id=ANY(%s)''',

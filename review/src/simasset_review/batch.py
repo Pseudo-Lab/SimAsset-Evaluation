@@ -12,7 +12,8 @@ from .asset_names import korean_name
 from .run_context import check_batch_path, run_context
 from .bundle import STATUSES, InvalidBundle, derived_pose_replay, fail, read_json, snapshot, parse
 
-MARKERS = {'summary.csv', 'meta.json', 'timeseries.csv', 'timeseries_probe.csv', 'timeseries_pick.csv'}
+MARKERS = {'summary.csv', 'meta.json', 'timeseries.csv', 'timeseries_probe.csv', 'timeseries_pick.csv',
+           'result.json', 'error.txt', 'soft_steps.csv', 'poses.npz', 'nodes.npz'}
 
 
 def discover(roots: list[Path], recursive: bool) -> list[Path]:
@@ -55,7 +56,7 @@ def load_expected(path: Path | None) -> dict:
                 fail('expected_plan', f'{name}: {field}가 필요합니다.')
         if not isinstance(run.get('seed'), int) or isinstance(run['seed'], bool):
             fail('expected_plan', f'{name}: seed는 정수여야 합니다.')
-        for key in ('engine', 'engine_version', 'engine_variant', 'batch'):
+        for key in ('engine', 'engine_version', 'engine_variant', 'batch', 'extra_kind', 'video_status'):
             if key in run and (not isinstance(run[key], str) or not run[key].strip()):
                 fail('expected_plan', f'{name}: {key}는 비어 있지 않은 문자열이어야 합니다.')
         if 'repeat' in run and (type(run['repeat']) is not int or run['repeat'] not in (1, 2)):
@@ -145,7 +146,7 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                     stored, sha, manifest = snapshot(source, Path(one))
                     b = parse(stored, sha, manifest)
                     check_batch_path(b, source)
-                    record.update(run_context(b.simulator, b.meta, b.repeat_index),
+                    record.update(run_context(b.simulator, b.meta, b.repeat_index, b.profile),
                                   engine_version=b.engine_version, derived_pose_replay=derived_pose_replay(manifest))
                     identity = {'asset_id': b.asset_id, 'test': b.test, 'seed': b.seed,
                                 'condition': b.condition}
@@ -159,8 +160,9 @@ def audit(root: Path, expected_path: Path | None = None) -> dict:
                         fail('unexpected_result', '예상 목록에 없는 결과입니다. 다른 배치가 섞였는지 확인해주세요.')
                     if wanted:
                         mismatches = [key for key in identity if wanted[key] != identity[key]]
-                        mismatches.extend(key for key in ('engine', 'engine_version', 'engine_variant', 'batch', 'repeat')
-                                          if key in wanted and wanted[key] != record[key])
+                        mismatches.extend(key for key in ('engine', 'engine_version', 'engine_variant', 'batch', 'repeat',
+                                                          'extra_kind', 'video_status')
+                                          if key in wanted and wanted[key] != record.get(key))
                         if mismatches:
                             fail('expected_identity', '예상 실행과 다릅니다: '+', '.join(mismatches))
                         missing = set(wanted['required_artifacts']) - {x['path'] for x in manifest}

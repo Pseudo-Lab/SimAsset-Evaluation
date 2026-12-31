@@ -198,7 +198,11 @@ CREATE OR REPLACE VIEW v_run_metrics AS
  nullif(lower(c.config->>'common_hash'), '') AS common_hash,
  -- Isaac's common_hash omits variant and repeat. Keep the original hash
  -- visible, but use the batch plus stamp when aggregating measurements.
- CASE WHEN r.simulator='Isaac Sim' THEN
+ -- Extra profiles encode kind and joint unit. Their writers have no v4 stamp.
+ CASE WHEN starts_with(p.protocol_version, 'isaac-extra-') THEN
+   concat_ws(' · ', r.source_namespace, r.origin, r.simulator, r.engine_version, p.protocol_version,
+             p.test_type, c.config->>'condition')
+ WHEN r.simulator='Isaac Sim' THEN
    concat_ws(' · ', r.raw_meta->>'batch', lower(c.config->>'common_hash'),
              left(r.raw_meta->>'conditions_sha256', 12),
              nullif(r.source_namespace, r.raw_meta->>'batch'))

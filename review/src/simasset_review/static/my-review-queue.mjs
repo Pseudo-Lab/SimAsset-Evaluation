@@ -4,18 +4,21 @@ export class MyReviewQueue {
 
   reset(){
     this.#ticket++;
-    this.rounds=[];
+    this.rounds=[];this.sharedAvailable=undefined;
   }
 
-  async refresh(session,request){
+  async refresh(session,request,includeShared=false){
     const writer=session.writer;
     const ticket=++this.#ticket;
     if(!writer?.reviewer_id || !session.checkWriter(writer))return false;
     const current=()=>ticket===this.#ticket && session.checkWriter(writer);
     try{
-      const data=await request('/api/my-review-queue',{headers:session.headers(writer)});
+      const initial=session.initialQueues;
+      delete session.initialQueues;
+      const data=includeShared&&initial?.writer===writer?initial.data:await request('/api/my-review-queue'+(includeShared?'?include_shared=true':''),{headers:session.headers(writer)});
       if(!current())return false;
       this.rounds=data.rounds;
+      this.sharedAvailable=data.shared_available;
       return true;
     }catch(error){
       if(!current())return false;

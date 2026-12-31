@@ -1,3 +1,4 @@
+import {displayName} from '../review-layout.mjs';
 import {metrics} from '../cases/labels.mjs';
 
 const names = {
@@ -15,17 +16,22 @@ const topics={'관통':'peak_pen','질량':'mass_kg','떨림':'jitter','회전':
 const en=()=>document.documentElement.lang==='en';
 const text=(ko,eng)=>en()?eng:ko;
 const num=n=>n==null?'—':String(Number(n.toPrecision(7)));
+function cellStatus(cell,unit) {
+  if(cell?.status!=='ok')return cell?.status||'missing';
+  if(cell.unit!==unit)return 'unit_mismatch';
+  return Number.isFinite(cell.value) && (unit!=='bool'||[0,1].includes(cell.value))?'ok':'invalid';
+}
 export function summarize(data,axis,key){
   const unit=data.metrics.find(m=>m.metric_name===key)?.unit;
   const rows=data[axis], values=[], omitted={};
   let current=null;
   for(const row of rows){
     const cell=row.metrics[key];
-    if(cell?.status==='ok' && cell.unit===unit && Number.isFinite(cell.value)){
+    const reason=cellStatus(cell,unit);
+    if(reason==='ok'){
       values.push(cell.value);
       if(row.run_id===data.run_id)current=cell.value;
     }else{
-      const reason=cell?.status==='ok'?'unit_mismatch':cell?.status||'missing';
       omitted[reason]=(omitted[reason]||0)+1;
     }
   }
@@ -131,7 +137,10 @@ export function mountCohort(host,data){
     detail.append(summary,context,note);
     for(const row of data[axis]){
       const cell=row.metrics[select.value],p=document.createElement('p');
-      p.textContent=(axis==='assets'?row.asset:'seed '+row.seed)+'  ·  '+(cell?.status==='ok'?read(cell.value):reasons[cell?.status]?.[en()?1:0]||'—');
+      const status=cellStatus(cell,unit);
+      const title=axis==='assets'?displayName(row.asset):text('시드 ','Seed ')+(row.seed??'—');
+      p.title=row.asset;
+      p.textContent=title+'  ·  '+(status==='ok'?read(cell.value):reasons[status]?.[en()?1:0]||'—');
       if(row.source_status==='unsettled')p.append(text(' · 미정지',' · Unsettled'));
       if(row.run_id===data.run_id)p.className='current';
       detail.append(p);

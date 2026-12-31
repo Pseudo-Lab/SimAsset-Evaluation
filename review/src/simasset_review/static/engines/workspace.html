@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <script src="/static/theme.js"></script>
+  <title>SimAsset · 엔진 비교</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/engines/engine.css">
+  <link rel="stylesheet" href="/static/navigation.css">
+  <link rel="stylesheet" href="/static/engines/catalog.css">
+</head>
+<body>
+  <header class="app-header" data-workspace="engines" data-grafana="http://127.0.0.1:3015/d/simasset-local-review"></header>
+  <script src="/static/navigation.js"></script>
+  <div class="engine-tabs">
+    <nav id="nav"></nav>
+    <a id="export" download hidden></a>
+  </div>
+  <main id="page">자료를 읽고 있습니다.</main>
+  <dialog id="detail"><div id="content"></div></dialog>
+  <script type="module" src="/static/engines/engine.mjs"></script>
+</body>
+</html>

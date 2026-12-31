@@ -67,3 +67,19 @@ test('inspection keeps a seed without video alongside a recorded seed',()=>{
   assert.deepEqual(group.options,[other,clip]);
   assert.equal(group.selected,clip);
 });
+
+test('an alias supplements the Korean name, and duplicate local aliases are never guessed',async t=>{
+  const old=globalThis.localStorage;
+  t.after(()=>{if(old===undefined)delete globalThis.localStorage;else globalThis.localStorage=old;});
+  globalThis.localStorage={getItem:()=>JSON.stringify([[raw,'내 병'],['one','공통'],['two','공통']])};
+  const {displayName,exactAlias}=await import('../src/simasset_review/static/review-layout.mjs?test-alias');
+  assert.equal(exactAlias('내병'.normalize('NFD')),raw);
+  assert.equal(exactAlias('공통'),null);
+  assert.equal(exactAlias('내'),null);
+  const run={asset:raw,run_id:'r',variant_id:'v'};
+  for(const search of ['병모양용기',raw,'내 병']){
+    const options={displayName,search};
+    assert.equal(filterRuns([run],options)[0],run);
+    assert.equal(assetRows([run],new Map(),options)[0].asset,raw);
+  }
+});

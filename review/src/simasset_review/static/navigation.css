@@ -183,3 +183,12 @@
 @media(max-width:370px) {
   .app-header .brand-mark { display:none; }
 }
+
+/* Keep every destination reachable on small laptop displays. */
+.app-header nav { min-width:0; overflow-x:auto; scrollbar-width:thin; }
+.app-header .brand,.app-header .header-actions { flex-shrink:0; }
+@media(max-width:1240px) {
+  .app-header, .app-header nav { gap:clamp(9px,1.25vw,16px); }
+  .app-header .brand::after { margin-left:4px; }
+  .app-header .header-actions { gap:6px; }
+}

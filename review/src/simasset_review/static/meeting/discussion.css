@@ -196,3 +196,12 @@
     display: none;
   }
 }
+.discussion-note .note-actions {
+  position:sticky;
+  bottom:0;
+  z-index:1;
+  background:var(--paper);
+  padding-block:6px;
+  border-top:1px solid var(--line);
+}
+.drawer-body,#opinionList:has(.discussion-note) {scroll-padding-bottom:62px;}

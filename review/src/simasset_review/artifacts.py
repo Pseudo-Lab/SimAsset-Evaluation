@@ -60,7 +60,7 @@ def verified_artifact_path(objects, artifact, *, cached=False):
     return verified_artifact(objects, artifact, cached=cached)[0]
 
 
-def verify_frozen_artifacts(conn, objects, runs, evidence_ids=None, *, cached=False):
+def verify_frozen_artifacts(conn, objects, runs, evidence_ids=None, *, cached=False, file_index=None):
     """Verify selected files, or all frozen files when evidence_ids is omitted."""
     if evidence_ids is not None and not evidence_ids:
         return {}
@@ -72,7 +72,7 @@ def verify_frozen_artifacts(conn, objects, runs, evidence_ids=None, *, cached=Fa
         raise ArtifactIntegrityError('회차에 고정된 실행의 근거만 선택할 수 있습니다.')
     if not selected:
         return {}
-    current = find_artifacts(conn, [UUID(item) for item in selected])
+    current = file_index if file_index is not None else find_artifacts(conn, [UUID(item) for item in selected])
     verified = {}
     for item in sorted(selected):
         run, frozen = expected[item]

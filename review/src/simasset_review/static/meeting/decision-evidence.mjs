@@ -1,3 +1,6 @@
+import { replayLabels } from '../extra-review.mjs';
+import { t } from '../i18n.mjs';
+
 const language = () => globalThis.document?.documentElement.lang === 'en';
 export const words = (ko, en) => language() ? en : ko;
 
@@ -9,9 +12,10 @@ function describe(name, run, file, seconds, origin, runLabel) {
   const heading = [name, runLabel(run), words('시드 ', 'Seed ') + run.seed];
   const source = [...heading, run.run_id, file.filename, origin + ' ' + time].join(' · ');
   const files = {
-    'clip_visual.mp4': words('외형', 'Visual'),
+    'clip_visual.mp4': run.replay_kind ? t(replayLabels[run.replay_kind]) : words('외형', 'Visual'),
     'clip_collision.mp4': words('충돌 형상', 'Collision'),
     'clip_side.mp4': words('측면', 'Side'),
+    'soft_steps.csv': words('연체 시계열', 'Soft body trace'),
     'timeseries.csv': words('시계열', 'Time series'),
     'timeseries_pick.csv': words('파지 시계열', 'Gripper trace'),
     'timeseries_probe.csv': words('탐침 시계열', 'Probe trace'),
@@ -69,12 +73,19 @@ export function renderDecisionMemo(host, memo, shared) {
 }
 
 export function teamCitations(shared, decision, runLabel) {
-  return (decision?.details?.evidence ?? []).flatMap((point) => {
-    const run = shared.runs.find((r) => r.artifacts.some((a) => a.artifact_id === point.artifact_id));
+  const source = decision?.details;
+  if ((source?.round_id != null && source.round_id !== shared.round_id) ||
+      (source?.asset_hash != null && source.asset_hash !== shared.asset_hash)) return [];
+  return (source?.evidence ?? []).flatMap((point) => {
+    const owners = shared.runs.filter(r => r.artifacts.some(a => a.artifact_id === point.artifact_id));
+    if (owners.length !== 1) return [];
+    const [run] = owners;
     if (!run || (point.run_id && point.run_id !== run.run_id)) return [];
     if (point.seconds !== null && (!Number.isFinite(point.seconds) || point.seconds < 0 || !point.channel))
       return [];
     const file = run.artifacts.find((a) => a.artifact_id === point.artifact_id);
+    if (['test_type','condition','seed','common_hash'].some(k => point[k] !== undefined && run[k] !== point[k]) ||
+        ['channel','artifact_type','filename'].some(k => point[k] !== undefined && file[k] !== point[k])) return [];
     const description = describe(decision.reviewer, run, file, point.seconds, words('팀 기록', 'Team citation'), runLabel);
     return [{ ...description, point, run }];
   });

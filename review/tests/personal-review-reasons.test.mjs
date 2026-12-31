@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
+import {conditionText} from '../src/simasset_review/static/execution-labels.mjs';
 import {t} from '../src/simasset_review/static/i18n.mjs';
 import {nextPendingReview} from '../src/simasset_review/static/my-review-queue.mjs';
 import * as reasons from '../src/simasset_review/static/personal-review-reasons.mjs';
@@ -72,7 +73,7 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
     myQueue:{rounds:[{round_id:'demo-round',files:[{variant_id:'asset'},{variant_id:'other'}]}]},nextPendingReview,
     session:{writer},personalDrafts:drafts,dirtyRuns:new Set(),reviewerField:()=>({label:node('label')}),
     testLabel:value=>value,conditionLabel:value=>value,conditionReason:()=>'',reasonLabel:value=>value,
-    seriesChannels:{},appendPersonalHistory(){},publicationPanel:()=>node('section'),notice(){},
+    conditionText,appendPersonalHistory(){},publicationPanel:()=>node('section'),notice(){},
     button:(value,action)=>Object.assign(node('button',value),{action}),option:(label,value)=>node('option',label),
     setText:(element,value)=>{element.text=value;},attribute(){},userText:ui};
   const render=runInNewContext(source+'\npersonalReviewForm',scope);
@@ -82,7 +83,7 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
       {artifact_id:'video-a',filename:'clip_visual.mp4',artifact_type:'video'}]}],
   };
   const form=render('asset',assignment);
-  const picks=form.children.find(child=>child.cls==='personal-picks');
+  const picks=form.children.find(child=>child.cls==='review-fields').children.find(child=>child.cls==='personal-picks');
   assert.equal(picks.children.length,2);   // heading and hint only
   const scene={run_id:'run-a',artifact_id:'video-a',seconds:7.5};
   assert.equal(form.addScene('incline_slide',scene),true);
@@ -103,7 +104,7 @@ test('one click on a scene chooses the reason, links it once and leaves the outc
   assert.equal(form.children.at(-1).cls,'personal-review-actions');
   assert.equal(form.children.at(-1).children.at(-1).text,'제출 후 다음 미평가로');
   const reopened=render('asset',assignment);
-  assert.equal(reopened.children.find(child=>child.cls==='personal-picks').children.length,3);
+  assert.equal(reopened.children.find(child=>child.cls==='review-fields').children.find(child=>child.cls==='personal-picks').children.length,3);
   const closed=render('asset',{...assignment,closed_at:'2026-12-01'});
   assert.equal(closed.addScene,undefined);
   assert.equal(closed.children.some(item=>item.cls==='personal-review-actions'),false);

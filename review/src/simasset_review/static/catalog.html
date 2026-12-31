@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="module" src="/static/catalog-start.mjs"></script>
+<script src="/static/theme.js"></script>
+<title>SimAsset · 에셋 도감</title>
+<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/navigation.css">
+<link rel="stylesheet" href="/static/catalog.css">
+</head>
+<body class="catalog-page">
+<header class="app-header" data-grafana="http://127.0.0.1:3015/d/simasset-local-review" data-workspace="catalog"></header>
+<script src="/static/navigation.js"></script>
+<main id="inventory">
+ <aside id="facets"></aside>
+ <section id="shelf">
+  <div class="catalog-bar">
+   <h1>에셋 도감</h1><span id="catalog-count" role="status"></span>
+   <input id="catalog-find" type="search" autocomplete="off">
+   <div id="display-controls"></div>
+  </div>
+  <div id="catalog-items" tabindex="-1" aria-busy="true"></div>
+  <div id="selection" hidden></div>
+ </section>
+</main>
+<script type="module" src="/static/catalog.mjs"></script>
+</body></html>
