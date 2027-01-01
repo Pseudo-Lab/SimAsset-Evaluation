@@ -1,0 +1,8 @@
+asset_id,usd_path,usd_sha256,body_prim,mujoco_asset_id,mujoco_material,isaac_only,source,note
+# asset_id: 결과 폴더에 쓰는 이름. MuJoCo 와 같은 에셋이면 같은 이름을 권장
+# usd_path: --assets-root 기준 경로 (텍스처 폴더는 USD 옆에 그대로)
+# usd_sha256: 비우면 확인 안 함. 적어 두면 다른 파일이 들어왔을 때 멈춤
+# body_prim: rigid body 가 2개 이상이면 적음 (asset 기준 경로, 예: part_00). 비우면 자동으로 찾음
+# mujoco_asset_id, mujoco_material: MuJoCo 결과 폴더 이름. 비우면 asset_id, file
+# isaac_only: USD 전용(MuJoCo 기록 없음)이면 1
+D00048,palatial/D00048/IsaacSim_asset_69f1f4a659057a9310591d14.usd,1b4fed4b883e8ce02d5cd57a1835ff62315404fcfc193f64211cf44e15da7f45,part_00,,file,0,Palatial,병 모양 용기 (건동님 낙하 비교 에셋). 경로·MuJoCo 이름은 실제에 맞게 고치세요

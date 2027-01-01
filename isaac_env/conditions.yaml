@@ -1,0 +1,142 @@
+# Isaac Sim 검사 조건 (초안 v0.2, 2026-12-22, 작성: 홍주영)
+#
+# MuJoCo common/config.yaml 에 대응하는 Isaac Sim 쪽 조건 파일입니다.
+# 표시 규칙: [결정] = 리드/회의에서 정한 값, [제안] = 확정 전 기본값, [MuJoCo] = MuJoCo 값을 그대로 가져옴
+#
+# 읽는 순서: engine → common → surface_material → variants → tests → video → output
+# 검사 코드는 값을 직접 적지 말고 이 파일에서 읽어 주세요. 값이 바뀌어도 코드를 고치지 않게 하기 위해서입니다.
+# common_hash(결과 지문)는 engine, common, surface_material 세 부분으로 만듭니다 (result_writer.py).
+# tests.<검사> 를 고쳐도 지문은 바뀌지 않습니다. MuJoCo 쪽 규칙과 같습니다.
+
+version: "isaac-0.2"              # 사람이 붙이는 번호. 결과가 바뀌는 수정이면 앞자리, 아니면 뒷자리를 올립니다
+
+engine:                           # [결정] 2026-12-18
+  name: isaac_sim
+  version: "6.2.0"
+  image: "nvcr.io/nvidia/isaac-sim:6.2.0@sha256:bcb96e0b87c28ad446a2a6a2f0fdb7d82b9867f18b96a94c796912c61f07337f"
+
+common:
+  gravity: [0.0, 0.0, -9.81]      # [MuJoCo]
+  physics_dt: 0.002               # [MuJoCo] 500 Hz. 건동님 낙하 kit 와 같음
+  max_time_s: 8.0                 # [MuJoCo] 검사별로 덮어쓸 수 있음
+  n_seeds: 10                     # [MuJoCo] seed 0~9
+  # 시작 자세: MuJoCo 기록에서 가져옴 (같은 asset·test·condition·seed)
+  #   빗면은 [결정] 2026-12-18. 낙하·가만히 두기는 [제안] (건동님 낙하 kit 가 이미 이 방식)
+  #   MuJoCo timeseries.csv 첫 줄 = 놓은 직후 자세. x,y,z 는 질량 중심 (mm), qw~qz 는 body 자세
+  start_pose_source: mujoco
+  mujoco_reference:
+    mujoco_version: "4.0.1"
+    common_version: "4.0"
+    results_batch: "simasset-env-v4.4-20261210"   # 기준 MuJoCo 결과 묶음 (MinIO results/ 아래). 바꾸면 common_hash 도 바뀝니다
+  # 정지 판정: [MuJoCo] 값 그대로
+  settle:
+    lin_vel_mm_s: 5.0
+    ang_vel_rad_s: 0.05
+    hold_s: 0.5
+  diverge_energy_pct: 5.0         # [MuJoCo] 에너지가 시작 대비 이만큼 넘게 늘면 diverged
+  perturb: {tilt_deg: 2.0, pos_mm: 1.0}   # [MuJoCo] Isaac 단독 에셋의 시작 자세에만 씀 (MuJoCo 기록이 있으면 그 자세를 그대로)
+  # PhysX 전용 값: MuJoCo 에 대응값이 없습니다. null 이면 Isaac 기본값을 쓰고, 실제 쓰인 값을 meta.json 에 기록합니다
+  physx:                          # [제안]
+    solver_type: null             # 예: TGS / PGS
+    position_iterations: null
+    velocity_iterations: null
+    contact_offset_m: null
+    rest_offset_m: null
+    enable_ccd: null
+
+# 바닥과 빗면의 물리 재질
+# [결정] 2026-12-18: 원본 비교는 에셋 USD 재질 값이 그대로 쓰이게 합니다
+# [제안] 값: 결합 방식 min/max. PhysX 는 두 재질의 결합 방식 중 우선순위가 높은 쪽(average < min < multiply < max)을 씁니다
+#   마찰: min(에셋, 1.0) = 에셋 값 (에셋 마찰이 1 이하일 때)
+#   반발: max(에셋, 0.0) = 에셋 값
+# 확인 중: 건동님이 D00048 USD 에 결합 방식이 따로 적혀 있는지 확인 (적혀 있으면 이 방식이 안 먹을 수 있음)
+surface_material:
+  static_friction: 1.0
+  dynamic_friction: 1.0
+  restitution: 0.0
+  friction_combine_mode: min
+  restitution_combine_mode: max
+
+# 변형 실험 (variant). [결정] 2026-12-18: 원본(native)끼리 먼저 비교하고, 설정을 바꾼 실험은 따로 구분
+# 이름은 건동님 engine-comparison 브랜치와 같게 맞췄습니다
+variants:
+  native: {}                                              # 에셋 USD 재질 그대로 (기본)
+  r0:   {asset_restitution: 0.0}                          # 반발계수만 0
+  f1:   {asset_static_friction: 1.0, asset_dynamic_friction: 1.0}   # 정지·동마찰 1
+  f1r0: {asset_static_friction: 1.0, asset_dynamic_friction: 1.0, asset_restitution: 0.0}
+default_variant: native
+
+# 반복 번호. 1 = 첫 실행, 2 = 같은 조건 재실행(재현성 점검). 같은 seed 라도 두 실행을 모두 보존
+default_repeat: 1
+
+tests:
+  # 필수 3종 [결정] 2026-12-18. spin, jitter 는 보류 [결정] 2026-12-18
+  settle:
+    place_height_m: 0.001         # [MuJoCo] 최저점이 바닥 1 mm 위
+    max_time_s: 8.0               # [MuJoCo] 8 s 고정, 안착해도 끝까지
+    run_full_time: true
+    jitter_windows_s: {last: [7.0, 8.0], prev: [6.0, 7.0]}   # [MuJoCo] 지표 계산용 (보류된 jitter 판정과 별개로 원값은 기록)
+    baseline_mm_s: 0.1            # [MuJoCo] settle_class 기준선
+    amp_split_mm: 0.1             # [MuJoCo] 접촉 떨림 / 흔들림 경계
+    conditions: {base: {}}
+
+  drop:
+    drop_height_m: 1.0            # [MuJoCo] 최저점 기준 1 m
+    after_settle_s: 1.5           # [MuJoCo] 안착 판정 뒤 더 기록하는 시간
+    min_time_s: 0.0               # [MuJoCo]
+    topple_deg: 20.0              # [MuJoCo]
+    conditions:                   # [MuJoCo] condition 이름 → 처음 자세 기울기 (world y 축 둘레, deg)
+      base: {tilt_deg: 0.0}
+      tilt30: {tilt_deg: 30.0}
+
+  incline:
+    angle_deg: 45.0               # [MuJoCo] [결정] 2026-11-16
+    ramp:
+      length_m: 5.0               # [MuJoCo] 경사 방향 길이
+      width_m: 3.0
+      thickness_m: 0.02
+      # 빗면 표면 아래 끝(foot)이 원점, 내리막 +x. box 중심 = -(L/2)·d - (T/2)·n
+      #   d = (cos θ, 0, -sin θ), n = (sin θ, 0, cos θ)
+      texture: {cell_m: 0.1, rgb1: [0.36, 0.45, 0.60], rgb2: [0.44, 0.53, 0.68]}
+    # [제안] Isaac 은 yaw90 하나만 돌리는 안. 비용과 영상 수가 절반이 됩니다. 강민경님이 보고 판단
+    #   MuJoCo 는 base, yaw90 두 개를 돌렸습니다. 하나만 돌리면 MuJoCo 의 yaw90 결과와만 비교합니다
+    #   base 도 돌리려면 아래 주석 한 줄을 풉니다. 이름은 MuJoCo 와 같게 써야 결과 폴더 짝이 맞습니다
+    conditions:
+      # base: {yaw_deg: 0.0}
+      yaw90: {yaw_deg: 90.0}      # 빗면 법선 둘레 90° (rest pose 기준)
+    max_time_s: 8.0
+    fit:                          # [MuJoCo] 지표 계산용
+      skip_after_contact_s: 0.05
+      floor_skip_after_landing_s: 0.08
+      floor_min_speed_mm_s: 20.0
+      min_points: 20
+    static_speed_mm_s: 5.0
+    mode_rules:                   # [MuJoCo] 운동 모드 판정 (경험적 기준)
+      slide_max_rot_deg: 10.0
+      slip_ratio_min: 0.5
+      roll_max_com_rise_pct: 2.0
+      topple_min_tilt_deg: 15.0
+
+video:                            # [결정] 2026-12-18: 필수 3종, seed 0 만. 640×480, 60 fps
+  width: 640
+  height: 480
+  fps: 60                         # 프레임은 시뮬레이션 시간 1/60 s 마다 렌더 (0.002 s 로는 8.33 step 이라 step 수로 세면 어긋남)
+  seeds: [0]
+  tests: [settle, drop, incline]
+  kinds: [visual, collision]      # 영상 2벌
+  overlay_on: [collision]         # 수치 표시는 collision 영상에만. visual 은 라벨링용이라 깨끗하게
+  file_names: {visual: clip_visual.mp4, collision: clip_collision.mp4}
+  cameras:                        # [MuJoCo] 카메라 거리 = 바운딩박스 대각선 × 계수 (최소 min_dist_m)
+    settle:  {dist_factor: 5.0, min_dist_m: 0.6, elevation_deg: 10}
+    drop:    {dist_factor: 3.0, min_dist_m: 0.6, target: landing}
+    incline: {dist_factor: 4.0, min_dist_m: 0.6, elevation_deg: 10, follow: true, follow_gain: 0.15,
+              follow_target: collision_bbox_center}   # 질량 중심이 아니라 충돌 형상 가운데를 따라감
+  # 카메라 담당: 강민경 (camera.py). 위 값과 다르게 정하면 여기만 고쳐 주세요
+
+output:                           # [제안] 2026-12-18, 건동님·세욱님 확인 중
+  root: results
+  material: file                  # 에셋 파일 재질 그대로. MuJoCo 의 material=file 과 같음
+  batch_name: "isaac_sim-{engine_version}-{variant}-r{repeat}-{date}"   # 예: isaac_sim-6.2.0-native-r1-20261222
+  run_dir: "{test}/{asset_id}/{material}_{condition}_seed{seed}"         # 규약 v4 7장 그대로
+  run_id: "isaac-{test}-{asset_id}-{material}-{condition}-s{seed}-{variant}-r{repeat}"  # MuJoCo run_id 와 겹치지 않게
+  usd_only_label: isaac_only      # USD 전용 에셋(MJCF·사람 판정 없음) 표시 [결정] 2026-12-18 "Isaac 단독"
