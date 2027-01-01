@@ -1,7 +1,7 @@
 import {testLabel,conditionLabel} from './view-model.mjs';
 import {m,setText} from './i18n.mjs';
 
-const labels={hit:['관심 항목','inconclusive'],video:['영상 확인',''],clear:['기준 이내','pass'],not_run:['결과 없음','']};
+const labels={hit:['관심 항목','inconclusive'],video:['영상 확인',''],clear:['기준 이내','pass'],not_run:['결과 없음',''],incomplete:['자료 부족','']};
 const outcomes={pass:'통과',fail:'불통과',inconclusive:'보류'};
 
 function node(tag,text,cls){
@@ -27,12 +27,21 @@ export function findingLines(findings) {
     ': ',m(label)(),value,limit&&limit()].join(''));
 }
 
+const incomplete=rubric=>rubric.coverage?.some(c=>c.valid<c.applicable);
+const displayStatus=rubric=>rubric.status==='not_run'&&incomplete(rubric)?'incomplete':rubric.status;
 function rubricRow(rubric,openRun){
-  const [label,style]=labels[rubric.status],row=node('div',undefined,'rubric-check'),text=node('div');
+  const [label,style]=labels[displayStatus(rubric)],row=node('div',undefined,'rubric-check'),text=node('div');
   const lines=findingLines(rubric.findings);
   if(lines.length)for(const line of lines)text.append(node('p',line));
-  else text.append(node('p',m(rubric.criterion)));
+  else if(!incomplete(rubric))text.append(node('p',m(rubric.criterion)));
+  for(const counts of rubric.coverage??[]){
+    if(!counts.planned)continue;
+    text.append(node('p',m(counts.metric==='settle_time_s'
+      ?'정지 여부 · 예정 {planned}건 · 대상 {applicable}건 · 유효 {valid}건'
+      :'집기 결과 · 예정 {planned}건 · 대상 {applicable}건 · 유효 {valid}건',counts)));
+  }
   row.append(node('span',m(label),'badge '+style),node('strong',m(rubric.name)),text);
+  if(incomplete(rubric))text.append(node('p',m('자료 부족으로 일부 실행을 확인할 수 없습니다.')));
   if(rubric.status==='hit'){
     const runs=new Map(rubric.findings.map(item=>[item.run_id,item]));
     const links=node('div',undefined,'rubric-runs');
@@ -86,13 +95,13 @@ export function mountRubricChecks(host,load,{ai=false,outcomes:counts,team,openR
     try{
       const result=await load(task.signal);
       if(pending!==task||!host.isConnected)return;
-      const by=status=>result.rubrics.filter(rubric=>rubric.status===status);
+      const by=status=>result.rubrics.filter(rubric=>displayStatus(rubric)===status);
       const rows=status=>by(status).map(rubric=>rubricRow(rubric,openRun));
       const video=node('details'),rest=node('details');
       video.append(node('summary',m('영상으로 확인할 루브릭 {count}개',{count:by('video').length})),...rows('video'));
       rest.append(node('summary',m('기준 이내 {clear}개 · 결과 없음 {none}개',{clear:by('clear').length,none:by('not_run').length})),...rows('clear'),...rows('not_run'));
       body.replaceChildren(comparison(result,{outcomes:counts,team}),
-        ...(by('hit').length?rows('hit'):[node('p',m('수치로 찾은 관심 항목이 없습니다.'))]),video,rest);
+        ...(by('hit').length?rows('hit'):[node('p',m('수치로 찾은 관심 항목이 없습니다.'))]),...rows('incomplete'),video,rest);
     }catch{
       if(pending!==task)return;
       body.replaceChildren(node('p',m('점검 결과를 불러오지 못했습니다. 팀 결론은 그대로입니다.')));

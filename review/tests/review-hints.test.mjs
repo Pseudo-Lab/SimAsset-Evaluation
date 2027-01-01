@@ -70,3 +70,23 @@ test('gripper evidence opens every distinct run, including seed zero',async()=>{
   assert.deepEqual(opened,['r-rg6_160','r-rhp12_106']);
   assert.equal(findingLines([rg6,{...rhp,value:rg6.value,limit:-4}]).length,2);
 });
+
+test('counts distinguish incomplete evidence from an inapplicable gripper',async()=>{
+  const host=new Element(),data=result({status:'off'});
+  const coverage=(metric,applicable,valid)=>[{metric,planned:2,applicable,valid}];
+  data.rubrics[0].coverage=coverage('settle_time_s',2,2);
+  data.rubrics.push({name:'집기 실패',status:'not_run',criterion:'기준',findings:[],coverage:coverage('success',2,1)});
+  mountRubricChecks(host,async()=>data);
+  const [toggle,,body]=host.children;
+  await toggle.onclick();
+  assert.match(body.all,/정지 여부 · 예정 2건 · 대상 2건 · 유효 2건/);
+  assert.match(body.all,/집기 결과 · 예정 2건 · 대상 2건 · 유효 1건/);
+  assert.match(body.children[2].all,/자료 부족/);
+  assert.match(body.all,/결과 없음 0개/);
+  await toggle.onclick();
+  data.rubrics.at(-1).coverage=coverage('success',1,1);
+  data.rubrics.at(-1).status='clear';
+  await toggle.onclick();
+  assert.match(body.all,/집기 결과 · 예정 2건 · 대상 1건 · 유효 1건/);
+  assert.doesNotMatch(body.all,/자료 부족/);
+});
