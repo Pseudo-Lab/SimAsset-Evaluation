@@ -1,0 +1,21 @@
+asset_id,usd_path,kind,mesh_prim,youngs_pa,poisson,density,thickness_m,friction,note
+palatial_n01007-small-tool-hammer-simready-892039_sim,usd/assets/palatial_n01007-small-tool-hammer-simready-892039_usd/IsaacSim_asset_69e71396518f642e4d892039.usd,parts,,,,,,,Claw Hammer [n01007] / 부품 2개 / MuJoCo 에서는 한 덩어리로 합쳐 돌림
+palatial_n00996-sm-tool-cutting-boxcutter-simready-8e168f_sim,usd/assets/palatial_n00996-sm-tool-cutting-boxcutter-simready-8e168f_usd/IsaacSim_asset_69e72c607d5208d3e78e168f.usd,parts,,,,,,,Box Cutter [n00996] / 부품 4개 / MuJoCo 에서는 한 덩어리로 합쳐 돌림
+palatial_d00068-bowl-pot-597aa3,usd/assets/palatial_d00068-bowl-pot-597aa3_usd/IsaacSim_assets_69f1f89159057a9310597aa3/IsaacSim_asset_69f1f89159057a9310597aa3.usd,parts,,,,,,,D00068 Bowl Pot / 부품 3개 / MuJoCo 에서는 한 덩어리로 합쳐 돌림
+palatial_n01973-utilitybucket-4269e8_sim,usd/assets/palatial_n01973-utilitybucket-4269e8_usd/IsaacSim_asset_69e4bf590876e0e5e54269e8.usd,parts,,,,,,,Utility Bucket [n01973] / 부품 3개 / MuJoCo 에서는 한 덩어리로 합쳐 돌림
+palatial_d00505-measuring-scale-cb07c4,usd/assets/palatial_d00505-measuring-scale-cb07c4_usd/IsaacSim_assets_6a82c01ab7a9c4204acb07c4/IsaacSim_asset_6a82c01ab7a9c4204acb07c4.usd,parts,,,,,,,Digital_Measuring_Scale / 부품 3개 / MuJoCo 에서는 한 덩어리로 합쳐 돌림
+palatial_n00154-room-washbasin-3b2520_sim,usd/assets/palatial_n00154-room-washbasin-3b2520_usd/IsaacSim_asset_69e48b830876e0e5e53b2520.usd,parts,,,,,,,N00154 Room Washbasin Retry / 부품 4개 / MuJoCo 에서는 한 덩어리로 합쳐 돌림
+palatial_d00039-board-grater-58dfb3,usd/assets/palatial_d00039-board-grater-58dfb3_usd/IsaacSim_assets_69f1f23959057a931058dfb3/IsaacSim_asset_69f1f23959057a931058dfb3.usd,parts,,,,,,,D00039 Board Grater / 부품 2개 / MuJoCo 에서는 한 덩어리로 합쳐 돌림
+nvidia_container_vial_glass_a01_usd,usd/assets/nvidia_container_vial_glass_a01_usd/simready_usd/sm_container_vial_glass_a01_01.usd,parts,,,,,,,유리 바이알 (container_vial_glass_a01) / 부품 2개
+trinix_door,SimAsset_final/door_articulated/door_articulated_final.usdz,parts,,,,,,,문 / 세상에 고정된 파일. 관절 검사만 의미 있음
+trinix_drawer,SimAsset_final/drawer_articulated/drawer_articulated_final.usdz,parts,,,,,,,서랍 / 50 mm 열린 채 저장됨
+trinix_n00588,SimAsset_final/n00588_cleaning_bucket_iron/n00588_cleaning_bucket_iron_final.usdz,parts,,,,,,,양동이 / 손잡이 회전 관절
+trinix_d00192,SimAsset_final/d00192_cookie_jar_3parts/d00192_cookie_jar_3parts_final.usdz,parts,,,,,,,쿠키 용기 3부품 / 겹침을 없앤 수정본
+trinix_d00904,SimAsset_final/d00904_vegetable_bowl/d00904_vegetable_bowl_final.usdz,parts,,,,,,,채소 그릇 5부품
+trinix_rubber_hose,SimAsset_final/rubber_hose/rubber_hose_final.usdz,parts,,,,,,,고무호스 / 토막 50개. armature 를 넣은 수정본
+trinix_usbc_cable,SimAsset_final/phone_charger_usbc_cable/phone_charger_usbc_cable_final.usdz,parts,,,,,,,충전 케이블 / 토막 50개. armature 를 넣은 수정본
+trinix_cloth,SimAsset_final/cloth/cloth_final.usdz,surface,,1e6,0.3,667,0.0005,0.8,천 / 값은 cloth.xml 과 USD 에서. 밀도 = 30 g / (0.3 m x 0.3 m x 0.5 mm)
+trinix_sponge,SimAsset_final/sponge/sponge_final.usdz,volume,,5e4,0.2,38.1,,1.0,스펀지 / 값은 sponge.xml 과 USD 에서. 밀도 = 8 g / (100 x 70 x 30 mm)
+trinix_d00192_before,SimAsset_1222-2/d00192_cookie_jar_3parts/d00192_cookie_jar_3parts.usdz,parts,,,,,,,쿠키 용기 3부품 / 수정 전. 부품이 겹친 채 시작
+trinix_rubber_hose_before,SimAsset_1224/rubber_hose/rubber_hose.usdz,parts,,,,,,,"고무호스 / 수정 전. armature 없음, CPU PhysX 에서 발산"
+trinix_usbc_cable_before,SimAsset_1224/phone_charger_usbc_cable/phone_charger_usbc_cable.usdz,parts,,,,,,,"충전 케이블 / 수정 전. armature 없음, CPU PhysX 에서 발산"
